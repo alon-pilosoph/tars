@@ -72,11 +72,13 @@ def features(
     vc: float = 0,
     loud: bool = False,
     lead: bool = False,
+    near_miss_scale: float = 1.0,
 ) -> list[dict]:
     variant = "device" if device else "cut" if cut else "loud" if loud else "lead" if lead else None
     root = layout.features / (f"{phrase}-{variant}" if variant else phrase)
     neg = layout.mww / "negative_datasets"
-    positives, near_misses = POSITIVE_WEIGHTS, NEAR_MISS_WEIGHTS
+    positives = POSITIVE_WEIGHTS
+    near_misses = {n: w * near_miss_scale for n, w in NEAR_MISS_WEIGHTS.items()}
     if cloned:
         positives, near_misses = {**positives, "cloned": 1.5}, {**near_misses, "cloned": 3.0}
     fs = [feature_set(root / "positive" / n, w, True) for n, w in positives.items()]
@@ -130,6 +132,12 @@ def main():
     p.add_argument("--vc", type=float, default=0, help="weight of the voice-converted speakers (features.py vc)")
     p.add_argument("--tv-negatives", type=float, default=0, help="weight of features.py tv-negatives (0: none)")
     p.add_argument("--negative-weight", type=float, default=20, help="how much a negative counts (the recipe's: 20)")
+    p.add_argument(
+        "--near-miss-scale",
+        type=float,
+        default=1.0,
+        help="times the synthetic lookalikes' usual weight (3): how much sounding like the name counts against",
+    )
     p.add_argument("--name", help="the model's folder under DATA/models (default: its setup's)")
     p.add_argument(
         "--teacher",
@@ -191,6 +199,7 @@ def main():
             args.vc,
             args.loud,
             args.lead,
+            args.near_miss_scale,
         ),
         "training_steps": [args.steps],
         "positive_class_weight": [1],
