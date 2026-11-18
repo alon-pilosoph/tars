@@ -75,6 +75,11 @@ def main() -> None:
         help='with --record-session wake: recorded on the device the link is opened on, called NAME ("Alon\'s phone")',
     )
     parser.add_argument(
+        "--weak-spots",
+        action="store_true",
+        help="with --record-session wake: only across the room and over other people, 30 of each",
+    )
+    parser.add_argument(
         "--cloud",
         action="store_true",
         help="with --record-session house: its takes may also be sent to Deepgram when measured, and its page says so",
@@ -172,6 +177,8 @@ def main() -> None:
         parser.error("--cloud goes with --record-session house")
     if args.device and args.record_session != "wake":
         parser.error("--device goes with --record-session wake")
+    if args.weak_spots and args.record_session != "wake":
+        parser.error("--weak-spots goes with --record-session wake")
 
     if args.list_devices:
         try:
@@ -209,7 +216,9 @@ def main() -> None:
             web_ui(cfg, root, args.host, args.port)
             return
         if args.record_session:
-            record_session(cfg, root, args.record_session, args.person, args.port, args.cloud, args.device.strip())
+            record_session(
+                cfg, root, args.record_session, args.person, args.port, args.cloud, args.device.strip(), args.weak_spots
+            )
             return
         if args.web_invite:
             web_invite(cfg, root, args.web_invite, args.port)
