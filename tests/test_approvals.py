@@ -92,7 +92,7 @@ def test_anything_else_waits_for_a_tap_and_is_then_done_once(desk, name, does, a
     until(lambda: len(desk.posts) == 2)
     assert len(done) == 1 and desk.posts[1][1] == "done"
     assert done[0][1].approve is None and done[0][1].by_web  # still never at home
-    assert not list(desk.folder.iterdir())
+    until(lambda: not list(desk.folder.iterdir()))  # the answer is cleared just after "done" is posted
 
 
 def test_cancel_and_waiting_too_long_do_nothing(desk, monkeypatch):
@@ -183,7 +183,7 @@ def test_what_fails_is_said_and_what_waited_is_forgotten_at_a_restart(desk, tmp_
     assert desk.posts[1][1].startswith("That failed")
     call(desk, a_tool("skills", ITS_OWN, []), {"action": "save"})
     Approvals(tmp_path, {}.get, lambda *a: None)
-    assert not list(desk.folder.iterdir())
+    until(lambda: not list(desk.folder.iterdir()))  # the last run's, and the first's answer once cleared
     desk.tap(n=2)
     assert "isn't waiting" in desk.bot.sent[-1][1]
 
@@ -208,3 +208,13 @@ def test_a_tap_on_what_expired_with_nobody_left_waiting_is_said_not_taken(desk):
     (desk.folder / f"{nonce}.json").write_text('{"chat": 7, "until": 1}')
     assert desk.take({"callback_query": {"id": "1", "data": f"{TAP}yes:{nonce}", "from": {"id": 7}, "message": {}}})
     assert "isn't waiting" in desk.bot.sent[0][1] and not (desk.folder / f"{nonce}.answer").exists()
+
+
+def test_another_asker_leaves_what_waits_and_asks_in_its_own_words(desk, tmp_path):
+    asked = desk.asks.ask("robin", "", "Unlock calls?", lambda: "Unlocked.")
+    assert asked == approvals.ASKED and desk.posts[0][1] == "Unlock calls?"
+    Approvals(tmp_path, {"robin": 7}.get, lambda *a: None, clear=False)  # the phone's, started after
+    assert list(desk.folder.glob("*.json"))
+    desk.tap()
+    until(lambda: len(desk.posts) == 2)
+    assert desk.posts[1][1] == "Unlocked."

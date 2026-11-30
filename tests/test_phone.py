@@ -84,6 +84,9 @@ def test_a_misheard_pin_is_asked_again_and_not_counted_a_wrong_one():
 def test_heard_pin():
     assert phone.heard_pin("2468 102.") == phone.heard_pin("two four six eight one oh two") == "2468102"
     assert phone.heard_pin("my pin is 7") == "7"
+    said = ("eleven oh four", "Eleven o four.", "11:04", "11 04", "1104", "one one zero four", "eleven-oh-four")
+    assert {phone.heard_pin(s) for s in said} == {"1104"}
+    assert phone.heard_pin("twenty one forty") == "2140" and phone.heard_pin("twenty oh five") == "2005"
 
 
 def test_the_asking_is_made_once_for_each_voice(tmp_path):
@@ -119,11 +122,45 @@ def test_wrong_pins_lock_it_and_a_token_is_good_once_for_its_own_call():
     token = gate.token("2468102", "CA1")
     now[0] += phone.TOKEN_S + 1
     assert not gate.redeem(token, "CA1") and not gate.redeem("", "")
+    for _ in range(phone.PIN_TRIES - 1):
+        assert gate.token("1", "CA1") is None
+    assert gate.token("2468102", "CA1") and gate.wrong == 0  # the right one starts the count again
     for _ in range(phone.PIN_TRIES):
         assert gate.token("1", "CA1") is None
-    assert gate.locked and gate.token("2468102", "CA1") is None
-    now[0] += phone.LOCKED_S + 1
+    now[0] += 10 * 86400
+    assert gate.locked and gate.token("2468102", "CA1") is None  # however long: until it's unlocked
+    gate.unlock()
     assert gate.token("2468102", "CA1")
+
+
+def test_the_lock_and_the_wrong_ones_so_far_outlast_a_restart(tmp_path):
+    kept = tmp_path / "phone" / "lock.json"
+    gate = Gate("1104", kept=kept)
+    gate.token("1111", "CA1")
+    assert Gate("1104", kept=kept).wrong == 1
+    for _ in range(phone.PIN_TRIES):
+        gate.token("1111", "CA1")
+    assert Gate("1104", kept=kept).locked
+    gate.unlock()
+    assert not Gate("1104", kept=kept).locked
+    kept.write_text("{")
+    assert Gate("1104", kept=kept).locked  # unreadable: locked, rather than open
+
+
+def test_each_wrong_pin_is_told_and_the_lock_asks_to_be_unlocked():
+    told, asked = [], []
+    gate = Gate("2468102")
+    web = TestClient(make_app(SETTINGS, "ws://127.0.0.1:1", lambda: "t", gate, None, told.append,
+                              lambda: asked.append(1)))  # fmt: skip
+    post(web, "/voice")
+    post(web, "/pin", SpeechResult="two four")  # misheard: not told
+    assert told == []
+    for _ in range(phone.PIN_TRIES):
+        post(web, "/voice", CallSid="CA2")
+        post(web, "/pin", CallSid="CA2", Digits="1111111")
+    assert len(told) == phone.PIN_TRIES and "+15550100" in told[0] and "4 more" in told[0]
+    assert "calls are locked" in told[-1] and asked == [1]
+    assert "<Reject" in post(web, "/voice")
 
 
 def test_audio_without_a_token_is_closed():
@@ -137,7 +174,7 @@ def test_the_settings_must_be_safe():
     env = {"TWILIO_AUTH_TOKEN": "x", "TARS_PHONE_URL": "https://a", "TARS_PHONE_ALLOWED": "+1",
            "TARS_PHONE_PIN": "1234567"}  # fmt: skip
     assert Settings.read(env).person is None
-    for change in ({"TARS_PHONE_PIN": "123456"}, {"TARS_PHONE_URL": "http://a"}, {"TARS_PHONE_ALLOWED": ""}):
+    for change in ({"TARS_PHONE_PIN": "123"}, {"TARS_PHONE_URL": "http://a"}, {"TARS_PHONE_ALLOWED": ""}):
         with pytest.raises(SystemExit):
             Settings.read({**env, **change})
 

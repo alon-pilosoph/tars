@@ -7,7 +7,7 @@ mu-law, both ways), and goes to TARS over the body link, let in by a one-time ti
 never "at home": nothing said on it unlocks a door, and nothing TARS says by itself goes to it.
 
 Settings are in .env: TWILIO_AUTH_TOKEN, TARS_PHONE_URL (this server's public https:// address), TARS_PHONE_ALLOWED
-(the caller's number, +E.164; commas between several), TARS_PHONE_PIN (7 digits or more), TARS_PHONE_PERSON (who the
+(the caller's number, +E.164; commas between several), TARS_PHONE_PIN (4 digits or more), TARS_PHONE_PERSON (who the
 PIN's holder is; empty: told by voice). Only /voice, /pin, /audio and the asking's audio (/say/<what>.wav) are served,
 on 127.0.0.1: a tunnel reaches it.
 """
@@ -36,15 +36,15 @@ import numpy as np
 
 from .audio import BLOCK_SAMPLES, Resampler
 from .bodylink import PHONE, PROTOCOL
+from .files import atomic_write
 
 PHONE_RATE = 8000
 UNHEARD_BLOCKS = 125  # 10 s of the caller, kept until TARS is there
 FRAME_BYTES = 160  # 20 ms of mu-law
 TOKEN_S = 30.0  # how long the audio stream has to open after the PIN
-PIN_TRIES = 5  # wrong PINs before every call is refused, for LOCKED_S
-PIN_DIGITS = 7  # at least
+PIN_TRIES = 5  # wrong PINs before every call is refused, until the PIN's holder unlocks calls
+PIN_DIGITS = 4  # at least
 ASKS = 3  # times one call is asked for its PIN
-LOCKED_S = 3600.0
 MAX_CALL_S = 1860.0  # a little past calls.MAX_CALL_S, which says goodbye first
 START_S = 5.0  # how long a new audio stream has to say which call it is
 MAX_BODY = 16 * 1024
@@ -71,14 +71,30 @@ def mulaw_encode(pcm: np.ndarray) -> bytes:
 
 # What's asked, in TARS's voice (main makes it) or, without it, Twilio's.
 ASKING = {"pin": "What's the PIN?", "again": "Once more?"}
-SPOKEN_DIGITS = {"zero": "0", "oh": "0", "o": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
-                 "six": "6", "seven": "7", "eight": "8", "nine": "9"}  # fmt: skip
+ONES = {"zero": 0, "oh": 0, "o": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+        "eight": 8, "nine": 9}  # fmt: skip
+TEENS = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+         "seventeen": 17, "eighteen": 18, "nineteen": 19}  # fmt: skip
+TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 
 
 def heard_pin(said: str) -> str:
-    """The digits in a PIN said aloud, as Twilio's speech recognition wrote them: "4 6 1", "461." or "four six one".
-    Any other word is no digit."""
-    return "".join(w if w.isdigit() else SPOKEN_DIGITS.get(w, "") for w in re.findall(r"[a-z]+|\d", said.lower()))
+    """The digits in a PIN said aloud, as Twilio's speech recognition wrote them: "1 1 0 4", "11:04", "one one oh four"
+    or "eleven oh four", as a time is said ("twenty one" is 21). Any other word is no digit."""
+    out, tens = [], None
+    for w in re.findall(r"[a-z]+|\d", said.lower().replace("-", " ")):
+        if tens is not None and w in ONES and ONES[w] and w not in ("o", "oh"):
+            out[-1] = str(tens + ONES[w])  # "twenty one"
+            tens = None
+            continue
+        tens = TENS.get(w)
+        if w.isdigit():
+            out.append(w)
+        elif w in ONES:
+            out.append(str(ONES[w]))
+        elif w in TEENS or w in TENS:
+            out.append(str(TEENS.get(w) or TENS[w]))
+    return "".join(out)
 
 
 def signature(token: str, url: str, params: list[tuple[str, str]]) -> str:
@@ -88,28 +104,43 @@ def signature(token: str, url: str, params: list[tuple[str, str]]) -> str:
 
 
 class Gate:
-    """Who's let through: the PIN, locked after too many wrong ones, and a token for the audio stream that's good
-    once, shortly, and for its own call only."""
+    """Who's let through: the PIN, and a token for the audio stream that's good once, shortly, and for its own call
+    only. PIN_TRIES wrong PINs in a row lock every call out until unlock(): a short PIN gets that many guesses, not that
+    many an hour. With `kept` (a file), the wrong ones so far and the lock outlast a restart."""
 
-    def __init__(self, pin: str, clock: Callable[[], float] = time.monotonic):
-        self._pin, self._clock = pin, clock
-        self._wrong, self._locked_until = 0, 0.0
+    def __init__(self, pin: str, clock: Callable[[], float] = time.monotonic, kept: Path | None = None):
+        self._pin, self._clock, self._kept = pin, clock, kept
+        self.wrong, self.locked = 0, False
         self._tokens: dict[str, tuple[str, float]] = {}
+        if kept and kept.exists():
+            try:
+                state = json.loads(kept.read_text())
+                self.wrong, self.locked = int(state["wrong"]), bool(state["locked"])
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                self.locked = True  # unreadable: locked, rather than open
+                print(f"(phone: couldn't read {kept} ({e!r}): calls are locked until unlocked)", flush=True)
 
-    @property
-    def locked(self) -> bool:
-        return self._clock() < self._locked_until
+    def unlock(self) -> None:
+        self.wrong, self.locked = 0, False
+        self._keep()
+
+    def _keep(self) -> None:
+        if self._kept:
+            self._kept.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(self._kept, json.dumps({"wrong": self.wrong, "locked": self.locked}))
 
     def token(self, pin: str, call: str) -> str | None:
         """A token for `call`'s audio, for the right PIN; None for a wrong one, or while locked."""
         if self.locked:
             return None
         if not hmac.compare_digest(pin.encode(), self._pin.encode()):
-            self._wrong += 1
-            if self._wrong >= PIN_TRIES:
-                self._wrong, self._locked_until = 0, self._clock() + LOCKED_S
+            self.wrong += 1
+            self.locked = self.wrong >= PIN_TRIES
+            self._keep()
             return None
-        self._wrong = 0
+        if self.wrong:
+            self.wrong = 0
+            self._keep()
         token = secrets.token_urlsafe(24)
         self._tokens[token] = (call, self._clock() + TOKEN_S)
         return token
@@ -342,8 +373,12 @@ def make_app(
     ticket: Callable[[], str],
     gate: Gate | None = None,
     asking: dict[str, bytes] | None = None,
+    tell: Callable[[str], None] | None = None,
+    ask_to_unlock: Callable[[], None] | None = None,
 ):
-    """`asking`: ASKING's lines in TARS's voice, as WAV files, by name; one that's missing is said by Twilio."""
+    """`asking`: ASKING's lines in TARS's voice, as WAV files, by name; one that's missing is said by Twilio.
+    `tell(text)`: tells the PIN's holder of each wrong PIN; `ask_to_unlock()`: asks them to unlock calls, once
+    they're locked."""
     from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -409,7 +444,10 @@ def make_app(
         digits = said.get("Digits") or heard_pin(said.get("SpeechResult", ""))
         # Fewer or more digits than it has, misheard, isn't a wrong PIN: it says nothing of the PIN, so it isn't
         # counted towards the lock. A wrong one is, and both are asked again, while the call has asks left.
+        wrong_before = gate.wrong
         token = gate.token(digits, sid) if len(digits) == len(settings.pin) else None
+        if gate.wrong > wrong_before:
+            await asyncio.to_thread(told_of_wrong, said.get("From", "?"))
         if token is None and not gate.locked and asked.get(sid, ASKS) < ASKS:
             return ask("again", sid)
         if token is None or busy.locked():
@@ -419,6 +457,20 @@ def make_app(
         audio = quoteattr("wss" + settings.url.removeprefix("https") + "/audio")
         parameter = f'<Parameter name="token" value={quoteattr(token)}/>'
         return xml(f"<Connect><Stream url={audio}>{parameter}</Stream></Connect>")
+
+    def told_of_wrong(number: str) -> None:
+        """A wrong PIN, told to its holder; the last before the lock, with a way to unlock."""
+        try:
+            if gate.locked:
+                if tell:
+                    tell(f"A wrong PIN on a call from {number}: that's {PIN_TRIES} in a row, so calls are locked.")
+                if ask_to_unlock:
+                    ask_to_unlock()
+            elif tell:
+                left = PIN_TRIES - gate.wrong
+                tell(f"A wrong PIN on a call from {number}. {left} more and calls are locked until you unlock them.")
+        except Exception as e:  # noqa: BLE001 - only the news of it
+            print(f"(phone: couldn't tell of a wrong PIN: {e!r})", flush=True)
 
     def start(sid: str) -> None:
         """TARS joins the call now, not once its audio is here."""
@@ -536,7 +588,7 @@ def main() -> None:
 
     from .bodykeys import Tickets
     from .config import load_config, with_keys
-    from .wiring import env_keys, make_event_log, make_voice
+    from .wiring import env_keys, make_event_log, make_voice, phone_telegram
 
     parser = argparse.ArgumentParser(prog="python -m voice_assistant.phone")
     parser.add_argument("--port", type=int, default=8790)
@@ -546,7 +598,24 @@ def main() -> None:
     cfg = load_config(root / "config.toml")
     if not cfg.bodies.enabled:
         raise wrong("a phone call is a body: it needs [bodies] enabled")
-    tickets = Tickets(make_event_log(cfg, root).store)
+    events = make_event_log(cfg, root)
+    tickets = Tickets(events.store)
+    gate = Gate(settings.pin, kept=root / "voice_data" / "phone" / "lock.json")
+    tell, ask = phone_telegram(cfg, root, events.store.folder, settings.person)
+    if not tell:
+        print("(phone: no Telegram chat for TARS_PHONE_PERSON: wrong PINs aren't told, and a lock stays until "
+              "voice_data/phone/lock.json is deleted)", flush=True)  # fmt: skip
+
+    def ask_to_unlock() -> None:
+        def unlock() -> str:
+            gate.unlock()
+            return "Calls are unlocked."
+
+        if ask:
+            ask("Calls to TARS are locked after wrong PINs. Unlock them?", unlock)
+
+    if gate.locked:
+        ask_to_unlock()  # again: what was waiting went with the last run
     env, t = root / ".env", cfg.tts
     kind = f"{t.provider}|{t.model}|{t.voice}|{t.cartesia_voice}|{t.instructions}|{t.effect}"
 
@@ -555,7 +624,7 @@ def main() -> None:
 
     asking = in_tars_voice(voice, root / "voice_data" / "phone", kind)
     brain = f"ws://127.0.0.1:{cfg.bodies.port}"
-    app = make_app(settings, brain, lambda: tickets.issue(settings.person), asking=asking)
+    app = make_app(settings, brain, lambda: tickets.issue(settings.person), gate, asking, tell, ask_to_unlock)
     uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=64 * 1024, access_log=False)
 
 

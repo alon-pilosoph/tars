@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 OPENAI_TIMEOUT_S = 15.0
 BROWSER_TIMEOUT_S = 120.0  # a browser turn at high effort over a long errand's pages
 QUICK_TIMEOUT_S = 4.0  # the quick brain's replies take well under a second
+UNLOCK_WAIT_S = 30 * 86400.0  # how long a Telegram button to unlock calls (phone.py) stays good
 PHRASES = "voice_data/phrases"  # the short lines TARS makes ahead, kept across restarts
 MUTED_FILE = "voice_data/muted"  # there while TARS is muted, so a restart keeps it muted
 
@@ -986,6 +987,30 @@ def make_approvals(cfg: Config, root: Path, folder: Path):
             bot.send(chat, text)
 
     return Approvals(folder, lambda person: chats.get((person or "").strip().lower()), post)
+
+
+def phone_telegram(cfg: Config, root: Path, folder: Path, person: str | None):
+    """For phone.py: (tell(text), ask(what, do)) in `person`'s Telegram chat, the second with Approve and Cancel (as
+    approvals.py asks, its taps coming back through the Telegram service); (None, None) without a chat for them."""
+    from .approvals import Approvals
+    from .config import TELEGRAM_KEY
+    from .telegram import Bot
+
+    token = dotenv_values(root / ".env").get(TELEGRAM_KEY)
+    chats = {name.strip().lower(): chat for name, chat in cfg.telegram.people.items()}
+    chat = chats.get((person or "").strip().lower())
+    if not (cfg.telegram.enabled and token and chat):
+        return None, None
+    bot = Bot(token)
+
+    def post(to: int, text: str, buttons: list[tuple[str, str]]) -> None:
+        if buttons:
+            bot.send_buttons(to, text, buttons, preview=False)
+        else:
+            bot.send(to, text)
+
+    approvals = Approvals(folder, lambda _: chat, post, wait_s=UNLOCK_WAIT_S, clear=False)
+    return (lambda text: bot.send(chat, text)), (lambda what, do: approvals.ask(person, "", what, do))
 
 
 def make_calls(
