@@ -43,6 +43,17 @@ def test_a_drifting_grid_is_still_read_cell_for_cell():
     assert (fit(drawn(ART, drift=3)) == ART).all()
 
 
+def test_art_on_64_with_a_few_half_cell_details_is_read_on_64():
+    """A model paints a few details (an eye's glint) on half cells: a finer grid explains those a little better, but
+    shrunk back to 64 it averages them into muddy cells, so the asked-for 64 is read when it's nearly as good."""
+    art = np.kron(ART, np.ones((2, 2, 1), np.uint8))
+    rng = np.random.default_rng(3)
+    art[rng.integers(0, 128, 100), rng.integers(0, 128, 100)] = (255, 255, 255)
+    picture = np.asarray(Image.open(io.BytesIO(drawn(art))).convert("RGB"))
+    cells, score = display._grid(picture)
+    assert cells.shape[:2] == (SIZE, SIZE) and score > 0.95
+
+
 def test_coarser_art_is_scaled_up_whole():
     small = ART[:32, :32]
     frame = fit(drawn(small))

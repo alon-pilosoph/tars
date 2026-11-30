@@ -259,7 +259,8 @@ job (an integration for its make); TARS only shows what Home Assistant already h
 
 A `[[home.devices]]` with `kind = "display"` is a 64x64 RGB LED panel (HUB75) for TARS to draw on (`display.py`).
 **draw** takes what to draw in a few words ("draw a fox in the snow"): OpenAI's image model (`model`, by default
-`gpt-image-2.6-sunburst`, at `quality` medium) paints it as pixel art, TARS reads that art onto the panel's grid, and
+`gpt-image-2.6-sunburst`, at `quality` medium) paints it as retro pixel art in a limited palette (the prompt asks only for that, the grid and features thick enough
+to show; colours and mood come from what was asked), TARS reads that art onto the panel's grid, and
 a picture of how the panel shows it goes to the asker's [TARS page](webui.md) and Telegram chat, like a camera's
 snapshot. It takes about 20 seconds, so TARS says "One moment." first, and costs a few cents a picture, counted in
 [usage](usage.md) with the rest (the image model has no price in `prices.toml` yet, so it shows as not priced); once
@@ -267,7 +268,9 @@ the month's cap is reached it draws nothing.
 
 Asking a model for "64x64" doesn't get 64 cells, and the grid it draws drifts a pixel here and there, so the grid is
 found, not assumed: the cell counts whose lines sit on the most colour edges are tried, each line moved to the
-strongest edge near it, and the grid whose flat cells rebuild the image best is read, a colour per cell. Coarser art is
+strongest edge near it, and the grid whose flat cells rebuild the image best is read, a colour per cell. The asked-for
+64x64 wins when it's nearly as good: a model paints a few details (an eye's glint) on half cells, which a finer grid
+explains a little better, but shrinking that back to 64 averages them away. Coarser art is
 scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
 Dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the panel's colour
 path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). Bold, simple subjects come

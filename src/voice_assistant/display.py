@@ -29,13 +29,17 @@ TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow mome
 FRAME_FILE = Path("display") / "last.png"
 FLOOR = 34  # the dimmest a coloured cell is drawn: below about 8 the panel lights nothing, and the curve eats more
 MIN_GRID = 0.7  # how well a grid must rebuild the image for it to count as pixel art
+# How much worse than the best grid the asked-for 64x64 may rebuild the image and still be read. A model paints a few
+# details (an eye's glint) on half cells, so a finer grid always explains a little more; but shrinking that finer
+# grid back to 64 averages those details away, where reading on 64 keeps them.
+PREFER_64 = 0.03
+# Only what the panel needs (an exact grid, flat cells, features thick enough to show) and one style: retro pixel art
+# in a limited palette. Colours and mood are left to what was asked for: asking for vibrant, saturated colours and no
+# dark areas made every picture loud, and a dark background is fine on LEDs (dim colours are lifted anyway).
 PROMPT = (
-    "Retro pixel art to show on a 64x64 HUB75 LED matrix display. Draw on an exact 64x64 pixel grid: the 1024x1024 "
-    "image is 64 columns and 64 rows of solid 16x16-pixel squares, every square one flat color, no anti-aliasing, no "
-    "sub-pixel detail, no border, no text unless asked for. Retro arcade aesthetic, vibrant saturated colors, crisp "
-    "pixel edges, bold simple shapes, every feature at least 2 squares thick. A single subject is bright and stands "
-    "out clearly against a dark background; a scene has rich, bright colors across the whole of it and no large dark "
-    "areas. Subject: {goal}."
+    "Retro pixel art for a 64x64 LED matrix, in a limited palette of about 8 to 12 colors. Draw on an exact 64x64 "
+    "grid: the 1024x1024 image is 64 columns and 64 rows of solid 16x16-pixel squares, every square one flat color, "
+    "no anti-aliasing, no border, no text unless asked for. Every feature at least 2 squares thick. Subject: {goal}."
 )
 
 
@@ -110,8 +114,9 @@ def _cells(a: np.ndarray, xl: np.ndarray, yl: np.ndarray) -> np.ndarray:
 
 
 def _grid(a: np.ndarray, top: int = 6) -> tuple[np.ndarray, float]:
-    """The art's cells, read on the grid that rebuilds it best; of grids within 0.01 of the best, the one with the
-    fewest cells (more cells always rebuild a little better)."""
+    """The art's cells: on 64x64, as asked, when that rebuilds it within PREFER_64 of the best grid; else on the grid
+    that rebuilds it best, of those within 0.01 of the best the one with the fewest cells (more cells always rebuild a
+    little better)."""
     af = a.astype(np.float32)
     spread = float(np.abs(af - af.mean(axis=(0, 1))).mean()) + 1e-9
     g = af.mean(axis=2)
@@ -123,6 +128,10 @@ def _grid(a: np.ndarray, top: int = 6) -> tuple[np.ndarray, float]:
             yl = _snapped(ey, ny)
             found.append((_rebuild(af, spread, xl, yl), nx * ny, xl, yl))
     best = max(f[0] for f in found)
+    if a.shape[0] >= 2 * SIZE and a.shape[1] >= 2 * SIZE:
+        xl, yl = _snapped(ex, SIZE), _snapped(ey, SIZE)
+        if (score := _rebuild(af, spread, xl, yl)) >= best - PREFER_64:
+            return _cells(a, xl, yl), score
     score, _, xl, yl = min((f for f in found if f[0] >= best - 0.01), key=lambda f: f[1])
     return _cells(a, xl, yl), score
 
