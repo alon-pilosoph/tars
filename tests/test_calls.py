@@ -193,6 +193,7 @@ def test_talking_over_it_stops_it_and_only_what_was_heard_is_kept(a, log):
     assert kept[0] == "count for me" and kept[1].startswith("One two three four.")
     assert kept[1].endswith("…") and "seven" not in kept[1]
     assert it.brain.asked[-1] == "[Interrupted you] stop that now"
+    assert it.brain.cuts >= 1  # what it told (the news) wasn't all heard: taken back
 
 
 def test_one_unsure_word_only_pauses_it_and_it_goes_on_from_the_word_it_was_on(a):
@@ -480,6 +481,8 @@ def test_who_is_taking_the_turn():
     assert takes_the_turn("eleven", "Ten or eleven?") and not takes_the_turn("do you want ten", "Do you want ten?")
     assert says_bye("Okay, bye TARS") and says_bye("hang up please") and says_bye("that's all, thanks")
     assert not says_bye("thanks") and not says_bye("never mind") and not says_bye("say bye to mom")
+    assert says_bye("Can you hang up?") and says_bye("Got it. Okay. I think we're done.")
+    assert not says_bye("can you hang up the laundry") and not says_bye("I think the lights are on")
 
 
 def test_a_message_for_someone_else_waits_for_approval_and_their_own_reminder_does_not(a, monkeypatch):

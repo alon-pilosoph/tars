@@ -44,7 +44,8 @@ from .stt import FluxCall
 PHONE_RULES = (
     "You're on a phone call, and they may be driving. Talk the way people do on the phone: one or two short "
     "sentences, then let them speak. No lists, nothing to look at; send anything long or visual and say you sent it. "
-    "Every message on the call is meant for you. Ask before anything hard to undo.\n"
+    "Every message on the call is meant for you. Ask before anything hard to undo. The call ends when they say bye or "
+    "ask you to hang up.\n"
     "Some things aren't done on a call alone (changing TARS or Home Assistant, automations, a message or reminder for "
     "someone else): they go to the caller's Telegram chat, and are done once they tap Approve. Then say it's waiting "
     "for their tap, never that it's done or sent.\n"
@@ -85,7 +86,10 @@ GO_ON = re.compile(r"(?:mm+|mm ?hm+|m+hm+|uh ?huh|hm+|uh|um|yeah|yep|yes|ok|okay
 STOPS = frozenset(["stop", "wait", "no", "hold", "tars", "actually", "enough", "quiet", "pause", "sorry"])
 CANCELS = frozenset(["stop", "wait", "no", "cancel", "never", "forget", "actually", "don't"])
 BYE = re.compile(r"\b(?:bye|goodbye|see you|that'?s (?:all|it)|we'?re done|i'?m done)\b")
-HANG_UP = re.compile(r"(?:(?:ok|okay|please|you can|tars) )*hang up(?: (?:now|please|tars|the phone))*")
+HANG_UP = re.compile(
+    r"(?:(?:ok|okay|so|please|just|tars|you can|(?:can|could|would|will) you|go ahead and) )*"
+    r"hang up(?: (?:now|please|tars|the phone|on me))*"
+)
 
 
 def words(text: str) -> list[str]:
@@ -558,6 +562,8 @@ class CallConversation:
         stays in the conversation as far as it was heard, with what it sent and set."""
         brain = turn.brain
         brain.interrupt()
+        if not (turn.went and turn.heard and turn.heard == turn.spoken):
+            brain.cut_short()  # written, maybe, but never all heard
         sent, changes = list(brain.sent), list(brain.changes)
         by, service = brain.answered_by, brain.quick_service
         answer.written.drop()
@@ -718,6 +724,7 @@ class CallConversation:
             turn.heard = turn.spoken
         else:
             turn.heard = " ".join(w for w, end in turn.words if end * 2 * self._rate <= upto)
+            turn.brain.cut_short()  # what it told (the news) wasn't all heard
         turn.cut = True
         turn.stop.set()
         if turn.playing and not self.link.gone.is_set():

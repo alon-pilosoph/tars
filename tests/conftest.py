@@ -257,6 +257,9 @@ class RecordingBrain:
     def interrupt(self):
         pass
 
+    def cut_short(self):
+        self.cuts = getattr(self, "cuts", 0) + 1
+
     def stream_reply(self, text, request=None):
         self.asked.append(text)
         self.requests.append(request)

@@ -128,6 +128,11 @@ ASK_DONT_REFUSE = (
     "When a request could mean more than one thing and a wrong guess would matter, ask one short question that names "
     "the choices, instead of guessing or saying you can't."
 )
+# A reply is all TARS does until they speak again: "give me a second" with nothing behind it leaves them waiting.
+DO_IT_NOW = (
+    'Never end a reply on a promise to do something ("give me a second", "let me check"): your turn is over when '
+    "your reply is, so whatever needs a tool, call it in this reply."
+)
 # What a model can do itself, with its tools.
 CAN_WEB = "look things up on the web, with web search"
 CAN_SEND = "send a link, a note, a list or a text file to the household's TARS page, with the send tool"
@@ -393,6 +398,7 @@ def abilities(can: list[str], hand_offs: list[tuple[str, str, list[str], list[st
     TARS can't do at all, from one place, so it never claims what it can't do or hands over what it could have done."""
     parts = [f"What you can do yourself: {'; '.join(can)}."] if can else []
     parts.append(ASK_DONT_REFUSE)
+    parts.append(DO_IT_NOW)
     for marker, intro, needs, examples in hand_offs:
         quoted = " or ".join(f'"{e}"' for e in examples)
         reply = f"reply with exactly {marker} and nothing else"
@@ -558,6 +564,9 @@ class Brain(Protocol):
 
     def interrupt(self) -> None:
         """From another thread: stop writing the reply in progress; its stream ends with an error."""
+
+    def cut_short(self) -> None:
+        """The last reply, written whole, wasn't all heard: its markers' providers are told (toolbox.Marker.cut)."""
 
     def warm(self) -> None:
         """Get a connection ready, when TARS wakes, so the reply doesn't wait to connect."""
@@ -810,6 +819,7 @@ class OpenAIChat:
         self._history: list[dict] = []
         self._asked: dict | None = None  # the question of the reply in progress, or the last one
         self._writing = _Writing()
+        self._handed_back: Request | None = None  # the last reply's request, once its markers were handed back
         # A reply is written on the voice's thread while the next can start, or be forgotten, on another.
         self._lock = threading.Lock()
         self._last_turn_at = self._previous_turn_at = 0.0
@@ -842,6 +852,7 @@ class OpenAIChat:
             self._history.append(self._asked)
             put_away(self._history)
             self.sent, self.changes = [], []
+            self._handed_back = None
             self._writing = writing = _Writing(self.first_answerer)
             if request.attached:
                 # Its words are from anywhere, as a web page's are, and are the message itself: there's no writing
@@ -946,6 +957,7 @@ class OpenAIChat:
         if not answer.strip() and not self.sent:
             raise ReplyFailed("the reply was empty")
         unmarked.heard(writing.request)
+        self._handed_back = writing.request
         self._remember(answer, writing)
 
     def _without_the_web(self) -> list:
@@ -1130,6 +1142,17 @@ class OpenAIChat:
 
     def interrupt(self) -> None:
         _stop(self._writing, "interrupted")
+
+    def cut_short(self) -> None:
+        request, self._handed_back = self._handed_back, None
+        if request is None:
+            return  # no reply since, or one that was never finished: its markers were never handed back
+        for marker in self._toolbox.markers:
+            if marker.cut:
+                try:
+                    marker.cut(request)
+                except Exception as e:  # noqa: BLE001 - a provider that can't take it never costs the call
+                    print(f"(couldn't tell a marker its reply was cut: {e!r})")
 
     def warm(self) -> None:
         if self._client is None:

@@ -2,9 +2,9 @@
 conversation.
 
 Twilio calls this small web server when the number rings, and it answers only a caller it's told to, who then says
-or keys a PIN, asked for in TARS's own voice. The call's audio comes over a WebSocket (Twilio's Media Streams: 8 kHz mu-law, both ways), and goes to TARS over
-the body link, let in by a one-time ticket as the Talk page is. So a call is never "at home": nothing said on it
-unlocks a door, and nothing TARS says by itself goes to it.
+or keys a PIN, asked for in TARS's own voice. The call's audio comes over a WebSocket (Twilio's Media Streams: 8 kHz
+mu-law, both ways), and goes to TARS over the body link, let in by a one-time ticket as the Talk page is. So a call is
+never "at home": nothing said on it unlocks a door, and nothing TARS says by itself goes to it.
 
 Settings are in .env: TWILIO_AUTH_TOKEN, TARS_PHONE_URL (this server's public https:// address), TARS_PHONE_ALLOWED
 (the caller's number, +E.164; commas between several), TARS_PHONE_PIN (7 digits or more), TARS_PHONE_PERSON (who the
@@ -380,8 +380,9 @@ def make_app(
         if asked[sid] == 1:
             asyncio.get_running_loop().call_later(120.0, asked.pop, sid, None)
         action = quoteattr(settings.url + "/pin")
-        line = (f"<Play>{escape(settings.url)}/say/{what}.wav</Play>" if what in asking  # fmt: skip
-                else f"<Say>{ASKING[what]}</Say>")  # fmt: skip
+        line = f"<Say>{ASKING[what]}</Say>"
+        if what in asking:
+            line = f"<Play>{escape(settings.url)}/say/{what}.wav</Play>"
         return xml(f'<Gather input="dtmf speech" action={action} method="POST" numDigits="{len(settings.pin)}" '
                    'finishOnKey="#" timeout="8" speechTimeout="auto" speechModel="numbers_and_commands" '
                    f'language="en-US">{line}</Gather><Hangup/>')  # fmt: skip
@@ -547,8 +548,11 @@ def main() -> None:
         raise wrong("a phone call is a body: it needs [bodies] enabled")
     tickets = Tickets(make_event_log(cfg, root).store)
     env, t = root / ".env", cfg.tts
-    kind = "|".join((t.provider, t.model, t.voice, t.cartesia_voice, t.instructions, t.effect))
-    voice = lambda: make_voice(with_keys(cfg, env_keys(env))[0], env)  # noqa: E731
+    kind = f"{t.provider}|{t.model}|{t.voice}|{t.cartesia_voice}|{t.instructions}|{t.effect}"
+
+    def voice():
+        return make_voice(with_keys(cfg, env_keys(env))[0], env)
+
     asking = in_tars_voice(voice, root / "voice_data" / "phone", kind)
     brain = f"ws://127.0.0.1:{cfg.bodies.port}"
     app = make_app(settings, brain, lambda: tickets.issue(settings.person), asking=asking)
