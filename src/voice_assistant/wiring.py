@@ -1034,27 +1034,18 @@ def make_pipeline(
     with `feeds` (feeds.py), it reads and manages the RSS feeds people follow; with `skills` (skills.py), it's taught
     skills and preferences, and knows them; with `myself` (myself.py), it knows itself; with `pages` (pages.py), it
     reads the page a link goes to; with `memory` (memory.py), it knows each person and the household."""
-    from .effects import apply_effect
     from .stt import (
         DeepgramTranscriber,
         FallbackTranscriber,
         FluxTranscriber,
         OpenAITranscriber,
     )
-    from .tts import CartesiaSpeech, DeepgramSpeech, OpenAISpeech
-
     env = root / ".env"
     keys = env_keys(env)
     cfg, _ = with_keys(cfg, keys)
     client = make_openai_client(env) if OPENAI_KEY in keys else None
     brain = brains(cfg, root, typed, reminders, home, browser, feeds, skills, myself, pages, memory)()
-    if cfg.tts.provider == "deepgram":
-        speech = DeepgramSpeech(api_key(env, DEEPGRAM_KEY), cfg.tts)
-    elif cfg.tts.provider == "cartesia":
-        speech = CartesiaSpeech(api_key(env, CARTESIA_KEY), cfg.tts)
-    else:
-        speech = OpenAISpeech(client, cfg.tts)
-    voice = apply_effect(speech, cfg.tts.effect)
+    voice = make_voice(cfg, env, client)
     if typed:
         return None, brain, voice
     if cfg.stt.provider == "openai":
@@ -1068,6 +1059,21 @@ def make_pipeline(
         return streaming, brain, voice
     backup = OpenAITranscriber(client, dataclasses.replace(cfg.stt, model=OPENAI_STT_MODEL))
     return FallbackTranscriber(streaming, backup), brain, voice
+
+
+def make_voice(cfg: Config, env: Path, client=None):
+    """TARS's voice, as config.toml picks it (already cut down to the keys in `env`), with its effect. `client`:
+    OpenAI's, for its voices."""
+    from .effects import apply_effect
+    from .tts import CartesiaSpeech, DeepgramSpeech, OpenAISpeech
+
+    if cfg.tts.provider == "deepgram":
+        speech = DeepgramSpeech(api_key(env, DEEPGRAM_KEY), cfg.tts)
+    elif cfg.tts.provider == "cartesia":
+        speech = CartesiaSpeech(api_key(env, CARTESIA_KEY), cfg.tts)
+    else:
+        speech = OpenAISpeech(client or make_openai_client(env), cfg.tts)
+    return apply_effect(speech, cfg.tts.effect)
 
 
 def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = False) -> Transcriber:

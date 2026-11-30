@@ -16,7 +16,7 @@ from voice_assistant.bodykeys import BodyKeys, Tickets
 from voice_assistant.bodylink import BodyListener, welcome
 from voice_assistant.phone import Call, Gate, Settings, make_app, mulaw_decode, mulaw_encode, signature
 
-SETTINGS = Settings("secret", "https://tars.example", frozenset({"+15550100"}), "246810", "Robin")
+SETTINGS = Settings("secret", "https://tars.example", frozenset({"+15550100"}), "2468102", "Robin")
 WELCOME = json.dumps({"type": "welcome", "room": "r", "play_rate": 24000, "max_listen_s": 120})
 
 
@@ -50,26 +50,80 @@ def test_only_twilio_and_only_an_allowed_caller():
     assert "<Gather" in post(web, "/voice")
     assert "<Reject" in post(web, "/voice", signed=False)
     assert "<Reject" in post(web, "/voice", From="+15550199")
-    assert "Stream" not in post(web, "/pin", signed=False, Digits="246810")
-    assert "Stream" not in post(web, "/pin", Digits="000000")
-    assert '<Stream url="wss://tars.example/audio">' in post(web, "/pin", Digits="246810")
+    assert "Stream" not in post(web, "/pin", signed=False, Digits="2468102")
+    assert "Stream" not in post(web, "/pin", Digits="0000000")
+    assert '<Stream url="wss://tars.example/audio">' in post(web, "/pin", Digits="2468102")
+
+
+def test_the_pin_may_be_said_and_is_asked_in_tars_voice():
+    web = TestClient(make_app(SETTINGS, "ws://127.0.0.1:1", lambda: "t", asking={"pin": b"RIFF"}))
+    asked = post(web, "/voice")
+    assert 'input="dtmf speech"' in asked and 'numDigits="7"' in asked
+    assert "<Play>https://tars.example/say/pin.wav</Play>" in asked
+    assert web.get("/say/pin.wav").content == b"RIFF" and web.get("/say/nope.wav").status_code == 404
+    assert "<Say>Once more?</Say>" in post(web, "/pin", SpeechResult="two four six eight")  # not in its voice: Twilio's
+    assert "<Stream" in post(web, "/pin", SpeechResult="Two four six, eight 1 oh 2.")
+
+
+def test_a_misheard_pin_is_asked_again_and_not_counted_a_wrong_one():
+    now = [0.0]
+    gate = Gate("2468102", lambda: now[0])
+    web = client(gate=gate)
+    for call in range(phone.PIN_TRIES + 2):
+        sid = f"CA{call}"
+        assert "<Gather" in post(web, "/voice", CallSid=sid)
+        for _ in range(phone.ASKS - 1):
+            assert "<Gather" in post(web, "/pin", CallSid=sid, SpeechResult="to for sex")
+        assert "<Hangup/>" in post(web, "/pin", CallSid=sid, SpeechResult="to for sex")  # out of asks
+    assert not gate.locked
+    assert "<Gather" in post(web, "/voice", CallSid="CA9")
+    assert "<Gather" in post(web, "/pin", CallSid="CA9", Digits="1111111")  # wrong, counted, asked again
+    assert "<Stream" in post(web, "/pin", CallSid="CA9", Digits="2468102")
+
+
+def test_heard_pin():
+    assert phone.heard_pin("2468 102.") == phone.heard_pin("two four six eight one oh two") == "2468102"
+    assert phone.heard_pin("my pin is 7") == "7"
+
+
+def test_the_asking_is_made_once_for_each_voice(tmp_path):
+    made = []
+
+    class Voice:
+        sample_rate = 8000
+
+        def stream(self, text):
+            made.append(text)
+            yield b"\0\0" * 80
+
+    for _ in range(2):
+        asking = phone.in_tars_voice(Voice, tmp_path, "cartesia|x")
+    assert set(asking) == set(phone.ASKING) and asking["pin"].startswith(b"RIFF")
+    assert made == list(phone.ASKING.values())
+    phone.in_tars_voice(Voice, tmp_path, "cartesia|y")
+    assert len(made) == 2 * len(phone.ASKING)
+
+    def broken():
+        raise RuntimeError("no key")
+
+    assert phone.in_tars_voice(broken, tmp_path / "other", "z") == {}
 
 
 def test_wrong_pins_lock_it_and_a_token_is_good_once_for_its_own_call():
     now = [0.0]
-    gate = Gate("246810", lambda: now[0])
-    token = gate.token("246810", "CA1")
+    gate = Gate("2468102", lambda: now[0])
+    token = gate.token("2468102", "CA1")
     assert not gate.redeem(token, "CA2") and not gate.redeem(token, "CA1")  # used up by the wrong call
-    token = gate.token("246810", "CA1")
+    token = gate.token("2468102", "CA1")
     assert gate.redeem(token, "CA1") and not gate.redeem(token, "CA1")
-    token = gate.token("246810", "CA1")
+    token = gate.token("2468102", "CA1")
     now[0] += phone.TOKEN_S + 1
     assert not gate.redeem(token, "CA1") and not gate.redeem("", "")
     for _ in range(phone.PIN_TRIES):
         assert gate.token("1", "CA1") is None
-    assert gate.locked and gate.token("246810", "CA1") is None
+    assert gate.locked and gate.token("2468102", "CA1") is None
     now[0] += phone.LOCKED_S + 1
-    assert gate.token("246810", "CA1")
+    assert gate.token("2468102", "CA1")
 
 
 def test_audio_without_a_token_is_closed():
@@ -81,9 +135,9 @@ def test_audio_without_a_token_is_closed():
 
 def test_the_settings_must_be_safe():
     env = {"TWILIO_AUTH_TOKEN": "x", "TARS_PHONE_URL": "https://a", "TARS_PHONE_ALLOWED": "+1",
-           "TARS_PHONE_PIN": "123456"}  # fmt: skip
+           "TARS_PHONE_PIN": "1234567"}  # fmt: skip
     assert Settings.read(env).person is None
-    for change in ({"TARS_PHONE_PIN": "1234"}, {"TARS_PHONE_URL": "http://a"}, {"TARS_PHONE_ALLOWED": ""}):
+    for change in ({"TARS_PHONE_PIN": "123456"}, {"TARS_PHONE_URL": "http://a"}, {"TARS_PHONE_ALLOWED": ""}):
         with pytest.raises(SystemExit):
             Settings.read({**env, **change})
 
@@ -154,7 +208,7 @@ def test_a_call_through_to_the_brain(log):
         BodyKeys(log.store).public_key, lambda h: welcome("r", 24000), host="127.0.0.1", redeem=tickets.redeem
     ).start()
     web = client(lambda: tickets.issue("Robin"), f"ws://127.0.0.1:{listener.port}")
-    token = re.search(r'value="([^"]+)"', post(web, "/pin", Digits="246810"))[1]
+    token = re.search(r'value="([^"]+)"', post(web, "/pin", Digits="2468102"))[1]
     done = threading.Event()
     frame = base64.b64encode(b"\xff" * 160).decode()
     try:
@@ -350,7 +404,7 @@ def test_tars_joins_at_the_pin_and_leaves_if_the_audio_never_comes(monkeypatch):
     monkeypatch.setattr(phone, "link_to_brain", link)
     monkeypatch.setattr(phone, "TOKEN_S", 0.3)
     with client() as web:
-        post(web, "/pin", Digits="000000")
+        post(web, "/pin", Digits="0000000")
         assert not joined.is_set()
-        post(web, "/pin", Digits="246810")
+        post(web, "/pin", Digits="2468102")
         assert joined.wait(2) and left.wait(3)
