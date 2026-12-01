@@ -259,7 +259,8 @@
           <h2>A fast guess, then a careful check</h2>
           <p class="lead">
             Stage 1 is cheap enough to run on every 80 ms of sound, so it is allowed to be a little eager. Stage 2 only
-            runs when stage 1 fires, and it is the one that opens the door.
+            runs when stage 1 fires, and it is the one that opens the door. Over a loud TV, a third look can hear the
+            person's own voice alone.
           </p>
         </div>
         <div class="two">
@@ -272,20 +273,52 @@
               <span class="m"></span>
               <div>
                 <span class="k">Stage 1</span><b>The wake model scores it</b>
-                <p class="small">microWakeWord, local, 69 KB. A score of 0.2 or more goes on.</p>
+                <p class="small">
+                  microWakeWord, local, 69 KB, small enough for a $20 board. A score of 0.47 or more goes on.<span
+                    class="d"
+                  >
+                    On a Pi, a larger option: four small heads on openWakeWord's speech embedding, averaged. It hears 30
+                    of the owner's 34 requests over his loud TV, where the best of 22 published “hey TARS” models hears
+                    23.</span
+                  >
+                </p>
                 <div class="branch">
-                  <span class="k">Close, below 0.2: a near-miss</span>
+                  <span class="k">Close, then gone: a near-miss</span>
                   <p class="small">Logged, never answered. It may be a missed “hey TARS”.</p>
                 </div>
               </div>
             </div>
-            <div class="gate-line">score 0.2 or more</div>
+            <div class="gate-line">score 0.47 or more</div>
             <div class="node strong">
               <span class="m"></span>
               <div>
                 <span class="k">Stage 2, the double-check</span
                 ><b>Vosk listens for a small grammar, and a learned layer decides</b>
-                <p class="small">Still on the Pi. Nothing has left the house yet.</p>
+                <p class="small">
+                  Still on the Pi. Nothing has left the house yet. Meanwhile speaker ID listens to the end of the name,
+                  so “Yes, Alon?” is ready the moment the check agrees.
+                </p>
+                <div class="branch d">
+                  <span class="k">Very sure, but no words made out</span>
+                  <p class="small">
+                    With the voice under the TV, the recognizer often makes out nothing at all. A wake the larger model
+                    is very sure of (0.88) then stands; any word it does hear, like “hey cars”, still decides.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="node strong">
+              <span class="m"></span>
+              <div>
+                <span class="k">A second chance, over the TV</span><b>The person's own voice, taken out of the mix</b>
+                <p class="small">
+                  Only when the check turned a wake down that was said over other speech: each enrolled person's voice
+                  is lifted out of the same 3 seconds and checked again. Then the request is heard in their voice
+                  alone.<span class="d">
+                    Target speaker extraction, on a server with a GPU (0.2 s; 23 s on a Pi). The raw check always goes
+                    first, so a guest is judged as before. Experimental, off by default.</span
+                  >
+                </p>
               </div>
             </div>
             <div class="node last" style="padding-bottom: 0">
@@ -304,31 +337,39 @@
           <div class="results">
             <h3>How well the generic models do</h3>
             <p class="small">
-              Trained on synthetic and converted voices, never on a household member. These are the models every new
-              install starts with. The clips are
+              Trained on synthetic and converted voices, never on a household member, and graded on an hour of the
+              living room's real TV that chose nothing. These are the models every new install starts with. The clips
+              are
               <a href="https://huggingface.co/datasets/alon-p/hey-tars-training">on Hugging Face</a>.
             </p>
             <div class="result">
-              <span>Held-out synthetic voices, quiet</span><span class="v">97%</span>
-              <div class="meter"><i style="width: 97%"></i></div>
+              <span>Held-out synthetic voices, quiet</span><span class="v">99%</span>
+              <div class="meter"><i style="width: 99%"></i></div>
             </div>
             <div class="result">
-              <span>Same voices with TV or people talking, 10 to 15 dB</span><span class="v">92 to 97%</span>
-              <div class="meter"><i style="width: 92%"></i><i class="range" style="left: 92%; width: 5%"></i></div>
+              <span>Same voices with TV or people talking, 10 to 15 dB</span><span class="v">94 to 97%</span>
+              <div class="meter"><i style="width: 94%"></i><i class="range" style="left: 94%; width: 3%"></i></div>
             </div>
             <div class="result">
-              <span>The owner, whom it never heard, 30 takes</span><span class="v">97%</span>
-              <div class="meter"><i style="width: 97%"></i></div>
+              <span>The owner over his own TV, voice 10 dB above it; with the second chance</span
+              ><span class="v">71 → 93%</span>
+              <div class="meter"><i style="width: 71%"></i><i class="range" style="left: 71%; width: 22%"></i></div>
             </div>
             <div class="result">
-              <span>Lookalikes let through, like “hey cars” and “hey stars”</span><span class="v">0 to 10%</span>
-              <div class="meter"><i class="range" style="width: 10%"></i></div>
+              <span>His voice as loud as the TV; with the second chance</span><span class="v">20 → 52%</span>
+              <div class="meter"><i style="width: 20%"></i><i class="range" style="left: 20%; width: 32%"></i></div>
             </div>
             <div class="result">
-              <span>False answers per hour, an hour of TV and an hour of audiobooks</span><span class="v">1 and 0</span>
+              <span>Stage 1 woken by an hour of real TV, on the speakerphone</span><span class="v">5 (was 65)</span>
               <span class="small d"
-                >One on the TV hour, when it heard “hey darts”. Stage 1 alone fires about 30 times an hour on TV and 14
-                on audiobooks; stage 2 turns down all the others.</span
+                >Five times an hour the double-check has something to turn down, and that much less is left for
+                Review.</span
+              >
+            </div>
+            <div class="result">
+              <span>False answers in hours of real TV, lab TV and audiobooks</span><span class="v">0</span>
+              <span class="small d"
+                >Lookalikes like “hey cars” and “hey stars” that the double-check lets through: 7% on average.</span
               >
             </div>
           </div>
@@ -415,29 +456,39 @@
           <div>
             <h3>A process for each job, one folder</h3>
             <div class="procs">
-              <div>The assistant</div>
+              <div>The assistant, and the brain for bodies in other rooms</div>
               <div>The web UI, FastAPI and React, behind a passkey</div>
-              <div>Telegram, if it's on</div>
+              <div>Telegram and the browser's errands, if they're on</div>
               <div>A backup to S3 every 15 minutes, if it's on</div>
+              <div>The updater, every ten minutes, if it's on</div>
               <div class="db">One SQLite database, WAL mode</div>
             </div>
             <p>
-              They share the database on the same machine, and a crash in one never takes another down.<span class="d">
-                The backup copies everything to an S3 bucket, and makes room on the card after a month.</span
+              They share the database on the same machine, and a crash in one never takes another down. Each but the
+              updater is sandboxed: its own folder writable, nothing else, no sudo.<span class="d">
+                The backup copies everything to an S3 bucket, and makes room on the card after a month. A home with no
+                microphone runs only Telegram and the web UI, from one Docker image.</span
               >
             </p>
           </div>
           <div>
             <h3>Every stage is an interface</h3>
-            <div class="chips"><code>Trigger</code><code>Transcriber</code><code>Brain</code><code>Voice</code></div>
-            <p>Swapping a cloud service for a local model is one new class and a config change.</p>
+            <div class="chips">
+              <code>Trigger</code><code>Transcriber</code><code>Brain</code><code>Voice</code><code>Body</code
+              ><code>Tool</code>
+            </div>
+            <p>
+              Swapping a cloud service for a local model is one new class and a config change. The brain names no tool:
+              each says what calling it may change, and one toolbox holds every call to the same guards.
+            </p>
           </div>
           <div>
             <h3>Every answer is measured, every change evaluated</h3>
             <p>
-              Each answer is kept with how long each stage took, which model wrote it and, if it failed, where and why.
-              48 whole conversations, hand-offs followed through, check the brain: 143 of 145 runs right on the 29
-              measured so far.
+              Each answer is kept with how long each stage took, which model wrote it and, if it failed, where and why,
+              and every paid call with what it cost, per person, under a monthly cap. 48 whole conversations, hand-offs
+              followed through, check the brain: 143 of 145 runs right on the 29 measured so far. About 2,900 tests run
+              on every push, with the dependencies audited.
             </p>
           </div>
           <div>
@@ -451,8 +502,18 @@
             </p>
           </div>
           <div>
+            <h3>It updates itself</h3>
+            <p>
+              What's merged is installed at a quiet moment, checked with that same command, and taken back if anything
+              fails. An update that changes the database or the system waits for a maintainer's tap in Telegram.
+            </p>
+          </div>
+          <div>
             <h3>Hardware</h3>
-            <p>A Raspberry Pi 4 with 8 GB and a USB speakerphone, an Anker PowerConf.</p>
+            <p>
+              A Raspberry Pi 4 with 8 GB and a USB speakerphone, an Anker PowerConf. In the bedroom, an M5Stack Atom
+              VoiceS3R on TARS's own firmware.
+            </p>
           </div>
           <div>
             <h3>Licenses</h3>
@@ -465,8 +526,8 @@
         <a class="next-link" href="features.html"
           ><span class="k">Next</span><b>What TARS does</b><span class="arrow" aria-hidden="true">→</span>
           <p>
-            Reminders that wait for “got it”, the house, who's home, Telegram, errands on any website, and wake models
-            that learn the household's voices.
+            Reminders that wait for “got it”, the house, who's home, Telegram, errands on any website, wake models that
+            learn the household's voices, a body in every room, memory for each person, and a TARS that updates itself.
           </p></a
         >
       </section>

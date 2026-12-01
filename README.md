@@ -11,16 +11,19 @@ It runs on a Raspberry Pi 4 (or 5) with a USB speakerphone, or on a Mac while yo
 
 | Part | Result |
 |---|---|
-| [Wake word](docs/wake-word.md) | Two stages, on the device: 99% of held-out voices in quiet; over an hour of real TV, answers 71% of takes 10 dB above it, gives no false answers, and wakes on the TV alone 5 times an hour (was 65) |
+| [Wake word](docs/wake-word.md) | Two stages, on the device: 99% of held-out voices in quiet; over an hour of real TV, answers 71% of takes 10 dB above it (93% with the [second chance](docs/wake-word.md#a-second-chance-over-the-tv-experimental)), gives no false answers, and wakes on the TV alone 5 times an hour (was 65). A larger option for a Pi hears 30 of the owner's 34 requests over his loud TV; the best of 22 published "hey TARS" models, 23 |
 | [Response time](docs/latency.md) | 2.2 s from you stopping to the first sound in use on the Pi; 1.2-1.5 s on a benchmark, down from about 3.5 s |
 | [Quick model](docs/models.md) | Qwen on Cerebras, then OpenAI; 149/156 on the capability benchmark at low reasoning |
 | [Whole conversations](docs/evals.md) | 48 scenarios played through the real brain, hand-offs followed through: 143/145 runs right on the 29 measured so far (from 76/87); run on request from a pull request comment |
 | [Self-learning](docs/self-learning.md) | Retrains its wake models from the household's use, installs them only if better |
-| [Runs on](docs/deployment.md) | Raspberry Pi 4 or 5 with a USB speakerphone (a Pi 4 with 8 GB and an Anker PowerConf here), or a Mac |
+| [Runs on](docs/deployment.md) | Raspberry Pi 4 or 5 with a USB speakerphone (a Pi 4 with 8 GB and an Anker PowerConf here), or a Mac; [bodies](docs/bodies.md) in other rooms, down to an ESP32; or chat-only, from one Docker image |
+| [Updates](docs/deployment.md#updates) | Installs what's merged at a quiet moment, checks itself, and takes it back if anything fails |
 
 ## Highlights
 
-- **Nothing leaves the house before the wake word's double-check agrees** ([wake word](docs/wake-word.md)).
+- **Nothing leaves the house before the wake word's double-check agrees** ([wake word](docs/wake-word.md)). Over a
+  loud TV, an optional **second chance** takes each enrolled person's own voice out of the mix and checks again, then
+  hears the rest of their request in their voice alone (target speaker extraction, on a GPU server; experimental).
 - **Answers are drafted before you finish**, and thrown away if you keep talking ([response time](docs/latency.md)).
 - **A quick model that hands off**: web questions to OpenAI, hard ones to a thinking model ([models](docs/models.md)).
 - **Evaluated as whole conversations**: hand-offs followed through, corrections, failures mid-conversation, every turn
@@ -30,24 +33,36 @@ It runs on a Raspberry Pi 4 (or 5) with a USB speakerphone, or on a Mac while yo
   history ("how was the air last night?"). A change is "done" only when the device reports it, nothing is done by a
   draft, and the door unlocks only for a trusted voice that asked, then said back three random digits; with a door
   sensor, TARS locks it once the door is shut, and only when the sensor says so just then. An agent plays
-  things on an Android TV, checking the screen step by step; anything else is a plugin ([the house](docs/home.md)).
+  things on an Android TV, checking the screen step by step, and Spotify on any speaker or TV its app runs on;
+  anything else is a plugin ([the house](docs/home.md)).
 - **Knows who's home** from whose phone is on the home Wi-Fi, asking the routers themselves: no app on anyone's
   phone; and from the front door's Nuki, whose keys it learns, so whoever unlocks it is home as they walk in, and,
   with a sensor on the door, welcomed by a skill as it shuts behind them. A
   reminder for someone who's out goes to their Telegram chat, and a message waiting for someone is said once they're
-  back ([who's home](docs/presence.md)).
+  back ([who's home](docs/presence.md)). "Where's Dana?" and "how long to get home?" are read fresh when asked, from
+  the phone's location and a drive time in Home Assistant ([the house](docs/home.md#through-home-assistant)).
 - **Knows who's talking**, locally and in parallel, so it adds no latency ([self-learning](docs/self-learning.md)).
   To know someone from the start, TARS sends them a link to a short recording session on its own speakerphone
   ([recording sessions](docs/web-ui.md#recording-sessions)).
 - **Gets to know each person**: their words for things, how they like to be answered, the people around them,
   what's coming up (asked about after). Learned as it goes, by looking back on each conversation, and used without
-  ever saying so ([memory](docs/memory.md)).
+  ever saying so. The web UI's **Memory** page shows what it knows about each person and why, to put right, forget,
+  or never learn again ([memory](docs/memory.md)).
 - **In every room**: another machine, or a small ESP32 board, is TARS's ears and voice in another room, each room its
   own conversation, with reminders said where their person was last heard ([bodies](docs/bodies.md),
   [the Atom](docs/atom.md)).
 - **A phone number**: call TARS from anywhere, the car included. One conversation until you hang up, with the same
   voice and brain: answers prepared before you finish, talking over it stops it, and it keeps only what you heard.
   What a call shouldn't do on its own waits for a tap in your chat ([calling TARS](docs/phone.md)).
+- **Talks like a person, not a command line**: "thanks" or "that's all" ends the conversation, and a request that
+  could mean two things gets a quick question, not "I can't" ([how TARS fits together](docs/architecture.md)).
+- **Never a bare "can't"**: TARS knows itself (its version, what's new, its own docs, its records and log), combines
+  what it has before refusing, and notes a real gap as a wish. A maintainer taps **Build it**, Claude Code opens a pull
+  request, and whoever asked hears "I can do it now" once it's installed ([wishes](docs/wishes.md)).
+- **Changes its own settings by asking**: "be less jokey", "you keep cutting me off", within bounds, logged and applied
+  by a restart; never who may unlock, the keys or the models ([the LLM's tools](docs/architecture.md#the-llms-tools)).
+- **Updates itself**: what's merged is installed at a quiet moment, checked, and taken back if it fails; a change to
+  the database or the system waits for a maintainer's tap ([updates](docs/deployment.md#updates)).
 - **Every paid service is optional** ([what runs instead](docs/architecture.md#running-on-the-keys-there-are)).
 - **Knows what it used and what that cost**, per service and per person (`--usage`, [usage](docs/usage.md)).
 - **A household web UI**: conversations, what TARS sent, wakes to review, reminders, voices, and a Status page:
@@ -60,14 +75,21 @@ It runs on a Raspberry Pi 4 (or 5) with a USB speakerphone, or on a Mac while yo
   ordered until you tap Order on the checkout it shows you ([the browser](docs/browser.md)).
 - **Backed up to S3** every 15 minutes, with a snapshot of the database every six hours; old audio leaves the Pi for
   the bucket ([backup](docs/backup.md)).
+- **Secured as a home device should be**: a written threat model with a test for each defense; the web UI signs in
+  with a passkey; each service is sandboxed to its own folder; plugins get only what they're granted; every tool says
+  what it may change, and one toolbox holds each call to the same guards; dependencies audited on every push
+  ([security](docs/security.md)).
 
 How a request is answered:
 
 ```mermaid
 flowchart LR
-    mic[Mic] --> wake[Wake word] --> stt[Speech to text] --> brain[Quick brain] --> voice[Voice] --> spk[Speaker]
-    brain -.-> handoff[Hand-offs]
-    wake -.->|local first| vosk[House command?<br/>Vosk on the Pi] -.->|no| stt
+    mic["Mic: the Pi's,<br/>or a body's in another room"] --> wake[Wake model] --> check[Double-check] --> stt[Speech to text] --> brain[Quick brain] --> voice[Voice] --> spk[Speaker]
+    check -.->|turned down over speech| extract["Second chance: each enrolled<br/>voice taken out of the mix"] -.->|"hey TARS"| stt
+    check -.-> sid["Who's speaking<br/>(during the check)"] -.-> brain
+    brain -.-> handoff["Hand-offs: the web, hard questions"]
+    brain -.-> tools["Tools: the house, reminders,<br/>errands, memory, itself"]
+    check -.->|local first| vosk[House command?<br/>Vosk on the Pi] -.->|no| stt
     vosk -.->|yes| house[Done, a reply made ahead] -.-> spk
 ```
 
@@ -81,6 +103,15 @@ How it learns:
 ```mermaid
 flowchart LR
     wake[Wake word] --> kept[Wakes kept] --> labels[Labelled] --> train[New pair trained] --> test[Tested] -->|better| wake
+    talk[A conversation] --> look["Looked back on,<br/>once it's quiet"] --> mem[Memories, per person] --> talk
+    voices["'Who said this?'"] --> prints[Voiceprints, per mic, nightly] --> sid[Speaker ID]
+```
+
+How it grows:
+
+```mermaid
+flowchart LR
+    ask["Someone asks for<br/>what TARS can't do"] --> wish[A wish, to the maintainers] -->|Build it| pr[Claude Code opens a PR] --> ci[CI] -->|reviewed, merged| upd["The updater installs it,<br/>checks it, or takes it back"] --> told["'I can do it now'"]
 ```
 
 ![The web UI's Home page: what TARS sent, then the conversations](docs/screenshots/home-desktop.png)
@@ -144,6 +175,8 @@ assistant, edit the system prompt.
 | [The Atom](docs/atom.md) | an ESP32 body: TARS's firmware for the M5Stack Atom VoiceS3R, setting one up, what was measured |
 | [Running TARS at home](docs/deployment.md) | the Pi, services, enrolling voices, backup, a test run |
 | [Trying it on a simulated device](docs/simulator.md) | the Pi's software in a container: tests, the browser, a service; device profiles |
+| [What TARS uses, and what it costs](docs/usage.md) | every paid call counted by service and person, `--usage`, the monthly cap |
+| [The house hub](docs/house-hub.md) | working the house from a brain that isn't at home: the split, the link, unlocking checked twice |
 | [Backing up to S3](docs/backup.md) | what goes to the bucket, making room on the Pi, archiving, bringing it back |
 | [Security](docs/security.md) | what TARS protects, the defense and test for each threat, what's still open |
 | [What's next](docs/roadmap.md) | real use, security, interrupting, plugins and updates, automations and skills, memory |

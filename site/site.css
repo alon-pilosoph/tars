@@ -1540,7 +1540,7 @@ table.cmp {
   text-decoration-color: var(--line-strong);
   text-underline-offset: 4px;
 }
-/* A glimpse of each page: the timeline's lanes, and the six features */
+/* A glimpse of each page: the timeline's lanes, and the features */
 .peek {
   margin: 10px 0 4px;
 }

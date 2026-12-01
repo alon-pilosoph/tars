@@ -325,7 +325,7 @@ they took every run under 1.45 s. Groq answered every turn in these runs; the he
 
 **Decision: Qwen on Groq first, the same Qwen on Cerebras as a hedge and a fallback, and Deepgram's EU servers.**
 Both services run the same weights, so whichever answers, it's the same model with the same prompt
-([choosing the quick model](models.md#what-tars-uses-qwen-at-low-reasoning-on-groq-first)).
+([choosing the quick model](models.md#what-tars-uses-qwen-at-low-reasoning-on-cerebras)).
 **Trade-off:** Groq's free key allows 8,000 tokens a minute, 1,000 of them written, plus a daily allowance; with
 TARS's instructions and tools that is about two requests a minute, which a conversation can use up. When Groq says
 "too many requests", Cerebras answers until Groq is ready again, so a busy minute costs about 0.2 s a turn rather than

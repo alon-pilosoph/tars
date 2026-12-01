@@ -116,6 +116,18 @@
               ><small>A small board in the bedroom, each room its own conversation.</small></a
             >
           </li>
+          <li>
+            <a href="#people"
+              ><span class="no">8</span><b>It gets to know each person</b
+              ><small>Their words for things, how they like answers, what's coming up.</small></a
+            >
+          </li>
+          <li>
+            <a href="#itself"
+              ><span class="no">9</span><b>It looks after itself</b
+              ><small>Updates itself, changes its settings by asking, and counts what it costs.</small></a
+            >
+          </li>
         </ol>
       </section>
 
@@ -257,6 +269,23 @@
                 >
               </p>
             </div>
+            <div>
+              <h3>Music where you are</h3>
+              <p>
+                “Play some jazz”, an artist, a playlist or “something I like”, through Spotify on a speaker or the TV.
+                It says it's playing only once Spotify does.<span class="d">
+                  A TV's app that has only just opened can let the first play pass, so a play that doesn't start is sent
+                  again. Pause, skip and the volume are pressed, never just said.</span
+                >
+              </p>
+            </div>
+            <div>
+              <h3>Where people are</h3>
+              <p>
+                “Where's Dana?” and “how long to get home?” are read fresh when asked, from the phone's location and a
+                drive time, never tracked in between.
+              </p>
+            </div>
           </div>
           <div class="request">
             <span class="k">Two requests</span>
@@ -388,11 +417,13 @@
             <div>
               <h3>Written back, even to a voice message</h3>
               <p>
-                A voice message is written down by the same speech to text as at home, and the reply comes in writing.
-                Chats go straight to OpenAI's model: a chat is read whole, so Qwen's faster first word buys nothing
-                there.<span class="d">
-                  Each person has their own conversation, kept until the chat has been quiet for an hour, or until they
-                  send /new.</span
+                A voice message is written down by the same speech to text as at home, and the reply comes in writing. A
+                photo or a PDF is looked at: “what is this?”, or the school's notice, read, with a reminder
+                offered.<span class="d">
+                  Chats go straight to OpenAI's model: a chat is read whole, so Qwen's faster first word buys nothing
+                  there. Each person has their own conversation; a message days later that carries it on picks it up,
+                  and /new starts afresh. Messages that piled up while Telegram was down get one answer that knows they
+                  came late.</span
                 >
               </p>
             </div>
@@ -511,10 +542,14 @@
             <div class="split">
               <div class="text">
                 <div class="k">People, in the web UI</div>
-                <h3>Voices are grouped automatically</h3>
+                <h3>“Who said this?”</h3>
                 <p>
-                  Naming one lets TARS tell that person apart. Or TARS sends a link, and a few minutes of phrases said
-                  into its speakerphone teach it the voice from the start.
+                  The Voices page shows people, one recent request at a time with TARS's guess. Each answer teaches it
+                  that voice, and that night the voiceprints are rebuilt, one for each mic, since nobody sounds the same
+                  through the bedroom's board as through the speakerphone.<span class="d">
+                    Or TARS sends a link, and a few minutes of phrases said into its speakerphone teach it the voice
+                    from the start.</span
+                  >
                 </p>
               </div>
               <figure class="shot">
@@ -652,6 +687,131 @@
             <p class="said"><b>Alon</b> Hey TARS, what's seven times eight?</p>
             <p class="said tars"><b>TARS</b> Fifty-six.</p>
             <span class="foot">0.83 s from the end of the question to the first sound, through the Atom.</span>
+          </div>
+        </div>
+      </section>
+      <section id="people" class="part">
+        <div class="part-head">
+          <div class="kicker"><span class="no">8</span>It gets to know each person</div>
+          <h2>Like someone who knows you, without saying so</h2>
+          <p class="lead">
+            TARS keeps short notes on the people it lives with: their words for things, how they like to be answered,
+            the people around them, what's coming up. It learns them as it goes, and uses them without ever saying it
+            noticed.
+          </p>
+        </div>
+        <div class="rem-grid">
+          <div class="rules">
+            <div>
+              <h3>Learned by looking back</h3>
+              <p>
+                Once a conversation has been quiet for ten minutes, TARS reads it back and keeps what's worth knowing,
+                so no reply ever waits on learning. “Remember that”, “forget that” and “no, Yossi's the plumber” work at
+                once.<span class="d">
+                  Code checks every change: only what was said to TARS, never what it overheard, and only for someone
+                  who spoke. A guess is kept as a guess, dates are written out so nothing goes stale, and a correction
+                  keeps what was true before.</span
+                >
+              </p>
+            </div>
+            <div>
+              <h3>Used, never announced</h3>
+              <p>
+                Every request is told what's kept about whoever is asking. “Ari's room” is the nursery, mornings get
+                short answers, and the day after the interview it asks how it went, once. Never “as you told me”.<span
+                  class="d"
+                >
+                  It changes how it says things, never what's true. Someone it doesn't recognise gets only what's the
+                  household's, and a surprise asked to be kept private stays in its own chat.</span
+                >
+              </p>
+            </div>
+            <div>
+              <h3>Seen, and put right</h3>
+              <p>
+                The Memory page shows what TARS knows about each person, where it came from, and what it replaced. Put
+                it right, forget it, or tell it never to learn that again.
+              </p>
+            </div>
+            <div>
+              <h3>A conversation, not commands</h3>
+              <p>
+                “Thanks” or “that's all” ends it. A request that could mean two things gets a quick question, not “I
+                can't”.
+              </p>
+            </div>
+          </div>
+          <div class="request">
+            <span class="k">A week after “warm means 24 for me”</span>
+            <p class="said"><b>Alon</b> Hey TARS, make it warm in here.</p>
+            <p class="said tars"><b>TARS</b> AC's on, 24.</p>
+            <span class="foot">Learned from an earlier conversation, and never mentioned.</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="itself" class="part">
+        <div class="part-head">
+          <div class="kicker"><span class="no">9</span>It looks after itself</div>
+          <h2>It updates, adjusts and accounts for itself</h2>
+          <p class="lead">
+            Nobody has to SSH into the Pi. TARS installs what's merged, changes its own settings when asked, and keeps
+            count of what it spends.
+          </p>
+        </div>
+        <div class="rem-grid">
+          <div class="rules">
+            <div>
+              <h3>It updates itself, and takes it back</h3>
+              <p>
+                What's merged is installed at a quiet moment, checked, and undone if anything fails, and the maintainers
+                hear either way.<span class="d">
+                  It keeps the database and its settings first. An update that changes the database or the system waits
+                  for a maintainer's tap on Install in Telegram.</span
+                >
+              </p>
+            </div>
+            <div>
+              <h3>Settings by asking</h3>
+              <p>
+                “Be less jokey”, “you keep cutting me off”, “remember our chats longer”: changed within bounds, logged
+                with who asked, and applied seconds later.<span class="d">
+                  Never who may unlock or set up the house, the keys or the models, and a wake threshold can't go where
+                  TARS would never wake.</span
+                >
+              </p>
+            </div>
+            <div>
+              <h3>Never a bare “can't”</h3>
+              <p>
+                Asked for something new, TARS first combines what it has: a skill, a reminder, the house, the web. Only
+                when nothing does is it a wish, with exactly what stopped it.
+              </p>
+            </div>
+            <div>
+              <h3>It knows what it costs</h3>
+              <p>
+                Every paid call is counted as it ends, by service and by person, with a monthly cap.<span class="d">
+                  Even a draft thrown away because you kept talking: the provider bills it, so TARS counts it.</span
+                >
+              </p>
+            </div>
+            <div>
+              <h3>Locked down by default</h3>
+              <p>
+                The web UI signs in with a passkey. Each service may write only its own folder, plugins get only what
+                they're granted, and every push audits the dependencies.
+              </p>
+            </div>
+          </div>
+          <div class="request">
+            <span class="k">From the couch</span>
+            <p class="said"><b>Alon</b> Hey TARS, you keep cutting me off.</p>
+            <p class="said tars"><b>TARS</b> I'll wait a little longer before I answer.</p>
+            <span class="foot"
+              >The pause it waits through, raised within its bounds, logged, and applied by a restart eight seconds
+              later.</span
+            >
           </div>
         </div>
       </section>
