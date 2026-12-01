@@ -405,9 +405,6 @@ class EventLog:
             samples.setdefault(r["cluster_id"], []).append({"event_id": r["id"], "transcript": r["transcript"]})
         return samples
 
-    def request_audio(self, cluster_id: int) -> list[Path]:
-        return [path for path, _ in self.request_audio_by_room(cluster_id)]
-
     def request_audio_by_room(self, cluster_id: int) -> list[tuple[Path, str | None]]:
         """A voice's requests that still have their audio, with the room each was heard in (None: a home with one,
         or before rooms)."""
