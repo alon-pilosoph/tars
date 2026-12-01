@@ -241,7 +241,7 @@ again.
 A `[[home.devices]]` with `kind = "camera"` and a `camera.*` `entity` is a Home Assistant camera (`hass.py`). It
 changes nothing in the house; it has two things it does, both for whoever asked:
 
-- **show** sends a still snapshot, as Home Assistant renders it now, to the person's [TARS page](webui.md) and their
+- **show** sends a still snapshot, as Home Assistant renders it now, to the person's [TARS page](web-ui.md) and their
   Telegram chat — the same way the send tool delivers what it sends. "Show me the nursery", and the picture is there.
 - **watch** sends a link to see it live. Home Assistant signs the path (its `camera_proxy_stream`, an MJPEG video
   feed, no sound), so it opens in any browser without signing in, and stops working after a while (`watch_seconds`,
