@@ -152,12 +152,20 @@ def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
 
 
 def record_session(
-    cfg: Config, root: Path, kind: str, person: str, port: int, cloud: bool = False, device: str = ""
+    cfg: Config,
+    root: Path,
+    kind: str,
+    person: str,
+    port: int,
+    cloud: bool = False,
+    device: str = "",
+    weak_spots: bool = False,
 ) -> None:
     """--record-session: a recording session for `person` (recording.py), its link printed and sent to their
     Telegram chat if they have one. `cloud` (--cloud): a house session whose takes may also be sent to Deepgram when
     they're measured, as its page and the message say. `device` (--device): a wake test recorded on the device the
-    link is opened on, by that name, instead of TARS's speakerphone."""
+    link is opened on, by that name, instead of TARS's speakerphone. `weak_spots` (--weak-spots): a wake test of only
+    across the room and over other people, 30 of each."""
     import random
 
     from .recording import ABOUT, HOUSE, WAKE, Sessions, house_script, minutes, voice_script, wake_script
@@ -170,7 +178,7 @@ def record_session(
     if kind == HOUSE:
         prompts = house_script(house_actions(cfg, root, log), random.Random())
     else:
-        prompts = wake_script(on_device=bool(device)) if kind == WAKE else voice_script()
+        prompts = wake_script(bool(device), weak_spots) if kind == WAKE else voice_script()
     token = Sessions(log.store).create(kind, person, prompts, cloud, device)
     link = web_link(cfg, port)
     url = f"{link}/?session={token}"
