@@ -20,6 +20,13 @@ SETTINGS = Settings("secret", "https://tars.example", frozenset({"+15550100"}), 
 WELCOME = json.dumps({"type": "welcome", "room": "r", "play_rate": 24000, "max_listen_s": 120})
 
 
+def until(check, wait_s=5.0):
+    deadline = time.monotonic() + wait_s
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
 def client(ticket=lambda: "t", url="ws://127.0.0.1:1", gate=None):
     return TestClient(make_app(SETTINGS, url, ticket, gate))
 
@@ -47,38 +54,112 @@ def test_the_signature_is_twilios():  # the example in Twilio's own documentatio
 
 def test_only_twilio_and_only_an_allowed_caller():
     web = client()
-    assert "<Gather" in post(web, "/voice")
+    assert '<Stream url="wss://tars.example/audio">' in post(web, "/voice")
+    assert "<Say>What's the PIN?</Say><Connect>" in post(web, "/voice")  # no TARS voice: Twilio's asks
     assert "<Reject" in post(web, "/voice", signed=False)
     assert "<Reject" in post(web, "/voice", From="+15550199")
-    assert "Stream" not in post(web, "/pin", signed=False, Digits="2468102")
-    assert "Stream" not in post(web, "/pin", Digits="0000000")
-    assert '<Stream url="wss://tars.example/audio">' in post(web, "/pin", Digits="2468102")
+    assert "/pin" not in post(web, "/voice")
 
 
-def test_the_pin_may_be_said_and_is_asked_in_tars_voice():
-    web = TestClient(make_app(SETTINGS, "ws://127.0.0.1:1", lambda: "t", asking={"pin": b"RIFF"}))
-    asked = post(web, "/voice")
-    assert 'input="dtmf speech"' in asked and 'numDigits="7"' in asked
-    assert "<Play>https://tars.example/say/pin.wav</Play>" in asked
-    assert web.get("/say/pin.wav").content == b"RIFF" and web.get("/say/nope.wav").status_code == 404
-    assert "<Say>Once more?</Say>" in post(web, "/pin", SpeechResult="two four six eight")  # not in its voice: Twilio's
-    assert "<Stream" in post(web, "/pin", SpeechResult="Two four six, eight 1 oh 2.")
+class Heard:
+    """A call's ears (Flux's, in the service): what's fed, and turns told by hand."""
+
+    def __init__(self):
+        self.fed, self.closed, self.event = 0, False, None
+
+    def __call__(self, event):
+        self.event = event
+        return self
+
+    def feed(self, pcm):
+        self.fed += len(pcm)
+
+    def close(self):
+        self.closed = True
+
+    def says(self, text):
+        self.event("EndOfTurn", text, 0.9)
 
 
-def test_a_misheard_pin_is_asked_again_and_not_counted_a_wrong_one():
-    now = [0.0]
-    gate = Gate("2468102", lambda: now[0])
-    web = client(gate=gate)
-    for call in range(phone.PIN_TRIES + 2):
-        sid = f"CA{call}"
-        assert "<Gather" in post(web, "/voice", CallSid=sid)
-        for _ in range(phone.ASKS - 1):
-            assert "<Gather" in post(web, "/pin", CallSid=sid, SpeechResult="to for sex")
-        assert "<Hangup/>" in post(web, "/pin", CallSid=sid, SpeechResult="to for sex")  # out of asks
-    assert not gate.locked
-    assert "<Gather" in post(web, "/voice", CallSid="CA9")
-    assert "<Gather" in post(web, "/pin", CallSid="CA9", Digits="1111111")  # wrong, counted, asked again
-    assert "<Stream" in post(web, "/pin", CallSid="CA9", Digits="2468102")
+def answered(web, sid="CA1"):
+    """A call answered: its stream started with the token /voice gave it."""
+    token = re.search(r'value="([^"]+)"', post(web, "/voice", CallSid=sid))[1]
+    ws = web.websocket_connect("/audio").__enter__()
+    ws.send_text(json.dumps({"event": "start", "start": {"streamSid": "MZ", "callSid": sid,
+                                                         "customParameters": {"token": token}}}))  # fmt: skip
+    return ws
+
+
+@pytest.fixture
+def pin_line(monkeypatch):
+    """An app whose calls ask for the PIN in TARS's voice and hear it: (web, ears, gate, joined, told, unlock asks)."""
+    joined, told, asks = threading.Event(), [], []
+    monkeypatch.setattr(phone, "link_to_brain", lambda call, url, ticket, over: joined.set() or over.wait(5))
+    ears, gate = Heard(), Gate("2468102")
+    asking = {"pin": phone.wav(b"\0\0" * 8000, 8000)}
+    app = make_app(SETTINGS, "ws://127.0.0.1:1", lambda: "t", gate, asking, told.append, lambda: asks.append(1), ears)
+    return TestClient(app), ears, gate, joined, told, asks
+
+
+def test_the_pin_is_asked_in_tars_voice_on_the_call_and_tars_joins_only_once_it_is_right(pin_line):
+    web, ears, gate, joined, _, _ = pin_line
+    ws = answered(web)
+    assert json.loads(ws.receive_text())["event"] == "clear"
+    asked = [json.loads(ws.receive_text()) for _ in range(50)]  # a second of it, in 20 ms frames
+    assert {m["event"] for m in asked} == {"media"} and len(base64.b64decode(asked[0]["media"]["payload"])) == 160
+    ws.send_text(json.dumps({"event": "media", "media": {"payload": base64.b64encode(b"\xff" * 160).decode()}}))
+    until(lambda: ears.fed)
+    ears.says("What's the PIN?")  # its own words, back from a car's speakers: nothing
+    ears.says("Twenty four sixty eight,")
+    time.sleep(0.2)
+    assert not joined.is_set()
+    ears.says("one oh two.")  # the rest, after a pause
+    assert joined.wait(2) and ears.closed and gate.wrong == 0
+    ws.send_text(json.dumps({"event": "stop"}))
+
+
+def test_a_misheard_pin_is_asked_again_and_not_counted_and_keys_work_too(pin_line, monkeypatch):
+    monkeypatch.setattr(phone, "MORE_S", 0.2)
+    web, ears, gate, joined, told, _ = pin_line
+    ws = answered(web)
+    until(lambda: ears.event)
+    ears.says("two four six eight one oh two five")  # too many
+    ears.says("two four six")  # too few, and nothing more
+    time.sleep(0.5)
+    assert gate.wrong == 0 and told == [] and not joined.is_set()
+    for key in "2468102":
+        ws.send_text(json.dumps({"event": "dtmf", "dtmf": {"digit": key}}))
+    assert joined.wait(2)
+    ws.send_text(json.dumps({"event": "stop"}))
+
+
+def test_out_of_asks_it_hangs_up(pin_line, monkeypatch):
+    monkeypatch.setattr(phone, "PIN_WAIT_S", 0.1)
+    web, _, _, joined, _, _ = pin_line
+    ws = answered(web)
+    with pytest.raises(WebSocketDisconnect):
+        while True:
+            ws.receive_text()
+    assert not joined.is_set()
+
+
+def test_each_wrong_pin_is_told_and_the_lock_asks_to_be_unlocked(pin_line):
+    web, ears, gate, joined, told, asks = pin_line
+    for call in range(2):
+        ws = answered(web, f"CA{call}")
+        until(lambda: ears.event and not ears.closed)
+        for _ in range(phone.ASKS):
+            if not gate.locked:
+                ears.says("one one one one one one one")
+        with pytest.raises(WebSocketDisconnect):
+            while True:
+                ws.receive_text()
+        ears.closed = False
+        ears.event = None
+    assert gate.locked and not joined.is_set()
+    assert len(told) == phone.PIN_TRIES and "+15550100" in told[0] and "4 more" in told[0]
+    assert "calls are locked" in told[-1] and asks == [1]
+    assert "<Reject" in post(web, "/voice")
 
 
 def test_heard_pin():
@@ -145,22 +226,6 @@ def test_the_lock_and_the_wrong_ones_so_far_outlast_a_restart(tmp_path):
     assert not Gate("1104", kept=kept).locked
     kept.write_text("{")
     assert Gate("1104", kept=kept).locked  # unreadable: locked, rather than open
-
-
-def test_each_wrong_pin_is_told_and_the_lock_asks_to_be_unlocked():
-    told, asked = [], []
-    gate = Gate("2468102")
-    web = TestClient(make_app(SETTINGS, "ws://127.0.0.1:1", lambda: "t", gate, None, told.append,
-                              lambda: asked.append(1)))  # fmt: skip
-    post(web, "/voice")
-    post(web, "/pin", SpeechResult="two four")  # misheard: not told
-    assert told == []
-    for _ in range(phone.PIN_TRIES):
-        post(web, "/voice", CallSid="CA2")
-        post(web, "/pin", CallSid="CA2", Digits="1111111")
-    assert len(told) == phone.PIN_TRIES and "+15550100" in told[0] and "4 more" in told[0]
-    assert "calls are locked" in told[-1] and asked == [1]
-    assert "<Reject" in post(web, "/voice")
 
 
 def test_audio_without_a_token_is_closed():
@@ -245,13 +310,15 @@ def test_a_call_through_to_the_brain(log):
         BodyKeys(log.store).public_key, lambda h: welcome("r", 24000), host="127.0.0.1", redeem=tickets.redeem
     ).start()
     web = client(lambda: tickets.issue("Robin"), f"ws://127.0.0.1:{listener.port}")
-    token = re.search(r'value="([^"]+)"', post(web, "/pin", Digits="2468102"))[1]
+    token = re.search(r'value="([^"]+)"', post(web, "/voice"))[1]
     done = threading.Event()
     frame = base64.b64encode(b"\xff" * 160).decode()
     try:
         with web.websocket_connect("/audio") as ws:
             start = {"streamSid": "MZ", "callSid": "CA1", "customParameters": {"token": token}}
             ws.send_text(json.dumps({"event": "start", "start": start}))
+            for key in "2468102":
+                ws.send_text(json.dumps({"event": "dtmf", "dtmf": {"digit": key}}))
             hello = listener.pages.get(timeout=5)
             assert hello.web and hello.kind == "phone" and hello.person == "Robin"
             link = listener.connected(hello.device, timeout=5)
@@ -269,7 +336,7 @@ def test_a_call_through_to_the_brain(log):
             link.send(np.full(4800, 900, np.int16).tobytes())
             link.send({"type": "mark", "id": 1})
             while (said := json.loads(ws.receive_text()))["event"] != "mark":
-                assert said["event"] == "media"
+                assert said["event"] in ("media", "clear")  # the PIN's asking is cleared once it's right
             done.set()
             thread.join()
             ws.send_text(json.dumps({"event": "mark", "mark": {"name": said["mark"]["name"]}}))
@@ -430,18 +497,14 @@ def test_what_waits_is_bounded():
     assert len(call._unheard) == phone.UNHEARD_BLOCKS
 
 
-def test_tars_joins_at_the_pin_and_leaves_if_the_audio_never_comes(monkeypatch):
-    joined, left = threading.Event(), threading.Event()
-
-    def link(call, url, ticket, over):
-        joined.set()
-        if over.wait(5):
-            left.set()
-
-    monkeypatch.setattr(phone, "link_to_brain", link)
-    monkeypatch.setattr(phone, "TOKEN_S", 0.3)
-    with client() as web:
-        post(web, "/pin", Digits="0000000")
-        assert not joined.is_set()
-        post(web, "/pin", Digits="2468102")
-        assert joined.wait(2) and left.wait(3)
+def test_an_answered_call_whose_audio_never_comes_is_let_go(monkeypatch):
+    monkeypatch.setattr(phone, "TOKEN_S", 0.2)
+    web = client()
+    with web:
+        token = re.search(r'value="([^"]+)"', post(web, "/voice"))[1]
+        time.sleep(0.4)
+        with web.websocket_connect("/audio") as ws:
+            start = {"streamSid": "MZ", "callSid": "CA1", "customParameters": {"token": token}}
+            ws.send_text(json.dumps({"event": "start", "start": start}))
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_text()

@@ -89,10 +89,10 @@ them on a port of its own; off (the default), nothing listens.
   `tests/test_signin.py::test_the_talk_page_gets_a_ticket_for_whoever_is_signed_in_and_only_then`,
   `tests/test_home.py::test_nothing_else_unlocks`.
 - **A phone call** ([calling TARS](phone.md)): `phone.py` takes only requests Twilio signed, from a listed number,
-  then a PIN of 4 digits or more, said or keyed (a misheard one isn't counted; each wrong one is told in the PIN
-  holder's Telegram chat, and five in a row refuse every call until they unlock calls there, through restarts; a said
-  one passes through Twilio's speech recognition), and the audio only with a token from that PIN, good once,
-  for 30 s, for that call. It answers only on 127.0.0.1, for a tunnel. The call enters TARS as the Talk page does, by
+  and their audio only with a token from that call's answer, good once, for 30 s. Then a PIN of 4 digits or more,
+  said (heard by Flux in `phone.py`) or keyed, before TARS joins the call: nothing said before it reaches TARS. A
+  misheard one isn't counted; each wrong one is told in the PIN holder's Telegram chat, and five in a row refuse every
+  call until they unlock calls there, through restarts. It answers only on 127.0.0.1, for a tunnel. The call enters TARS as the Talk page does, by
   a one-time ticket, so it never unlocks (`Request.by_web`), and what's not on a short list of what a call may do waits
   for Approve in the caller's Telegram chat, shown whole (`approvals.py`); a tool added later waits too until it's
   listed. Calls aren't recorded; their audio passes through Twilio and Deepgram.
