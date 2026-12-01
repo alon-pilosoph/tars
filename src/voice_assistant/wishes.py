@@ -1,4 +1,4 @@
-"""Wishes that come true (docs/wishes.md): something TARS was asked for and couldn't do, built by a coding agent once a
+"""The wish granter (docs/wishes.md): something TARS was asked for and couldn't do, built by a coding agent once a
 maintainer says yes, and told to whoever asked once it's installed.
 
 1. A wish (myself.py) goes to the maintainers' chats with what would be posted to GitHub, and a Build it button.

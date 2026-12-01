@@ -1,4 +1,4 @@
-# Wishes that come true
+# The wish granter
 
 Stacey asks TARS for something it can't do yet. Some days later, unprompted: "Remember you asked me for this: read the
 kindergarten's WhatsApp updates? I can do it now." In between, the only person who did anything reviewed a pull

@@ -1143,7 +1143,7 @@ def make_myself(cfg: Config, root: Path, events, wishes=None):
 
 
 def make_wishes(cfg: Config, root: Path, events):
-    """Wishes that come true (wishes.py), with [wishes] on; None otherwise."""
+    """The wish granter (wishes.py), with [wishes] on; None otherwise."""
     if not cfg.wishes.enabled:
         return None
     from .reminders import MESSAGE, TELEGRAM, VOICE, NewReminder, Reminders

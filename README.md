@@ -164,7 +164,7 @@ assistant, edit the system prompt.
 | [TARS on Telegram](docs/telegram.md) | setting it up, what it does, where reminders go, what Telegram gets |
 | [The house](docs/home.md) | Home Assistant's devices, an Android TV and its agent, unlocking, plugins, setting it up |
 | [Who's home](docs/presence.md) | phones on the Wi-Fi, asking the routers, the front door's lock, the rules, where it's used |
-| [Wishes that come true](docs/wishes.md) | what TARS couldn't do, built by Claude Code once a maintainer taps Build it, and told to whoever asked |
+| [The wish granter](docs/wishes.md) | what TARS couldn't do, built by Claude Code once a maintainer taps Build it, and told to whoever asked |
 | [Skills](docs/skills.md) | taught by talking: "when I say bedtime…", "every day at 19:55, ask me…", "turn the AC back on at 5am", "when Stacey gets home…" |
 | [Memory](docs/memory.md) | what TARS knows about each person: their words for things, how they like answers, who's who, what's coming up, learned as it goes and used without saying so |
 | [Feeds](docs/feeds.md) | RSS feeds found, followed and summed up by talking: "find me feeds about gaming", "what's new in gaming?" |
