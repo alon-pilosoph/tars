@@ -158,8 +158,12 @@ lookalikes, each put through one random training condition (noise, room). It use
 the personal one adds the owner's training half. The shipped generic layer (`train_check.py generic --hard`) adds
 6,000 wake phrases and lookalikes with TV or babble at 0 and −5 dB, and 3,000 three-second stretches of TV, babble
 and real conversation (People's Speech) with no wake phrase: the old layer had never heard a voice under a TV, and
-turned down most of what the new stage 1 caught there. Its bar, 0.35, was chosen on the PowerConf's real TV
-recordings; at it, the layer lets fewer held-out lookalikes through than the old one did at 0.3 (4% against 8%).
+turned down most of what the new stage 1 caught there. It was trained at a bar of 0.35, chosen on the PowerConf's
+real TV recordings; at it, the layer lets fewer held-out lookalikes through than the old one did at 0.3 (4% against
+8%). It ships at 0.5: a full day of TV in a living room let through TV lines the layer scored 0.35 to 0.46 ("hey
+bars", "hey bar", "car"), while real wakes said over a TV that it passes score 0.87 and up, but for one in thirty.
+Replayed through the live chain, 0.5 answers 19 of 30 real takes over a TV against 20, and removes three of the
+five TV lines it answered. A household layer keeps the shipped bar.
 Stage 2 is deterministic: rerunning it on the same data, in the
 environment `training/setup/eval_env.sh` pins, gives the same layer.
 

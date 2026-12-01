@@ -23,6 +23,7 @@ from voice_assistant.verify import (
     after_name,
     end_of_name,
     ensure_model,
+    wake_line,
 )
 from voice_assistant.versions import INSTALLED, FixedPair, Pair
 from voice_assistant.wake import DUE
@@ -434,3 +435,18 @@ def test_an_early_answer_is_kept_in_the_journal_as_checked(hearing):
     assert woke.wait(SilentMic(20)) == ANSWER
     audio, _, outcome, heard, confidence = kept[0][:5]
     assert (outcome, heard, confidence) == (ANSWER, "hey tars", 0.95) and len(audio) == checks.lengths[0]
+
+
+def test_the_wake_line_carries_the_scores_and_the_room():
+    assert wake_line(IGNORE, "hey cars", "hey tars", 0.68, 0.31, "home") == (
+        "(heard 'hey cars', not 'hey tars'; still listening; wake 0.68, check 0.31, home)"
+    )
+    assert wake_line(ANSWER, "[unk]", "hey tars", 0.92, 0.24, None, "the wake model was sure") == (
+        "(heard '[unk]': answering, the wake model was sure; wake 0.92, check 0.24)"
+    )
+    assert wake_line(ASK, "tars", "hey tars", 0.7, None, "bedroom") == "(heard 'tars': asking; wake 0.70, bedroom)"
+
+
+def test_the_shipped_check_wants_more_than_a_tv_lookalike():
+    # Over a TV, lookalikes the check passed scored 0.35-0.46; real wakes 0.87 and up but for one in thirty.
+    assert json.loads((GENERIC / "hey_tars_check.json").read_text())["threshold"] == 0.5

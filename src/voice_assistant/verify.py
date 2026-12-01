@@ -228,6 +228,19 @@ def after_name(audio: np.ndarray, end_s: float | None) -> np.ndarray:
     return audio[min(len(audio), round(end_s * SAMPLE_RATE)) :]
 
 
+def wake_line(
+    outcome: str, heard: str, phrase: str, score: float, check: float | None, room: str | None, why: str = ""
+) -> str:
+    """The log line for one wake: what the check heard and what came of it, with the wake model's score, the check's
+    confidence and the room, so a run of false wakes can be traced to a mic and a bar from the log alone."""
+    numbers = f"wake {score:.2f}" + (f", check {check:.2f}" if check is not None else "")
+    numbers += f", {room}" if room else ""
+    if outcome == IGNORE:
+        return f"(heard '{heard}', not '{phrase}'; still listening; {numbers})"
+    verdict = "answering" if outcome == ANSWER else "asking"
+    return f"(heard '{heard}': {verdict}{f', {why}' if why else ''}; {numbers})"
+
+
 class TunedCheck:
     """How likely "hey TARS" is, from how the recognizer ranked every listed phrase (its top guesses and scores).
 
@@ -414,12 +427,16 @@ class VerifiedTrigger:
         outcome, heard = decided or self._verifier.decide(audio)
         # `sure` is a score of the installed model's own: a body's wake was scored by its own model (wake_model), on a
         # scale of its own, so the words the check heard decide alone.
-        own = not wake_model
+        own, why = not wake_model, ""
         if outcome == IGNORE and own and self._sure and self.pair.version == INSTALLED and score >= self._sure:
             outcome = ANSWER if heard_nothing(heard) else IGNORE
+            why = "the wake model was sure" if outcome == ANSWER else ""
         if outcome == IGNORE and self._second_chance:
             outcome, heard = self._again(audio, heard)
-        if journal := journal or self._journal:
+        journal = journal or self._journal
+        check, room = self._verifier.last_confidence, getattr(journal, "room", None)
+        print(wake_line(outcome, heard, self.phrase, score, check, room, why))
+        if journal:
             journal.wake(
                 audio,
                 score,
@@ -430,7 +447,6 @@ class VerifiedTrigger:
                 self.pair.check_model,
             )
         if outcome == IGNORE:
-            print(f"(heard '{heard}', not '{self.phrase}'; still listening)")
             return outcome
         self.last_audio = audio
         self.after_name = self.find_after_name(audio) if outcome == ANSWER else None
