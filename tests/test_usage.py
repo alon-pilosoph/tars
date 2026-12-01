@@ -159,7 +159,7 @@ def test_a_cut_off_draft_is_estimated_at_the_rate_its_models_reported_calls_have
 def test_the_report_says_cut_off_calls_are_estimated(meter):
     usage.llm("Cerebras", "qwen-3.8-27b", input=3000, output=40, reported=False)
     meter.flush()
-    assert "estimated from what was sent" in usage.report(usage.month(meter.store))
+    assert "estimated from what was sent" in usage.report(usage.month(meter.store, now=NOW))
 
 
 USED = types.SimpleNamespace(prompt_tokens=50, completion_tokens=9)
