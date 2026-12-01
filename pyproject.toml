@@ -21,6 +21,7 @@ dependencies = [
     "httpx>=0.28",  # Home Assistant, Telegram, Deepgram's endpoint for whole recordings, and the status pages
     "defusedxml>=0.7.1",  # feeds and the TV's screen dumps: XML from outside, read without entities
     "webauthn>=3.0.1",  # passkey sign-in for the web UI
+    "pillow>=11",  # the display: reading the image model's pixel art and drawing the panel's preview
 ]
 
 [project.urls]

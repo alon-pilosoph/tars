@@ -255,6 +255,30 @@ asked, on the page and in the chat, never said aloud. A camera that Home Assista
 picture, costs a sentence, like any other device. Getting the camera itself into Home Assistant is Home Assistant's
 job (an integration for its make); TARS only shows what Home Assistant already has.
 
+### A display
+
+A `[[home.devices]]` with `kind = "display"` is a 64x64 RGB LED panel (HUB75) for TARS to draw on (`display.py`).
+**draw** takes what to draw in a few words ("draw a fox in the snow"): OpenAI's image model (`model`, by default
+`gpt-image-2.6-sunburst`, at `quality` medium) paints it as retro pixel art in a limited palette (the prompt asks only for that, the grid and features thick enough
+to show; colours and mood come from what was asked), TARS reads that art onto the panel's grid, and
+a picture of how the panel shows it goes to the asker's [TARS page](webui.md) and Telegram chat, like a camera's
+snapshot. It takes about 20 seconds, so TARS says "One moment." first, and costs a few cents a picture, counted in
+[usage](usage.md) with the rest (the image model has no price in `prices.toml` yet, so it shows as not priced); once
+the month's cap is reached it draws nothing.
+
+Asking a model for "64x64" doesn't get 64 cells, and the grid it draws drifts a pixel here and there, so the grid is
+found, not assumed: the cell counts whose lines sit on the most colour edges are tried, each line moved to the
+strongest edge near it, and the grid whose flat cells rebuild the image best is read, a colour per cell. The asked-for
+64x64 wins when it's nearly as good: a model paints a few details (an eye's glint) on half cells, which a finer grid
+explains a little better, but shrinking that back to 64 averages them away. Coarser art is
+scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
+Dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the panel's colour
+path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). Bold, simple subjects come
+out best: a detail under about one 64th of the frame doesn't survive.
+
+The panel itself isn't driven yet: the last frame is kept in `display/last.png` for when it is. It needs the OpenAI
+key in `.env`.
+
 ### House commands on the Pi
 
 With `[home] commands_on_pi`, the plainest requests skip the model: "lock the front door", "turn off the boiler",
@@ -744,7 +768,8 @@ and as screenshots, while it works. A plugin may reach out too, and says so: `ex
 IMDb. A camera's snapshot or live link goes to the person who asked: the snapshot to their TARS page (kept on the
 machine) and their Telegram chat (to Telegram, like any file it sends), and the live link is to Home Assistant on the
 home network by a name their phone can reach (its Tailscale name if it has one), signed so it opens without the token
-and expires on its own. The models never see the picture.
+and expires on its own. The models never see the picture. A display's drawing sends what was asked for, in the
+asker's words, to OpenAI's image model; the picture goes back only to the person who asked.
 
 A [house command on the Pi](#house-commands-on-the-pi) goes to no model when it's said: its words join the
 conversation the models get with the next request that goes to them. Its audio still goes to the cloud's speech to

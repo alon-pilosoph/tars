@@ -242,6 +242,8 @@ HOME_SENSORS = ("sensor", "binary_sensor", "device_tracker")
 ANDROID_TV = "androidtv"
 # A Home Assistant camera, shown or watched rather than switched ([[home.devices]] kind = "camera", entity = camera.*).
 CAMERA = "camera"
+# A 64x64 LED panel TARS draws pictures for with OpenAI's image model ([[home.devices]] kind = "display").
+DISPLAY = "display"
 SPOTIFY = "spotify"  # [[home.devices]] kind: Spotify, played on a Spotify device in the house (docs/home.md#spotify)
 # How long a camera's "watch" live link stays good for, in seconds, when [[home.devices]] watch_seconds isn't set.
 CAMERA_WATCH_S = 600
@@ -951,6 +953,12 @@ def _home_problems(home: HomeConfig) -> list[str]:
                 problems.append(f"{where} ({CAMERA}): watch_seconds must be a whole number of seconds, 30 to 3600")
             extra = [k for k in d if k not in ("name", "kind", "entity", "watch_seconds")]
             problems += [f"{where} ({CAMERA}) has no setting {k}" for k in extra]
+        elif kind == DISPLAY:
+            for key in ("model", "quality"):
+                if key in d and not (isinstance(d[key], str) and d[key].strip()):
+                    problems.append(f"{where} ({DISPLAY}): {key} is the image model's, as a name")
+            extra = [k for k in d if k not in ("name", "kind", "model", "quality")]
+            problems += [f"{where} ({DISPLAY}) has no setting {k}" for k in extra]
         elif kind == SPOTIFY:
             if not (isinstance(d.get("play_on"), str) and d["play_on"].strip()):
                 problems.append(
@@ -962,8 +970,8 @@ def _home_problems(home: HomeConfig) -> list[str]:
             problems += [f"{where} ({SPOTIFY}) has no setting {k}" for k in extra]
         elif not (isinstance(kind, str) and kind.partition(".")[0] in home.plugins and kind.partition(".")[2]):
             problems.append(
-                f"{where}: kind must be {ANDROID_TV}, {CAMERA}, {SPOTIFY} or a plugin's, like my_house.ac, with the "
-                f"plugin under [home.plugins]; for a Home Assistant entity leave kind out (not {kind!r})"
+                f"{where}: kind must be {ANDROID_TV}, {CAMERA}, {DISPLAY}, {SPOTIFY} or a plugin's, like my_house.ac, "
+                f"with the plugin under [home.plugins]; for a Home Assistant entity leave kind out (not {kind!r})"
             )
     return problems
 

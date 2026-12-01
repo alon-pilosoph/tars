@@ -1,0 +1,320 @@
+"""A 64x64 LED panel by the house's TARS ([[home.devices]] kind = "display", docs/home.md#display): asked to draw
+something, TARS has an image model paint it as pixel art, reads that art onto the panel's 64x64 grid, and sends a
+picture of how the panel shows it to the asker's TARS page and chat. The frame is kept (display/last.png) for the
+panel itself, which nothing drives yet.
+
+Saying "64x64" doesn't make an image model draw 64 cells, and the grid it does draw drifts a pixel here and there, so
+the grid is found rather than assumed: the cell counts whose lines sit on the most colour edges are tried, each line
+moved to the strongest edge near it, and the grid that rebuilds the image best is read, a colour per cell. A picture
+that isn't on a grid at all is shrunk instead.
+
+The preview follows the panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear
+brightness window), where drawing values below about 8 light nothing: dark colours are lifted so they still show."""
+
+import base64
+import io
+from pathlib import Path
+
+import numpy as np
+
+from . import usage
+from .conversations import FILE, SentItem
+from .files import atomic_write
+from .home import DRAW, STATUS, Device, HomeError, Request
+
+SIZE = 64
+MODEL = "gpt-image-2.6-sunburst"  # it kept to the asked grid where chatgpt-image-latest only roughly did
+QUALITY = "medium"
+TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
+FRAME_FILE = Path("display") / "last.png"
+FLOOR = 34  # the dimmest a coloured cell is drawn: below about 8 the panel lights nothing, and the curve eats more
+MIN_GRID = 0.7  # how well a grid must rebuild the image for it to count as pixel art
+# How much worse than the best grid the asked-for 64x64 may rebuild the image and still be read. A model paints a few
+# details (an eye's glint) on half cells, so a finer grid always explains a little more; but shrinking that finer
+# grid back to 64 averages those details away, where reading on 64 keeps them.
+PREFER_64 = 0.03
+# Only what the panel needs (an exact grid, flat cells, features thick enough to show) and one style: retro pixel art
+# in a limited palette. Colours and mood are left to what was asked for: asking for vibrant, saturated colours and no
+# dark areas made every picture loud, and a dark background is fine on LEDs (dim colours are lifted anyway).
+PROMPT = (
+    "Retro pixel art for a 64x64 LED matrix, in a limited palette of about 8 to 12 colors. Draw on an exact 64x64 "
+    "grid: the 1024x1024 image is 64 columns and 64 rows of solid 16x16-pixel squares, every square one flat color, "
+    "no anti-aliasing, no border, no text unless asked for. Every feature at least 2 squares thick. Subject: {goal}."
+)
+
+
+# Reading the art's grid
+
+
+def _trim_border(a: np.ndarray, tol: int = 24, share: float = 0.97) -> np.ndarray:
+    """Without a thin frame of (nearly) the corners' colour the model drew around its art, if there is one."""
+    corner = np.median(np.stack([a[0, 0], a[0, -1], a[-1, 0], a[-1, -1]]), axis=0)
+    flat = np.abs(a.astype(int) - corner).sum(axis=2) <= tol
+    rows, cols = flat.mean(axis=1) >= share, flat.mean(axis=0) >= share
+    if rows.all() or cols.all():
+        return a
+    top, bottom = int(np.argmin(rows)), len(rows) - int(np.argmin(rows[::-1]))
+    left, right = int(np.argmin(cols)), len(cols) - int(np.argmin(cols[::-1]))
+    # Only a thin frame: a dark background filling half the picture is part of the art.
+    if min(top, len(rows) - bottom, left, len(cols) - right) == 0 or max(top, left) > a.shape[0] * 0.08:
+        return a
+    return a[top:bottom, left:right]
+
+
+def _edges(g: np.ndarray, axis: int) -> np.ndarray:
+    """How much the colour changes across each boundary along an axis: e[i] is between i and i + 1."""
+    return np.abs(np.diff(g, axis=axis)).sum(axis=1 - axis)
+
+
+def _best_counts(e: np.ndarray, top: int, lo: int = 16, hi: int = 128) -> list[int]:
+    """The `top` cell counts whose evenly spaced lines sit on the most edge, against the edge everywhere."""
+    n_px, base = len(e) + 1, e.mean() + 1e-9
+    scores = {}
+    for n in range(lo, min(hi, n_px // 2) + 1):
+        lines = np.rint(np.arange(1, n) * n_px / n).astype(int) - 1
+        at = np.maximum.reduce([e[np.clip(lines + d, 0, len(e) - 1)] for d in (-1, 0, 1)])
+        scores[n] = float(at.mean() / base)
+    return sorted(scores, key=lambda n: -scores[n])[:top]
+
+
+def _snapped(e: np.ndarray, n: int) -> np.ndarray:
+    """n cells' boundaries, 0 and the end included, each inner line moved to the strongest edge within a third of a
+    cell: a model's grid drifts."""
+    n_px = len(e) + 1
+    p = n_px / n
+    lines = [0]
+    for k in range(1, n):
+        guess, r = round(k * p), max(1, int(p * 0.3))
+        lo, hi = max(lines[-1] + 2, guess - r), min(n_px - 2, guess + r)
+        lines.append(lo + int(np.argmax(e[lo - 1 : hi])) if hi > lo else guess)
+    lines.append(n_px)
+    return np.array(lines)
+
+
+def _rebuild(af: np.ndarray, spread: float, xl: np.ndarray, yl: np.ndarray) -> float:
+    """How well one flat colour per cell rebuilds the image (`af`, as floats; `spread`, its mean distance from its
+    mean colour): 1 is exactly (true pixel art)."""
+    dy, dx = np.diff(yl), np.diff(xl)
+    sums = np.add.reduceat(np.add.reduceat(af, yl[:-1], axis=0), xl[:-1], axis=1)
+    means = sums / (dy[:, None] * dx[None, :])[:, :, None]
+    err = np.abs(af - np.repeat(np.repeat(means, dy, axis=0), dx, axis=1)).mean()
+    return float(1 - err / spread)
+
+
+def _cells(a: np.ndarray, xl: np.ndarray, yl: np.ndarray) -> np.ndarray:
+    """Each cell's colour: the median of its middle half, away from the boundaries' blur."""
+    out = np.zeros((len(yl) - 1, len(xl) - 1, 3), np.uint8)
+    for j in range(len(yl) - 1):
+        for i in range(len(xl) - 1):
+            x0, x1, y0, y1 = xl[i], xl[i + 1], yl[j], yl[j + 1]
+            qx, qy = max(1, (x1 - x0) // 4), max(1, (y1 - y0) // 4)
+            patch = a[y0 + qy : max(y0 + qy + 1, y1 - qy), x0 + qx : max(x0 + qx + 1, x1 - qx)]
+            out[j, i] = np.median(patch.reshape(-1, 3), axis=0)
+    return out
+
+
+def _grid(a: np.ndarray, top: int = 6) -> tuple[np.ndarray, float]:
+    """The art's cells: on 64x64, as asked, when that rebuilds it within PREFER_64 of the best grid; else on the grid
+    that rebuilds it best, of those within 0.01 of the best the one with the fewest cells (more cells always rebuild a
+    little better)."""
+    af = a.astype(np.float32)
+    spread = float(np.abs(af - af.mean(axis=(0, 1))).mean()) + 1e-9
+    g = af.mean(axis=2)
+    ex, ey = _edges(g, 1), _edges(g, 0)
+    found = []
+    for nx in _best_counts(ex, top):
+        xl = _snapped(ex, nx)
+        for ny in _best_counts(ey, top):
+            yl = _snapped(ey, ny)
+            found.append((_rebuild(af, spread, xl, yl), nx * ny, xl, yl))
+    best = max(f[0] for f in found)
+    if a.shape[0] >= 2 * SIZE and a.shape[1] >= 2 * SIZE:
+        xl, yl = _snapped(ex, SIZE), _snapped(ey, SIZE)
+        if (score := _rebuild(af, spread, xl, yl)) >= best - PREFER_64:
+            return _cells(a, xl, yl), score
+    score, _, xl, yl = min((f for f in found if f[0] >= best - 0.01), key=lambda f: f[1])
+    return _cells(a, xl, yl), score
+
+
+def _onto_panel(cells: np.ndarray) -> np.ndarray:
+    """The art's cells onto 64x64: as they are at 64, nearest when coarser, and when finer shrunk and snapped back to
+    the art's own colours (shrinking mustn't invent muddy in-between shades)."""
+    from PIL import Image
+
+    ny, nx = cells.shape[:2]
+    if (nx, ny) == (SIZE, SIZE):
+        return cells
+    im = Image.fromarray(cells)
+    if nx <= SIZE and ny <= SIZE:
+        return np.asarray(im.resize((SIZE, SIZE), Image.Resampling.NEAREST))
+    small = np.asarray(im.resize((SIZE, SIZE), Image.Resampling.BOX)).astype(int)
+    colours = np.unique(cells.reshape(-1, 3), axis=0).astype(int)
+    nearest = ((small[:, :, None, :] - colours[None, None]) ** 2).sum(axis=3).argmin(axis=2)
+    return colours[nearest].astype(np.uint8)
+
+
+def _lift(a: np.ndarray) -> np.ndarray:
+    """Dark colours up to FLOOR, so the panel still lights them; near-black stays off."""
+    m = a.max(axis=2, keepdims=True).astype(float)
+    k = np.where((m > 9) & (m < FLOOR), FLOOR / np.maximum(m, 1), 1.0)
+    out = np.clip(np.rint(a * k), 0, 255)
+    out[m[:, :, 0] <= 9] = 0
+    return out.astype(np.uint8)
+
+
+def fit(image: bytes) -> np.ndarray:
+    """Any image (PNG, JPEG...) as a 64x64 RGB frame for the panel: pixel art read on its own grid, anything else
+    shrunk."""
+    from PIL import Image
+
+    whole = np.asarray(Image.open(io.BytesIO(image)).convert("RGB"))
+    trimmed = _trim_border(whole)
+    tries = [whole] if trimmed.shape == whole.shape else [whole, trimmed]
+    # A dark edge may be a frame or the art's own (a night sky): read both ways, keep what explains the image better.
+    a, (cells, score) = max(((t, _grid(t)) for t in tries), key=lambda r: r[1][1])
+    if score < MIN_GRID:
+        frame = np.asarray(Image.fromarray(a).resize((SIZE, SIZE), Image.Resampling.LANCZOS))
+    else:
+        frame = _onto_panel(cells)
+    return _lift(frame)
+
+
+# How the panel shows a frame
+
+
+def _cie(v: int) -> int:
+    """The library's lumConvTab_8bit: the CIE 1931 lightness curve, on by default."""
+    lightness = v / 255 * 100
+    y = lightness / 902.3 if lightness <= 8 else ((lightness + 16) / 116) ** 3
+    return round(y * 255)
+
+
+def _srgb(y: float) -> int:
+    c = 12.92 * y if y <= 0.0031308 else 1.055 * y ** (1 / 2.4) - 0.055
+    return round(255 * min(1.0, c))
+
+
+def _lut(brightness: int) -> list[int]:
+    """A drawing value to what a screen shows of the LED, per channel: RGB565 (5, 6 and 5 bits, refilled from the top
+    bits), the curve, then the brightness window (64 clocks wide, 4 blanked at each latch)."""
+    active_max = 64 - 2 * 4
+    share = max(active_max * brightness // 255, 1 if brightness else 0) / active_max
+    out = []
+    for bits in (5, 6, 5):
+        for v in range(256):
+            top = v & (0xFF << (8 - bits)) & 0xFF
+            out.append(_srgb(_cie(top | (top >> bits)) / 255 * share))
+    return out
+
+
+def preview(frame: np.ndarray, cell: int = 10, brightness: int = 255) -> bytes:
+    """A PNG of the frame as the panel shows it: round LEDs on black plastic, light bleeding only into the gaps."""
+    from PIL import Image, ImageDraw, ImageFilter
+
+    im = Image.fromarray(frame).point(_lut(brightness))
+    w = SIZE * cell
+    dots = Image.new("RGB", (w, w), (8, 8, 9))
+    mask = Image.new("L", (w, w), 0)
+    d, md = ImageDraw.Draw(dots), ImageDraw.Draw(mask)
+    r = cell * 0.38
+    px = im.load()
+    for y in range(SIZE):
+        for x in range(SIZE):
+            c = px[x, y]
+            cx, cy = x * cell + cell / 2, y * cell + cell / 2
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=c if sum(c) else (22, 22, 24))
+            md.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+    glow = dots.filter(ImageFilter.GaussianBlur(cell * 0.9))
+    gaps = Image.blend(dots, Image.eval(glow, lambda v: min(255, v * 2)), 0.35)
+    out = io.BytesIO()
+    Image.composite(dots, gaps, mask).save(out, "PNG")
+    return out.getvalue()
+
+
+def png(frame: np.ndarray) -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.fromarray(frame).save(out, "PNG")
+    return out.getvalue()
+
+
+# The device
+
+
+class Display(Device):
+    actions = (STATUS, DRAW)
+
+    def __init__(self, name: str, client, root: Path, model: str = MODEL, quality: str = QUALITY):
+        super().__init__(name)
+        self._client, self._root, self.model, self.quality = client, root, model, quality
+
+    def what(self) -> str:
+        return (
+            f"the {self.name}, a 64x64 LED panel: draw (goal: what to draw, in a few plain words) paints it as pixel "
+            "art and sends a picture of the panel to the TARS page and chat; about 20 seconds, a few cents each. "
+            "Bold, simple subjects come out best: fine detail is lost at 64x64"
+        )
+
+    def status(self) -> str:
+        frame = self._root / FRAME_FILE
+        last = "has a picture ready" if frame.exists() else "hasn't drawn anything yet"
+        return f"{self.name}: {last}; the panel itself isn't connected yet, so pictures go to the TARS page and chat"
+
+    def slow(self, action: str, args: dict) -> bool:
+        return action == DRAW
+
+    def call(self, action: str, args: dict, request: Request) -> str:
+        if action != DRAW:
+            raise HomeError(f"the {self.name} can't {action}")
+        goal = str(args.get("goal") or "").strip()
+        if not goal:
+            raise HomeError("say what to draw, as goal")
+        if request.emit is None:
+            raise HomeError(f"there's nowhere to send the {self.name}'s picture to from here")
+        if usage.capped():
+            raise HomeError("this month's spending cap is reached, so no picture: it costs a few cents")
+        frame = fit(self._generate(goal))
+        atomic_write(self._root / FRAME_FILE, png(frame))
+        name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
+        request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
+        return f"sent: a picture of {goal} as the panel shows it is on the TARS page and in the chat"
+
+    def _generate(self, goal: str) -> bytes:
+        from openai import OpenAIError
+
+        try:
+            r = self._client.images.generate(
+                model=self.model, prompt=PROMPT.format(goal=goal), size="1024x1024", quality=self.quality, n=1
+            )
+        except OpenAIError as e:
+            raise HomeError(f"the image model didn't draw it: {e}") from e
+        used = getattr(r, "usage", None)
+        usage.llm(
+            "openai",
+            self.model,
+            input=int(getattr(used, "input_tokens", 0) or 0),
+            output=int(getattr(used, "output_tokens", 0) or 0),
+            reported=used is not None,
+        )
+        data = r.data[0].b64_json if r.data else None
+        if not data:
+            raise HomeError("the image model answered with no picture")
+        return base64.b64decode(data)
+
+
+def make(name: str, spec: dict, context) -> Display:
+    """A [[home.devices]] entry with kind = "display": it needs .env's OpenAI key, for the image model."""
+    from openai import OpenAI
+
+    from .config import OPENAI_KEY
+
+    try:
+        import PIL  # noqa: F401 - only whether it's there
+    except ImportError:
+        raise ValueError("it needs Pillow: uv sync") from None
+    key = context.secret(OPENAI_KEY)
+    if not key:
+        raise ValueError(f"it draws with OpenAI's image model, and there's no {OPENAI_KEY} in .env")
+    client = OpenAI(api_key=key, timeout=TIMEOUT_S, max_retries=1)
+    return Display(name, client, context.root, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
