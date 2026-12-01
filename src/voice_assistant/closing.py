@@ -37,5 +37,7 @@ def closing(text: str) -> str | None:
         if n and found is None:
             found = kind
     rest = re.sub(rf"\b{_FILLER}\b", " ", rest)
-    rest = re.sub(r"\b(?:and|so|then|that's|that\s+was|it|very|much|really|again|for\s+that|you)\b", " ", rest)
+    rest = re.sub(
+        r"\b(?:and|so|then|that's|that\s+was|it|very|much|really|again|for\s+that|you|i\s+think|i\s+guess)\b", " ", rest
+    )
     return found if found and not rest.split() else None

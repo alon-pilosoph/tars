@@ -259,6 +259,8 @@ class Feeds:
         self._cache: dict[str, tuple[float, Page]] = {}
         # The stories each person was last handed, by their number, until the reply that tells them is over.
         self._handed: dict[str, list[str]] = {}
+        # The stories each person's last reply told that they hadn't been told before: taken back if it was cut.
+        self._last_told: dict[str, list[str]] = {}
 
     def toolset(self) -> toolbox.Toolset:
         """The feeds tool for the brain (toolbox.py). Reading and previewing go through at once; following and
@@ -266,7 +268,7 @@ class Feeds:
         whose pages could name a feed to follow, and in a turn a door's lock set off, and made only once the turn goes
         ahead. What it answers is the feeds' words, from anywhere (outside): the reply only reads the house after. Its
         marker, <told 2 5>, says which stories were told (after_reply)."""
-        told = toolbox.Marker(TOLD, TOLD_STARTS, self.after_reply)
+        told = toolbox.Marker(TOLD, TOLD_STARTS, self.after_reply, self.cut)
         return toolbox.one_tool(self, toolbox.ITS_OWN, "error: couldn't read the feeds ({e!r})", True, [told])
 
     def call(self, args: dict, request=None) -> str:
@@ -387,7 +389,16 @@ class Feeds:
         handed = self._handed.pop(person, None) if person else None
         if handed:
             links = handed if numbers is None else [handed[n - 1] for n in numbers if 0 < n <= len(handed)]
-            self._saw(person, links)
+            self._last_told[person] = self._saw(person, links)
+
+    def cut(self, request) -> None:
+        """The reply that told them stories was cut off before they heard it all: they're new again, for "go on" or
+        "say that again", rather than counted as heard. Each person's last reply only, once."""
+        person = person_key(getattr(request, "speaker", None) or self.default_person)
+        links = self._last_told.pop(person, None) if person else None
+        if links:
+            with self.store.transaction() as db:
+                db.executemany("DELETE FROM feed_seen WHERE person = ? AND link = ?", [(person, k) for k in links])
 
     def preview(self, url: str) -> str:
         if not url:
@@ -434,13 +445,17 @@ class Feeds:
         except Exception:  # noqa: BLE001 - not there
             return None
 
-    def _saw(self, person: str, links: list[str]) -> None:
+    def _saw(self, person: str, links: list[str]) -> list[str]:
+        """`links` are told to `person`: those they hadn't been told before."""
         now = self._clock()
         with self.store.transaction() as db:
+            seen = "SELECT 1 FROM feed_seen WHERE person = ? AND link = ?"
+            new = [k for k in dict.fromkeys(links) if not db.execute(seen, (person, k)).fetchone()]
             db.executemany(
                 "INSERT OR IGNORE INTO feed_seen (person, link, at) VALUES (?, ?, ?)", [(person, k, now) for k in links]
             )
             db.execute("DELETE FROM feed_seen WHERE at < ?", (now - SEEN_KEEP_S,))
+        return new
 
     def _try(self, url: str) -> bytes | Exception:
         try:

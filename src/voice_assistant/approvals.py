@@ -78,10 +78,13 @@ class Approvals:
         chat_of: Callable[[str | None], int | None],
         post: Callable[[int, str, list[tuple[str, str]]], None],
         wait_s: float = WAIT_S,
+        clear: bool = True,
     ):
+        """`clear`: what waited when it last stopped is dropped (the voice process's; not another's, which shares the
+        folder and its taps)."""
         self._folder, self._chat_of, self._post, self._wait_s = Path(folder) / FOLDER, chat_of, post, wait_s
         self._lock, self._waiting = threading.Lock(), 0
-        for old in self._folder.glob("*"):  # what waited when TARS last stopped
+        for old in self._folder.glob("*") if clear else ():
             old.unlink(missing_ok=True)
 
     def check(self, person: str | None, heard: str) -> Callable[[Tool, object, Turn], str | None]:
@@ -107,7 +110,7 @@ class Approvals:
         chat = self._chat_of(person)
         if chat is None:
             return NO_CHAT
-        text = f'From your phone call ("{heard}"):\n\n{what}'
+        text = f'From your phone call ("{heard}"):\n\n{what}' if heard else what
         if len(text) > MAX_SHOWN:
             return TOO_LONG
         with self._lock:

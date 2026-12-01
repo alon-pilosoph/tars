@@ -27,6 +27,8 @@ talking to it, aloud or in a chat:
 - **Told is what was told**: the model ends that reply with a marker of the stories it told, `<told 2 5>`, which is
   taken out before anyone hears or reads it, and only those count as told. The rest stay new, for "what else?" or the
   next time. A reply with no marker counts as all of them told, so a model that forgets never repeats the news.
+  A reply talked over on a call before it was all heard puts the stories it told back (those new to them), for "say
+  that again".
 - **Each person's own**: who's asking is the voice TARS recognized, or the chat's person. When the voice wasn't
   recognized, `[feeds] default_person`'s; without one, TARS says it doesn't know whose. Previewing is anyone's.
 - **Following is held back as any change is.** Following or dropping a feed waits for the turn to be over, so a
