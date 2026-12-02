@@ -34,7 +34,7 @@ flowchart LR
     s1 -- "0.12 ≤ score < 0.2, then quiet" --> near["Logged as a near-miss"]
     win --> s2["Stage 2: the double-check<br/>Vosk + a learned layer"]
     s2 -- "hey TARS" --> answer["Answer: listen"]
-    s2 -- "'hey' + an unlikely word<br/>(hey cars, hey Mars…),<br/>or the name alone" --> ask["Ask: 'Did you call me?'"]
+    s2 -- "'hey' + an unlikely word<br/>(hey cars, hey Mars…),<br/>or the name alone" --> ask["Ignore, or with ask on:<br/>'Did you call me?'"]
     s2 -- "something else" --> ignore["Ignore, keep listening"]
 ```
 
@@ -53,7 +53,11 @@ to the last 3 seconds with a grammar limited to "hey tars", "hey darts" (the sof
 - **answer** when it's confident the phrase was "hey TARS";
 - **ask** "Did you call me?" when it heard "hey" plus a word nobody says to a speaker ("hey cars"), so a mumbled
   "hey TARS" still gets a chance (a "no", or silence, is logged as not for TARS), and when it heard the name alone,
-  its "hey" lost or never said;
+  its "hey" lost or never said. Only with `[wake] ask = true`: it's off by default, because in three weeks in a
+  living room with a TV, 3 of 33 close calls were someone calling TARS, and the other 30 were the TV (the same ads
+  more than once) or people talking to each other. Neither stage's score, nor whether other speech was under the
+  name, told the three apart. Off, a close call is ignored like any other lookalike, and whoever meant it says
+  "hey TARS" again;
 - **ignore** anything else, including plausible phrases like "hey there" or "hey Jarvis".
 
 **Said in one breath.** Stage 1 fires a little after the name ends, so in "hey TARS, what's new" said without a pause,
@@ -158,8 +162,12 @@ lookalikes, each put through one random training condition (noise, room). It use
 the personal one adds the owner's training half. The shipped generic layer (`train_check.py generic --hard`) adds
 6,000 wake phrases and lookalikes with TV or babble at 0 and −5 dB, and 3,000 three-second stretches of TV, babble
 and real conversation (People's Speech) with no wake phrase: the old layer had never heard a voice under a TV, and
-turned down most of what the new stage 1 caught there. Its bar, 0.35, was chosen on the PowerConf's real TV
-recordings; at it, the layer lets fewer held-out lookalikes through than the old one did at 0.3 (4% against 8%).
+turned down most of what the new stage 1 caught there. It was trained at a bar of 0.35, chosen on the PowerConf's
+real TV recordings; at it, the layer lets fewer held-out lookalikes through than the old one did at 0.3 (4% against
+8%). It ships at 0.5: a full day of TV in a living room let through TV lines the layer scored 0.35 to 0.46 ("hey
+bars", "hey bar", "car"), while real wakes said over a TV that it passes score 0.87 and up, but for one in thirty.
+Replayed through the live chain, 0.5 answers 19 of 30 real takes over a TV against 20, and removes three of the
+five TV lines it answered. A household layer keeps the shipped bar.
 Stage 2 is deterministic: rerunning it on the same data, in the
 environment `training/setup/eval_env.sh` pins, gives the same layer.
 

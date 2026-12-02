@@ -49,7 +49,7 @@ flowchart LR
 One mic stream, read in 80 ms blocks from one queue, so nothing fights over the audio device. On each block:
 
 1. **Stage 1** (microWakeWord, local) scores the block. Close calls are logged as near-misses.
-2. **Stage 2** (Vosk with a grammar plus a learned layer, local) decides: answer, ask "Did you call me?", or ignore.
+2. **Stage 2** (Vosk with a grammar plus a learned layer, local) decides: answer or ignore (or, with `[wake] ask` on, ask "Did you call me?" on a close call).
    See [hearing "hey TARS"](wake-word.md).
 3. **Recording** runs until you've finished. [Silero VAD](https://github.com/snakers4/silero-vad) (local, 2 MB)
    hears you start, from straight after the name when you said it all in one breath ("hey TARS, what's new"); Deepgram's [Flux](https://deepgram.com/learn/introducing-flux-conversational-speech-recognition)

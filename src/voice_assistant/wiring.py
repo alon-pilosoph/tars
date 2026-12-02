@@ -209,6 +209,7 @@ def make_trigger(cfg: Config, push_to_talk: bool, root: Path, journal=None):
                 journal=journal,
                 second_chance=second_chance(cfg, root),
                 sure=cfg.wake.sure,
+                ask=cfg.wake.ask,
             )
         else:
             trigger = wake_word_trigger(cfg.wake.model, cfg.wake.threshold)

@@ -43,6 +43,10 @@ check_window_s = 3.0
 # model scores at least this high stands then; any words it does hear (a lookalike, other speech) still decide.
 # 0 = off. Only for the model above, and set for it: a household's own models never use it.
 sure = 0.0
+# On a close call ("hey cars", "hey stars", the name alone), ask "Did you call me?" instead of ignoring it. Off:
+# in three weeks in a living room with a TV, 3 of 33 close calls were someone calling TARS; the rest were the TV
+# (the same ads, again and again) or people talking to each other.
+ask = false
 
 [recorder]
 # How sure the speech detector (Silero VAD, local) must be that it hears speech, 0-1.

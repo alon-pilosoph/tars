@@ -228,6 +228,19 @@ def after_name(audio: np.ndarray, end_s: float | None) -> np.ndarray:
     return audio[min(len(audio), round(end_s * SAMPLE_RATE)) :]
 
 
+def wake_line(
+    outcome: str, heard: str, phrase: str, score: float, check: float | None, room: str | None, why: str = ""
+) -> str:
+    """The log line for one wake: what the check heard and what came of it, with the wake model's score, the check's
+    confidence and the room, so a run of false wakes can be traced to a mic and a bar from the log alone."""
+    numbers = f"wake {score:.2f}" + (f", check {check:.2f}" if check is not None else "")
+    numbers += f", {room}" if room else ""
+    if outcome == IGNORE:
+        return f"(heard '{heard}', not '{phrase}'; still listening; {numbers})"
+    verdict = "answering" if outcome == ANSWER else "asking"
+    return f"(heard '{heard}': {verdict}{f', {why}' if why else ''}; {numbers})"
+
+
 class TunedCheck:
     """How likely "hey TARS" is, from how the recognizer ranked every listed phrase (its top guesses and scores).
 
@@ -326,13 +339,15 @@ class VerifiedTrigger:
         make_verifier: Callable[[str, Path], PhraseVerifier] = PhraseVerifier,
         second_chance: Callable[[np.ndarray], Iterable[np.ndarray]] | None = None,
         sure: float = 0.0,
+        ask: bool = True,
     ):
         """The wake model, threshold, check and check window come from the pair `pairs` has in use, and follow it
         while TARS runs. `second_chance` (extract.SecondChance): for a wake the check turns down, other versions of
         its audio to check again, such as an enrolled voice taken out of the TV; the first that passes answers.
         `sure` (0 = off): a wake the installed model scored at least this high stands when the check heard no words
-        at all, as over a loud TV, where the recognizer often makes out nothing; heard words decide."""
-        self._pairs, self._models_dir, self._journal, self._sure = pairs, models_dir, journal, sure
+        at all, as over a loud TV, where the recognizer often makes out nothing; heard words decide. `ask`: a close call
+        is ASK ("Did you call me?"); off, it's turned down like any other lookalike."""
+        self._pairs, self._models_dir, self._journal, self._sure, self._ask = pairs, models_dir, journal, sure, ask
         self._second_chance = second_chance
         self._make_trigger, self._make_verifier = make_trigger, make_verifier
         self._stamp, self.pair, self._verifier = None, None, None
@@ -412,14 +427,20 @@ class VerifiedTrigger:
         wake in its room's `journal`, under its own `wake_model`. `decided`: the check's (outcome, heard) on `audio`,
         when it's already been run."""
         outcome, heard = decided or self._verifier.decide(audio)
+        if outcome == ASK and not self._ask:
+            outcome = IGNORE
         # `sure` is a score of the installed model's own: a body's wake was scored by its own model (wake_model), on a
         # scale of its own, so the words the check heard decide alone.
-        own = not wake_model
+        own, why = not wake_model, ""
         if outcome == IGNORE and own and self._sure and self.pair.version == INSTALLED and score >= self._sure:
             outcome = ANSWER if heard_nothing(heard) else IGNORE
+            why = "the wake model was sure" if outcome == ANSWER else ""
         if outcome == IGNORE and self._second_chance:
             outcome, heard = self._again(audio, heard)
-        if journal := journal or self._journal:
+        journal = journal or self._journal
+        check, room = self._verifier.last_confidence, getattr(journal, "room", None)
+        print(wake_line(outcome, heard, self.phrase, score, check, room, why))
+        if journal:
             journal.wake(
                 audio,
                 score,
@@ -430,7 +451,6 @@ class VerifiedTrigger:
                 self.pair.check_model,
             )
         if outcome == IGNORE:
-            print(f"(heard '{heard}', not '{self.phrase}'; still listening)")
             return outcome
         self.last_audio = audio
         self.after_name = self.find_after_name(audio) if outcome == ANSWER else None
