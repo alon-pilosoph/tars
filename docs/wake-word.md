@@ -34,7 +34,7 @@ flowchart LR
     s1 -- "0.12 ≤ score < 0.2, then quiet" --> near["Logged as a near-miss"]
     win --> s2["Stage 2: the double-check<br/>Vosk + a learned layer"]
     s2 -- "hey TARS" --> answer["Answer: listen"]
-    s2 -- "'hey' + an unlikely word<br/>(hey cars, hey Mars…),<br/>or the name alone" --> ask["Ask: 'Did you call me?'"]
+    s2 -- "'hey' + an unlikely word<br/>(hey cars, hey Mars…),<br/>or the name alone" --> ask["Ignore, or with ask on:<br/>'Did you call me?'"]
     s2 -- "something else" --> ignore["Ignore, keep listening"]
 ```
 
@@ -53,7 +53,11 @@ to the last 3 seconds with a grammar limited to "hey tars", "hey darts" (the sof
 - **answer** when it's confident the phrase was "hey TARS";
 - **ask** "Did you call me?" when it heard "hey" plus a word nobody says to a speaker ("hey cars"), so a mumbled
   "hey TARS" still gets a chance (a "no", or silence, is logged as not for TARS), and when it heard the name alone,
-  its "hey" lost or never said;
+  its "hey" lost or never said. Only with `[wake] ask = true`: it's off by default, because in three weeks in a
+  living room with a TV, 3 of 33 close calls were someone calling TARS, and the other 30 were the TV (the same ads
+  more than once) or people talking to each other. Neither stage's score, nor whether other speech was under the
+  name, told the three apart. Off, a close call is ignored like any other lookalike, and whoever meant it says
+  "hey TARS" again;
 - **ignore** anything else, including plausible phrases like "hey there" or "hey Jarvis".
 
 **Said in one breath.** Stage 1 fires a little after the name ends, so in "hey TARS, what's new" said without a pause,

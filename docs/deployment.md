@@ -321,7 +321,7 @@ minutes on this:
 | --- | --- |
 | 8× "hey TARS" plus a real request (the weather, a quick fact…) | conversations on Home, each with your voice |
 | 2× "hey TARS", then say nothing | two wakes under Review: "Nobody spoke", no guess |
-| "hey cars", "hey Mars", "hey stars" | "Did you call me?" or nothing; answer "no" and the wake is guessed not real |
+| "hey cars", "hey Mars", "hey stars" | nothing (with `[wake] ask` on: "Did you call me?"; answer "no" and the wake is guessed not real) |
 | "hey TARS" quietly from across the room | maybe a near-miss; said again louder, it's guessed real |
 | 10 minutes of TV in the background | ideally nothing; any false wake shows up in Review |
 | "send me a lasagna recipe" | a link or a note under Sent, and "It's on the TARS page." |

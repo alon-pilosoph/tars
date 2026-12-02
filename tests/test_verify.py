@@ -33,7 +33,7 @@ from .conftest import GENERIC, FakeTrigger, SilentMic, needs_models
 SILENCE = np.zeros(16000, np.int16)
 
 
-def listening(trigger, verifier, journal=None, wake_model: str = "") -> VerifiedTrigger:
+def listening(trigger, verifier, journal=None, wake_model: str = "", ask: bool = True) -> VerifiedTrigger:
     """A VerifiedTrigger on a fixed pair, listening with `trigger` and checking with `verifier`."""
     pair = Pair(INSTALLED, wake_model, "", None, trigger.threshold, 2.5, Path(wake_model))
     return VerifiedTrigger(
@@ -42,6 +42,7 @@ def listening(trigger, verifier, journal=None, wake_model: str = "") -> Verified
         journal,
         make_trigger=lambda path, threshold: trigger,
         make_verifier=lambda phrase, folder: verifier,
+        ask=ask,
     )
 
 
@@ -153,6 +154,22 @@ def test_an_answered_wake_resets_the_model_when_tars_next_listens_not_before_it_
 def test_a_close_call_returns_ask_right_away(hearing):
     trigger = FakeTrigger(fire_at=[3])
     assert listening(trigger, hearing("hey cars")).wait(SilentMic(20)) == ASK and trigger.n == 3
+
+
+def test_with_ask_off_a_close_call_is_turned_down_and_it_keeps_listening(hearing, capsys):
+    trigger = FakeTrigger(fire_at=[3, 9])
+    answers = iter([(False, "hey cars"), (True, "hey tars")])
+    verifier = hearing("")
+    verifier.check = lambda pcm: next(answers)
+    assert listening(trigger, verifier, ask=False).wait(SilentMic(20)) == ANSWER
+    assert trigger.n == 9 and trigger.resets == 1  # "hey cars" was ignored like any lookalike
+    assert "heard 'hey cars', not 'hey tars'; still listening" in capsys.readouterr().out
+
+
+def test_close_calls_are_not_asked_about_by_default():
+    from voice_assistant.config import WakeConfig
+
+    assert WakeConfig().ask is False
 
 
 def test_a_learned_check_that_doesnt_fit_its_phrases_is_refused():

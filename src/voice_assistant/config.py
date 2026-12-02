@@ -73,6 +73,7 @@ class WakeConfig:
     check_window_s: float = 2.5  # how much audio before the wake the double-check hears
     check_model: str = ""  # a learned layer for the double-check (.json); "" = plain phrase match
     sure: float = 0.0  # a wake scored at least this stands when the check made out no words (0 = off)
+    ask: bool = False  # on a close call ("hey cars", the name alone), ask "Did you call me?"; off: ignore it
 
 
 @dataclass

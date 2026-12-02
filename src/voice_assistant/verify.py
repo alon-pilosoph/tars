@@ -339,13 +339,15 @@ class VerifiedTrigger:
         make_verifier: Callable[[str, Path], PhraseVerifier] = PhraseVerifier,
         second_chance: Callable[[np.ndarray], Iterable[np.ndarray]] | None = None,
         sure: float = 0.0,
+        ask: bool = True,
     ):
         """The wake model, threshold, check and check window come from the pair `pairs` has in use, and follow it
         while TARS runs. `second_chance` (extract.SecondChance): for a wake the check turns down, other versions of
         its audio to check again, such as an enrolled voice taken out of the TV; the first that passes answers.
         `sure` (0 = off): a wake the installed model scored at least this high stands when the check heard no words
-        at all, as over a loud TV, where the recognizer often makes out nothing; heard words decide."""
-        self._pairs, self._models_dir, self._journal, self._sure = pairs, models_dir, journal, sure
+        at all, as over a loud TV, where the recognizer often makes out nothing; heard words decide. `ask`: a close call
+        is ASK ("Did you call me?"); off, it's turned down like any other lookalike."""
+        self._pairs, self._models_dir, self._journal, self._sure, self._ask = pairs, models_dir, journal, sure, ask
         self._second_chance = second_chance
         self._make_trigger, self._make_verifier = make_trigger, make_verifier
         self._stamp, self.pair, self._verifier = None, None, None
@@ -425,6 +427,8 @@ class VerifiedTrigger:
         wake in its room's `journal`, under its own `wake_model`. `decided`: the check's (outcome, heard) on `audio`,
         when it's already been run."""
         outcome, heard = decided or self._verifier.decide(audio)
+        if outcome == ASK and not self._ask:
+            outcome = IGNORE
         # `sure` is a score of the installed model's own: a body's wake was scored by its own model (wake_model), on a
         # scale of its own, so the words the check heard decide alone.
         own, why = not wake_model, ""
