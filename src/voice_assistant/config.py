@@ -440,6 +440,11 @@ class WishesConfig:
     tries: int = 3
     # The most builds started in 30 days: TARS can't see what a run costs, so it caps how many there are.
     monthly: int = 4
+    # TARS's own ideas (ideas.py): once a night it reads back its day and offers the maintainers what it could do
+    # better, as a wish of its own: with a Build it button when the rest of [wishes] is on, a plain suggestion when
+    # it isn't. Needs [household] maintainers on Telegram and an OpenAI key; one request a night to [llm] model.
+    ideas: bool = False
+    ideas_a_night: int = 1
 
 
 @dataclass
@@ -754,6 +759,10 @@ def _problems(cfg: Config) -> list[str]:
 def _wishes_problems(cfg: Config) -> list[str]:
     """What's wrong with [wishes]."""
     w, problems = cfg.wishes, []
+    if w.ideas and not cfg.household.maintainers:
+        problems.append("[wishes] ideas needs [household] maintainers: they're who hears TARS's ideas")
+    if w.ideas and w.ideas_a_night < 1:
+        problems.append("[wishes] ideas_a_night must be 1 or more")
     if w.enabled and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", w.repo):
         problems.append('[wishes] repo must be the repository to build in, as owner/name, like "alon-pilosoph/tars"')
     if w.enabled and not cfg.household.maintainers:

@@ -302,7 +302,7 @@ class Myself:
         lines = []
         for r in rows:
             at = time.strftime("%Y-%m-%d", time.localtime(r["at"]))
-            who = f"{r['person'] or 'someone'} ({r['via']})"
+            who = "TARS's own idea" if r["via"] == "idea" else f"{r['person'] or 'someone'} ({r['via']})"
             lines.append(f"{r['id']}. {at}, {who}: {r['asked']} (stopped by: {r['why']})")
         return "\n".join(lines)
 
