@@ -18,7 +18,7 @@ being right.
 | 6 | [Long-term memory and personalization](#6-long-term-memory-and-personalization) | the biggest one for conversations, and it leans on speaker ID | memories and the look back built; voiceprints, undos and measuring left |
 
 Alongside the steps, built: [house commands on the Pi](#built-house-commands-on-the-pi), small and independent of
-them; and [wishes that come true](#built-wishes-that-come-true), where something TARS couldn't do becomes a pull
+them; and [the wish granter](#built-the-wish-granter), where something TARS couldn't do becomes a pull
 request and, once merged, a message to whoever asked. Planned: [noticing routines](#planned-noticing-routines), where
 TARS learns the household's habits from Home Assistant's history and offers to take them over. Built too: [reading
 pages](#built-reading-pages), where TARS reads the page a link goes to, learning for each site how to get its words.
@@ -229,7 +229,7 @@ deploy/install-pi.sh` over SSH ([deployment](deployment.md)); the database upgra
 
 **Later:** TARS writing a plugin itself when asked for something it can't do, tested in a sandbox against recorded
 events and opened as a pull request for a person to review: built as
-[wishes that come true](#built-wishes-that-come-true).
+[the wish granter](#built-the-wish-granter).
 
 **Done when** `my_house` runs as a declared plugin with only the grants it needs, an update and a rollback have both
 been done on the Pi without SSH, and a plugin that asks for more than it was granted fails to load.
@@ -295,11 +295,11 @@ voiceprints for the household, so what's said aloud is someone's (until then, by
    thread) checked for what's kept, what's used, and that nothing crosses between people; paid, so estimated first.
 5. **Settings per person** (humor, length), from the same page, and the persona split from the rules the code needs.
 
-## Built: wishes that come true
+## Built: the wish granter
 
 Something TARS couldn't do goes to the maintainers with a Build it button; a tap has Claude Code build it on GitHub
 and open a pull request, which TARS follows through CI; once it's merged and installed, whoever asked is told "I can
-do it now" ([wishes that come true](wishes.md)). Left: the GitHub token, the Claude GitHub App and the branch ruleset
+do it now" ([the wish granter](wishes.md)). Left: the GitHub token, the Claude GitHub App and the branch ruleset
 on `main` that setting it up requires, and the first real wish through it.
 
 ## Planned: noticing routines

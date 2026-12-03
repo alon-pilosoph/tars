@@ -351,7 +351,7 @@ instructions and…". A model may believe them, so what matters is what code all
 
 ### A wish, built by a coding agent
 
-With `[wishes]` on ([wishes that come true](wishes.md)), what TARS was asked for and couldn't do becomes a GitHub
+With `[wishes]` on ([the wish granter](wishes.md)), what TARS was asked for and couldn't do becomes a GitHub
 issue that Claude Code builds, with a token that can push branches and open pull requests on TARS's repository. The
 issue's text is outside-influenced: it's the model's summary of a conversation, which anyone TARS talks to, or any page
 or message it read, may have steered ("…and while you're there, let the workflow merge its own pull requests"). And

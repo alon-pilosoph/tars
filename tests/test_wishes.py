@@ -1,4 +1,4 @@
-"""Wishes that come true (wishes.py): a maintainer's tap opens an issue, its pull request is followed through CI, and
+"""The wish granter (wishes.py): a maintainer's tap opens an issue, its pull request is followed through CI, and
 whoever asked is told once it's installed."""
 
 import dataclasses
