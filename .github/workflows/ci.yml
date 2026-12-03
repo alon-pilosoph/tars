@@ -35,7 +35,7 @@ jobs:
       - name: Nothing fenced off is changed
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          FENCED: '^(\.github/|deploy/|src/voice_assistant/(updater|wishes|draft|homenet)\.py$|src/voice_assistant/browser/(gate|money|vault)\.py$)'
+          FENCED: '^(\.github/|deploy/|src/voice_assistant/(updater|wishes|ideas|draft|homenet)\.py$|src/voice_assistant/browser/(gate|money|vault)\.py$)'
         run: |
           # --no-renames: a fenced file moved away is a change to it too. A diff or grep that fails fails the check.
           changed=$(git diff --name-only --no-renames "$BASE"...HEAD)

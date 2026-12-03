@@ -27,6 +27,7 @@ from pathlib import Path
 import httpx
 
 from .config import WishesConfig
+from .ideas import IDEA
 from .store import Store
 
 TAP = "wish:"  # what a Build it button sends back, before the wish's number
@@ -145,9 +146,15 @@ def issue(wish: dict) -> tuple[str, str]:
     asked = _clip(wish["asked"].strip().rstrip("."), ASKED_MAX)
     why = _clip(wish["why"].strip().rstrip("."), WHY_MAX)
     title = asked[:1].upper() + asked[1:]
+    if wish.get("via") == IDEA:
+        top = (
+            f"TARS suggested this, from looking back on its own day.\n\n**The idea:** {asked}.\n\n"
+            f"**What's missing:** {why}."
+        )
+    else:
+        top = f"TARS was asked for this and couldn't do it.\n\n**Asked for:** {asked}.\n\n**What stopped it:** {why}."
     body = (
-        f"TARS was asked for this and couldn't do it.\n\n**Asked for:** {asked}.\n\n**What stopped it:** {why}.\n\n"
-        f"Build it as [.github/wish.md](../blob/main/.github/wish.md) says. (TARS's wish {int(wish['id'])}.)"
+        f"{top}\n\nBuild it as [.github/wish.md](../blob/main/.github/wish.md) says. (TARS's wish {int(wish['id'])}.)"
     )
     return _clip(title, TITLE_MAX), body
 

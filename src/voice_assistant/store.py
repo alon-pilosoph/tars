@@ -290,7 +290,7 @@ TABLES = {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,
     person TEXT,                     -- who asked, as TARS knew them; NULL: not known
-    via TEXT NOT NULL,               -- voice | chat
+    via TEXT NOT NULL,               -- voice | chat | idea (TARS's own, from its nightly look: ideas.py)
     asked TEXT NOT NULL,             -- what they wanted, in a sentence
     why TEXT NOT NULL,               -- what stopped TARS, and what would make it possible
     granted REAL,                    -- when it was done (marked, or its build installed); NULL: still wished for

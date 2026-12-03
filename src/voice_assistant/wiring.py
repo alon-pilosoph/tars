@@ -1184,6 +1184,36 @@ def start_look_back(cfg: Config, root: Path, household) -> None:
     LookBack(store, household.memory, ask, cfg.memory.look_back_minutes * 60).start()
 
 
+def start_ideas(cfg: Config, root: Path, household) -> None:
+    """TARS's own ideas (ideas.py), once a night on a thread of its own, with [wishes] ideas on and an OpenAI key; the
+    same process as the look back. Offered with a Build it button when the wish granter is on, plainly when not."""
+    if not cfg.wishes.ideas:
+        return
+    env = root / ".env"
+    if OPENAI_KEY not in env_keys(env):
+        print(f"(ideas: no {OPENAI_KEY}, so TARS doesn't look back on its day for ideas)")
+        return
+    from .ideas import SCHEMA, Ideas, docs_index
+    from .reflect import openai_asker
+
+    ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "ideas")
+    wishes = household.wishes
+    readme = root / "README.md"
+
+    def names() -> list[str]:
+        return [*cfg.telegram.people, *cfg.presence.people, *cfg.household.maintainers]
+
+    Ideas(
+        household.events.store,
+        ask,
+        wishes.offer if wishes else None,
+        lambda text: tell_maintainers(cfg, root, text),
+        names,
+        docs_index(readme.read_text()) if readme.exists() else "",
+        cfg.wishes.ideas_a_night,
+    ).start()
+
+
 def own_mic(cfg: Config) -> str:
     """The room of this machine's own microphone (TARS's speakerphone), as speaker ID's voiceprints name mics."""
     from .rooms import MAIN

@@ -58,7 +58,9 @@ It runs on a Raspberry Pi 4 (or 5) with a USB speakerphone, or on a Mac while yo
   could mean two things gets a quick question, not "I can't" ([how TARS fits together](docs/architecture.md)).
 - **Never a bare "can't"**: TARS knows itself (its version, what's new, its own docs, its records and log), combines
   what it has before refusing, and notes a real gap as a wish. A maintainer taps **Build it**, Claude Code opens a pull
-  request, and whoever asked hears "I can do it now" once it's installed ([wishes](docs/wishes.md)).
+  request, and whoever asked hears "I can do it now" once it's installed. Each night it also reads back its own day
+  and offers what it would build to do better ([the wish granter](docs/wishes.md),
+  [its own ideas](docs/wishes.md#tarss-own-ideas)).
 - **Changes its own settings by asking**: "be less jokey", "you keep cutting me off", within bounds, logged and applied
   by a restart; never who may unlock, the keys or the models ([the LLM's tools](docs/architecture.md#the-llms-tools)).
 - **Updates itself**: what's merged is installed at a quiet moment, checked, and taken back if it fails; a change to

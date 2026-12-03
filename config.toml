@@ -497,6 +497,12 @@ label = "wish"
 tries = 3
 # The most builds started in 30 days.
 monthly = 4
+# TARS's own ideas: once a night (after 4:00) it reads back its day and offers the maintainers what it could do
+# better, with a Build it button when the rest of [wishes] is on, or as a plain suggestion when it isn't. Never
+# about music; nothing posted to GitHub names anyone. Needs [household] maintainers and an OpenAI key.
+ideas = false
+# The most ideas it offers in one night; most nights it has none.
+ideas_a_night = 1
 
 [bodies]
 # Network bodies (docs/bodies.md): another machine in another room that TARS hears and speaks through, over the home

@@ -385,8 +385,11 @@ def _when(at: float, form: str) -> str:
     return datetime.fromtimestamp(at).astimezone().strftime(form)
 
 
-def openai_asker(client, model: str, effort: str) -> Callable[[str, str], str]:
-    """The look back's question, to OpenAI's `model` at `effort`, with SCHEMA's structured output; counted."""
+def openai_asker(
+    client, model: str, effort: str, schema: dict = SCHEMA, name: str = "look_back"
+) -> Callable[[str, str], str]:
+    """The look back's question (or another, with its own `schema`), to OpenAI's `model` at `effort`, with that
+    structured output; counted."""
 
     def ask(instructions: str, text: str) -> str:
         reply = client.responses.create(
@@ -394,7 +397,7 @@ def openai_asker(client, model: str, effort: str) -> Callable[[str, str], str]:
             instructions=instructions,
             input=text,
             store=False,
-            text={"format": {"type": "json_schema", "name": "look_back", "schema": SCHEMA, "strict": True}},
+            text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
             **({"reasoning": {"effort": effort}} if effort else {}),
         )
         usage.response("openai", model, reply)

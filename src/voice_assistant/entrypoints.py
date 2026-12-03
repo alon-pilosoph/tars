@@ -63,6 +63,7 @@ from .wiring import (
     start_auto_locks,
     start_buttons,
     start_heartbeat,
+    start_ideas,
     start_look_back,
     start_metering,
     start_presence,
@@ -377,6 +378,7 @@ def telegram(cfg: Config, root: Path) -> None:
     start_metering(cfg, events)
     if not cfg.audio.enabled:  # a chat-only home: no voice process to look back on conversations
         start_look_back(cfg, root, household)
+        start_ideas(cfg, root, household)
     presence = household.presence
     tools = None
     if household.reminders is not None:
@@ -710,6 +712,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     start_heartbeat(events, "assistant", root)
     start_metering(cfg, events)
     start_look_back(cfg, root, household)
+    start_ideas(cfg, root, household)
     speaker_id = household.speaker_id
     presence = household.presence
     reminders = make_reminders(cfg, household, push_to_talk)

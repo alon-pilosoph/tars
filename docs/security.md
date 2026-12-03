@@ -367,19 +367,22 @@ what's merged is installed on the Pi by the updater.
     `WHY_MAX`), so the issue (at most about 1,700) always fits one Telegram message (4,096) and nothing posted is cut
     from what the maintainer saw. A tap from anyone but a maintainer's own chat is ignored; at most `[wishes] monthly`
     builds start in 30 days. The issue never says who asked.
+  - **TARS's own ideas are offered the same way** ([its own ideas](wishes.md#tarss-own-ideas)): a nightly look over
+    what was said to it, so just as outside-influenced, and held by the same tap. What would be posted has the
+    household's names taken out in code (`ideas.py`, `unnamed`), and a conversation about music is never read.
   - **Only the owner sets the agent off.** `.github/workflows/wish.yml` runs only for an issue labelled by, or an
     `@claude` comment from, the repository's owner, and shows the agent only the owner's and Claude's comments; it
     runs only the commands building needs, pushes only to its own `claude/issue-N-` branch, and has the subprocesses'
     environment scrubbed of the keys (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`). It has none of the house: no `.env`, no
     `config.local.toml`, no database.
-  - **A fence around what builds it.** `.github/wish.md` tells the agent never to change `.github/` (the workflows,
-    CI, those instructions), `deploy/` (the units, the installer, the root helper), how TARS updates and builds itself
-    (`updater.py`, `wishes.py`), how secrets are kept (the vault), or the safety guards (unlocking, drafts, orders,
-    the home-network rule), and to stop and say so when a wish needs one of them. CI's `wish fence` check fails a pull
-    request from a `claude/issue-` branch that changes any of `.github/`, `deploy/`, `updater.py`, `wishes.py`,
-    `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py` or `browser/vault.py` (renames included). A pull
-    request can't edit the check away: GitHub refuses a push that changes a workflow from a GitHub App without the
-    Workflows permission, or from a workflow's own token.
+  - **A fence around what builds it.** `.github/wish.md` tells the agent never to change `.github/` (the workflows, CI,
+    those instructions), `deploy/` (the units, the installer, the root helper), how TARS updates and builds itself
+    (`updater.py`, `wishes.py`, `ideas.py`), how secrets are kept (the vault), or the safety guards (unlocking, drafts,
+    orders, the home-network rule), and to stop and say so when a wish needs one of them. CI's `wish fence` check fails
+    a pull request from a `claude/issue-` branch that changes any of `.github/`, `deploy/`, `updater.py`, `wishes.py`,
+    `ideas.py`, `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py` or `browser/vault.py` (renames
+    included). A pull request can't edit the check away: GitHub refuses a push that changes a workflow from a GitHub App
+    without the Workflows permission, or from a workflow's own token.
   - **TARS only follows Claude Code's own pull request** (opened by `claude[bot]`, from this repository's
     `claude/issue-N-` branch), so nobody else's pull request is told to the maintainers as the build, or sent back
     with an `@claude` comment.
