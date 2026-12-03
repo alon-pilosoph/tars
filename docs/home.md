@@ -258,26 +258,32 @@ job (an integration for its make); TARS only shows what Home Assistant already h
 ### A display
 
 A `[[home.devices]]` with `kind = "display"` is a 64x64 RGB LED panel (HUB75) for TARS to draw on (`display.py`).
-**draw** takes what to draw in a few words ("draw a fox in the snow"): OpenAI's image model (`model`, by default
-`gpt-image-2.6-sunburst`, at `quality` medium) paints it as retro pixel art in a limited palette (the prompt asks only for that, the grid and features thick enough
-to show; colours and mood come from what was asked), TARS reads that art onto the panel's grid, and
-a picture of how the panel shows it goes to the asker's [TARS page](webui.md) and Telegram chat, like a camera's
-snapshot. It takes about 20 seconds, so TARS says "One moment." first, and costs a few cents a picture, counted in
-[usage](usage.md) with the rest (the image model has no price in `prices.toml` yet, so it shows as not priced); once
-the month's cap is reached it draws nothing.
+**draw** takes what to draw in the asker's own few words ("draw a fox in the snow"), and a picture of how the panel
+shows it goes to their [TARS page](webui.md) and Telegram chat, like a camera's snapshot. TARS says "One moment."
+first; once the month's cap is reached it draws nothing. Each picture is counted in [usage](usage.md).
 
-Asking a model for "64x64" doesn't get 64 cells, and the grid it draws drifts a pixel here and there, so the grid is
-found, not assumed: the cell counts whose lines sit on the most colour edges are tried, each line moved to the
-strongest edge near it, and the grid whose flat cells rebuild the image best is read, a colour per cell. The asked-for
-64x64 wins when it's nearly as good: a model paints a few details (an eye's glint) on half cells, which a finer grid
-explains a little better, but shrinking that back to 64 averages them away. Coarser art is
-scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
-Dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the panel's colour
-path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). Bold, simple subjects come
-out best: a detail under about one 64th of the frame doesn't survive.
+Who paints (`service`):
 
-The panel itself isn't driven yet: the last frame is kept in `display/last.png` for when it is. It needs the OpenAI
-key in `.env`.
+- **Retro Diffusion** (`retrodiffusion`, the default when `.env` has `RETRO_DIFFUSION_API_KEY`): a pixel-art model
+  that draws on a true 64x64 grid, so its art goes to the panel pixel for pixel. Its own prompt writer turns the few
+  words into a full scene, and that's left on: it's most of why the pictures are good. `style` picks its model and
+  style, by default `rd_core__default` (RD Core, $0.10 a picture, about 10 seconds).
+- **OpenAI's image model** (`openai`, the fallback with only the OpenAI key): `model`, by default
+  `gpt-image-2.6-sunburst`, at `quality` medium, about 20 seconds and a few cents (not priced in `prices.toml` yet). It
+  paints a 1024x1024 picture, prompted for retro pixel art in a limited palette on an exact 64x64 grid with features
+  at least 2 cells thick; colours and mood come from what was asked.
+
+OpenAI's art has to be read onto the panel. Asking for "64x64" doesn't get 64 cells, and the grid it draws drifts a
+pixel here and there, so the grid is found, not assumed: the cell counts whose lines sit on the most colour edges are
+tried, each line moved to the strongest edge near it, and the grid whose flat cells rebuild the image best is read, a
+colour per cell. The asked-for 64x64 wins when it's nearly as good: a model paints a few details (an eye's glint) on
+half cells, which a finer grid explains a little better, but shrinking that back to 64 averages them away. Coarser art
+is scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
+Art that's 64x64 already (Retro Diffusion's) is taken as it is, and anything see-through is an LED that's off.
+
+Either way, dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the
+panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The panel
+itself isn't driven yet: the last frame is kept in `display/last.png` for when it is.
 
 ### House commands on the Pi
 
@@ -769,7 +775,8 @@ IMDb. A camera's snapshot or live link goes to the person who asked: the snapsho
 machine) and their Telegram chat (to Telegram, like any file it sends), and the live link is to Home Assistant on the
 home network by a name their phone can reach (its Tailscale name if it has one), signed so it opens without the token
 and expires on its own. The models never see the picture. A display's drawing sends what was asked for, in the
-asker's words, to OpenAI's image model; the picture goes back only to the person who asked.
+asker's words, to its image model (Retro Diffusion's, or OpenAI's); the picture goes back only to the person who
+asked.
 
 A [house command on the Pi](#house-commands-on-the-pi) goes to no model when it's said: its words join the
 conversation the models get with the next request that goes to them. Its audio still goes to the cloud's speech to

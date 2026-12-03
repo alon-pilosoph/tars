@@ -1,11 +1,13 @@
-"""The display: "draw" has the image model paint pixel art, reads it onto the panel's 64x64 grid (found, not assumed:
-a model's grid drifts), and sends a picture of the panel to whoever asked. Against a pretend image model; nothing
-here calls OpenAI."""
+"""The display: "draw" has an image model paint pixel art, puts it on the panel's 64x64 grid (Retro Diffusion's is
+64x64 already; OpenAI's is read, the grid found, not assumed: a model's drifts), and sends a picture of the panel to
+whoever asked. Against pretend image models; nothing here calls Retro Diffusion or OpenAI."""
 
 import base64
 import io
+import json
 from types import SimpleNamespace
 
+import httpx
 import numpy as np
 import pytest
 from PIL import Image
@@ -13,7 +15,7 @@ from PIL import Image
 from voice_assistant import display, usage
 from voice_assistant.config import HomeConfig, _home_problems
 from voice_assistant.conversations import FILE, SentItem
-from voice_assistant.display import FRAME_FILE, SIZE, Display, fit, preview
+from voice_assistant.display import FRAME_FILE, SIZE, Display, OpenAIImages, RetroDiffusion, fit, preview
 from voice_assistant.home import HomeError, Request, home_tool
 
 RNG = np.random.default_rng(7)
@@ -106,7 +108,7 @@ class Collected:
 
 def test_draw_sends_the_panel_picture_and_keeps_the_frame(tmp_path):
     model, turn = Images(drawn(ART)), Collected()
-    d = Display("display", model, tmp_path)
+    d = Display("display", OpenAIImages(model), tmp_path)
     answer = d.call("draw", {"goal": "a red fox"}, turn.request)
     assert answer.startswith("sent: a picture of a red fox")
     (item,) = turn.items
@@ -121,12 +123,12 @@ def test_draw_sends_the_panel_picture_and_keeps_the_frame(tmp_path):
 
 def test_draw_needs_something_to_draw(tmp_path):
     with pytest.raises(HomeError, match="say what to draw"):
-        Display("display", Images(drawn(ART)), tmp_path).call("draw", {"goal": " "}, Collected().request)
+        Display("display", OpenAIImages(Images(drawn(ART))), tmp_path).call("draw", {"goal": " "}, Collected().request)
 
 
 def test_draw_needs_somewhere_to_send_it(tmp_path):
     with pytest.raises(HomeError, match="nowhere to send"):
-        Display("display", Images(drawn(ART)), tmp_path).call("draw", {"goal": "a cat"}, Request())
+        Display("display", OpenAIImages(Images(drawn(ART))), tmp_path).call("draw", {"goal": "a cat"}, Request())
 
 
 def test_a_failed_image_call_is_said_as_an_error(tmp_path):
@@ -134,27 +136,27 @@ def test_a_failed_image_call_is_said_as_an_error(tmp_path):
 
     model = Images(error=APIConnectionError(request=None))
     with pytest.raises(HomeError, match="didn't draw it"):
-        Display("display", model, tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+        Display("display", OpenAIImages(model), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
 
 
 def test_no_picture_once_the_months_cap_is_reached(tmp_path, monkeypatch):
     monkeypatch.setattr(usage, "capped", lambda: True)
     model = Images(drawn(ART))
     with pytest.raises(HomeError, match="spending cap"):
-        Display("display", model, tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+        Display("display", OpenAIImages(model), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
     assert model.asked == []
 
 
 def test_the_image_call_is_counted(tmp_path, monkeypatch):
     counted = []
     monkeypatch.setattr(usage, "llm", lambda *a, **k: counted.append((a, k)))
-    Display("display", Images(drawn(ART)), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+    Display("display", OpenAIImages(Images(drawn(ART))), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
     ((args, kwargs),) = counted
     assert args == ("openai", display.MODEL) and kwargs["output"] == 1056 and kwargs["reported"]
 
 
 def test_the_home_tool_offers_draw_with_a_goal(tmp_path):
-    spec = home_tool({"display": Display("display", Images(), tmp_path)})
+    spec = home_tool({"display": Display("display", OpenAIImages(Images()), tmp_path)})
     assert "draw" in spec["parameters"]["properties"]["action"]["enum"]
     assert "draw" in spec["parameters"]["properties"]["goal"]["description"]
 
@@ -170,3 +172,75 @@ def test_a_good_display_passes():
 def test_a_display_has_only_its_settings():
     assert any("(display) has no setting colour" in p for p in problems({"name": "d", "kind": "display", "colour": 1}))
     assert any("quality is the image model's" in p for p in problems({"name": "d", "kind": "display", "quality": ""}))
+
+
+def png_of(a: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_art_already_64x64_is_taken_pixel_for_pixel():
+    """Not read for a grid: a grid search on 64 pixels finds a coarser one and halves the art."""
+    assert (fit(png_of(ART)) == ART).all()
+
+
+def test_see_through_is_an_led_that_is_off():
+    rgba = np.dstack([ART, np.full((64, 64), 255, np.uint8)])
+    rgba[:8, :8, 3] = 0
+    frame = fit(png_of(rgba))
+    assert (frame[:8, :8] == 0).all() and (frame[8:, 8:] == ART[8:, 8:]).all()
+
+
+def retro(statuses: list[dict], seen: list | None = None) -> RetroDiffusion:
+    """Retro Diffusion that accepts the task, then answers each poll with the next of `statuses`."""
+    polls = iter(statuses)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"status": "accepted", "task_id": "t1"})
+        return httpx.Response(200, json=next(polls))
+
+    return RetroDiffusion(
+        "rdpk-test", client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None
+    )
+
+
+DONE = {"status": "succeeded", "result": {"model": "rd_core", "balance_cost": 0.1,
+                                          "base64_images": [base64.b64encode(png_of(ART)).decode()]}}  # fmt: skip
+
+
+def test_retro_diffusion_paints_on_64_with_its_prompt_expansion_on(tmp_path, monkeypatch):
+    seen, counted = [], []
+    monkeypatch.setattr(usage, "image", lambda *a, **k: counted.append(a))
+    painter = retro([{"status": "running"}, DONE], seen)
+    turn = Collected()
+    answer = Display("display", painter, tmp_path).call("draw", {"goal": "a fox in the snow"}, turn.request)
+    assert answer.startswith("sent: a picture of a fox in the snow")
+    assert (np.asarray(Image.open(tmp_path / FRAME_FILE)) == ART).all()
+    body = json.loads(seen[0].content)
+    assert body == {"prompt": "a fox in the snow", "prompt_style": "rd_core__default", "width": 64, "height": 64,
+                    "num_images": 1}  # fmt: skip
+    assert seen[0].headers["X-RD-Token"] == "rdpk-test" and seen[0].headers["Idempotency-Key"]
+    assert [r.url.path for r in seen[1:]] == ["/v2/inferences/tasks/t1"] * 2
+    assert counted == [("retrodiffusion", "rd_core")]
+
+
+def test_a_failed_retro_diffusion_task_is_said_as_an_error(tmp_path):
+    failed = {"status": "failed", "error": {"code": "provider_busy", "message": "busy, try again"}}
+    with pytest.raises(HomeError, match="busy, try again"):
+        Display("display", retro([failed]), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+
+
+def test_a_retro_diffusion_picture_is_priced_per_picture():
+    prices = usage.load_prices()
+    row = {"kind": usage.IMAGE, "model": "rd_core", "output": 2}
+    assert prices.of(row) == pytest.approx(0.20)
+    assert prices.of(row | {"model": "rd_someday"}) is None
+
+
+def test_who_paints_is_one_of_the_two():
+    assert problems({"name": "d", "kind": "display", "service": "retrodiffusion", "style": "rd_core__painterly"}) == []
+    assert any("service is" in p for p in problems({"name": "d", "kind": "display", "service": "midjourney"}))

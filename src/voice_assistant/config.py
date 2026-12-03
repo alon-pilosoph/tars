@@ -954,10 +954,12 @@ def _home_problems(home: HomeConfig) -> list[str]:
             extra = [k for k in d if k not in ("name", "kind", "entity", "watch_seconds")]
             problems += [f"{where} ({CAMERA}) has no setting {k}" for k in extra]
         elif kind == DISPLAY:
-            for key in ("model", "quality"):
+            if "service" in d and d["service"] not in ("retrodiffusion", "openai"):
+                problems.append(f'{where} ({DISPLAY}): service is "retrodiffusion" or "openai", who paints')
+            for key in ("style", "model", "quality"):
                 if key in d and not (isinstance(d[key], str) and d[key].strip()):
                     problems.append(f"{where} ({DISPLAY}): {key} is the image model's, as a name")
-            extra = [k for k in d if k not in ("name", "kind", "model", "quality")]
+            extra = [k for k in d if k not in ("name", "kind", "service", "style", "model", "quality")]
             problems += [f"{where} ({DISPLAY}) has no setting {k}" for k in extra]
         elif kind == SPOTIFY:
             if not (isinstance(d.get("play_on"), str) and d["play_on"].strip()):

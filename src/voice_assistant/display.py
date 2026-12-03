@@ -1,12 +1,14 @@
-"""A 64x64 LED panel by the house's TARS ([[home.devices]] kind = "display", docs/home.md#display): asked to draw
-something, TARS has an image model paint it as pixel art, reads that art onto the panel's 64x64 grid, and sends a
-picture of how the panel shows it to the asker's TARS page and chat. The frame is kept (display/last.png) for the
-panel itself, which nothing drives yet.
+"""A 64x64 LED panel by the house's TARS ([[home.devices]] kind = "display", docs/home.md#a-display): asked to draw
+something, TARS has an image model paint it as pixel art, puts that art on the panel's 64x64 grid, and sends a picture
+of how the panel shows it to the asker's TARS page and chat. The frame is kept (display/last.png) for the panel
+itself, which nothing drives yet.
 
-Saying "64x64" doesn't make an image model draw 64 cells, and the grid it does draw drifts a pixel here and there, so
-the grid is found rather than assumed: the cell counts whose lines sit on the most colour edges are tried, each line
-moved to the strongest edge near it, and the grid that rebuilds the image best is read, a colour per cell. A picture
-that isn't on a grid at all is shrunk instead.
+Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
+the few words asked for (its own prompt expansion, left on). OpenAI's image model is the fallback, without a Retro
+Diffusion key. It paints a 1024x1024 picture, and saying "64x64" doesn't make it draw 64 cells, nor keep its grid
+straight, so the grid is found rather than assumed: the cell counts whose lines sit on the most colour edges are
+tried, each line moved to the strongest edge near it, and the grid that rebuilds the image best is read, a colour per
+cell. A picture that isn't on a grid at all is shrunk instead.
 
 The preview follows the panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear
 brightness window), where drawing values below about 8 light nothing: dark colours are lifted so they still show."""
@@ -23,6 +25,11 @@ from .files import atomic_write
 from .home import DRAW, STATUS, Device, HomeError, Request
 
 SIZE = 64
+RETRO, OPENAI = "retrodiffusion", "openai"  # who paints ([[home.devices]] service)
+RETRO_KEY = "RETRO_DIFFUSION_API_KEY"
+RETRO_URL = "https://api.retrodiffusion.ai/v2/inferences"
+RETRO_STYLE = "rd_core__default"  # RD Core, $0.10 a picture at any size: the one that drew a fox in the snow best
+RETRO_POLL_S = 1.5  # about 8 s a picture
 MODEL = "gpt-image-2.6-sunburst"  # it kept to the asked grid where chatgpt-image-latest only roughly did
 QUALITY = "medium"
 TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
@@ -163,11 +170,16 @@ def _lift(a: np.ndarray) -> np.ndarray:
 
 
 def fit(image: bytes) -> np.ndarray:
-    """Any image (PNG, JPEG...) as a 64x64 RGB frame for the panel: pixel art read on its own grid, anything else
-    shrunk."""
+    """Any image (PNG, JPEG...) as a 64x64 RGB frame for the panel: art of 64x64 or less as it is, bigger pixel art
+    read on its own grid, anything else shrunk."""
     from PIL import Image
 
-    whole = np.asarray(Image.open(io.BytesIO(image)).convert("RGB"))
+    im = Image.open(io.BytesIO(image)).convert("RGBA")
+    black = Image.new("RGBA", im.size, (0, 0, 0, 255))
+    black.alpha_composite(im)  # what's see-through is an LED that's off
+    whole = np.asarray(black.convert("RGB"))
+    if whole.shape[0] <= SIZE and whole.shape[1] <= SIZE:  # already pixel for pixel, or coarser: as it is
+        return _lift(np.asarray(black.convert("RGB").resize((SIZE, SIZE), Image.Resampling.NEAREST)))
     trimmed = _trim_border(whole)
     tries = [whole] if trimmed.shape == whole.shape else [whole, trimmed]
     # A dark edge may be a frame or the art's own (a night sky): read both ways, keep what explains the image better.
@@ -239,21 +251,105 @@ def png(frame: np.ndarray) -> bytes:
     return out.getvalue()
 
 
+# Who paints
+
+
+class RetroDiffusion:
+    """Retro Diffusion's API: a picture is a task, asked for and then waited on."""
+
+    what = "about 10 seconds, 10 cents"
+
+    def __init__(self, key: str, style: str = RETRO_STYLE, client=None, sleep=None):
+        import time
+
+        import httpx
+
+        self._key, self.style = key, style
+        self._http = client or httpx.Client(timeout=30)
+        self._sleep = sleep or time.sleep
+        self._clock = time.monotonic
+
+    def paint(self, goal: str) -> bytes:
+        import uuid
+
+        import httpx
+
+        body = {"prompt": goal, "prompt_style": self.style, "width": SIZE, "height": SIZE, "num_images": 1}
+        # The same key on a retry gets the same task, never a second charge.
+        headers = {"X-RD-Token": self._key, "Idempotency-Key": str(uuid.uuid4())}
+        try:
+            r = self._http.post(RETRO_URL, headers=headers, json=body)
+            r.raise_for_status()
+            task = r.json()["task_id"]
+            deadline = self._clock() + TIMEOUT_S
+            while True:
+                found = self._http.get(f"{RETRO_URL}/tasks/{task}", headers={"X-RD-Token": self._key})
+                found.raise_for_status()
+                state = found.json()
+                if state.get("status") not in ("accepted", "pending", "running"):
+                    break
+                if self._clock() > deadline:
+                    raise HomeError("the image model took too long, so no picture this time")
+                self._sleep(RETRO_POLL_S)
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            raise HomeError(f"the image model didn't draw it: {e}") from e
+        if state.get("status") != "succeeded":
+            error = state.get("error") or {}
+            raise HomeError(f"the image model didn't draw it: {error.get('message') or state.get('status')}")
+        result = state.get("result") or {}
+        usage.image(RETRO, str(result.get("model") or self.style.partition("__")[0]))
+        images = result.get("base64_images") or []
+        if not images:
+            raise HomeError("the image model answered with no picture")
+        return base64.b64decode(images[0])
+
+
+class OpenAIImages:
+    """OpenAI's image model, asked for pixel art on a 64x64 grid it doesn't keep to exactly (fit reads it)."""
+
+    what = "about 20 seconds, a few cents"
+
+    def __init__(self, client, model: str = MODEL, quality: str = QUALITY):
+        self._client, self.model, self.quality = client, model, quality
+
+    def paint(self, goal: str) -> bytes:
+        from openai import OpenAIError
+
+        try:
+            r = self._client.images.generate(
+                model=self.model, prompt=PROMPT.format(goal=goal), size="1024x1024", quality=self.quality, n=1
+            )
+        except OpenAIError as e:
+            raise HomeError(f"the image model didn't draw it: {e}") from e
+        used = getattr(r, "usage", None)
+        usage.llm(
+            OPENAI,
+            self.model,
+            input=int(getattr(used, "input_tokens", 0) or 0),
+            output=int(getattr(used, "output_tokens", 0) or 0),
+            reported=used is not None,
+        )
+        data = r.data[0].b64_json if r.data else None
+        if not data:
+            raise HomeError("the image model answered with no picture")
+        return base64.b64decode(data)
+
+
 # The device
 
 
 class Display(Device):
     actions = (STATUS, DRAW)
 
-    def __init__(self, name: str, client, root: Path, model: str = MODEL, quality: str = QUALITY):
+    def __init__(self, name: str, painter, root: Path):
         super().__init__(name)
-        self._client, self._root, self.model, self.quality = client, root, model, quality
+        self.painter, self._root = painter, root
 
     def what(self) -> str:
         return (
-            f"the {self.name}, a 64x64 LED panel: draw (goal: what to draw, in a few plain words) paints it as pixel "
-            "art and sends a picture of the panel to the TARS page and chat; about 20 seconds, a few cents each. "
-            "Bold, simple subjects come out best: fine detail is lost at 64x64"
+            f"the {self.name}, a 64x64 LED panel: draw (goal: what to draw, in their own few words; the image model "
+            "fills in the details) paints it as pixel art and sends a picture of the panel to the TARS page and "
+            f"chat; {self.painter.what} each"
         )
 
     def status(self) -> str:
@@ -273,48 +369,34 @@ class Display(Device):
         if request.emit is None:
             raise HomeError(f"there's nowhere to send the {self.name}'s picture to from here")
         if usage.capped():
-            raise HomeError("this month's spending cap is reached, so no picture: it costs a few cents")
-        frame = fit(self._generate(goal))
+            raise HomeError("this month's spending cap is reached, so no picture: each one costs money")
+        frame = fit(self.painter.paint(goal))
         atomic_write(self._root / FRAME_FILE, png(frame))
         name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
         request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
         return f"sent: a picture of {goal} as the panel shows it is on the TARS page and in the chat"
 
-    def _generate(self, goal: str) -> bytes:
-        from openai import OpenAIError
-
-        try:
-            r = self._client.images.generate(
-                model=self.model, prompt=PROMPT.format(goal=goal), size="1024x1024", quality=self.quality, n=1
-            )
-        except OpenAIError as e:
-            raise HomeError(f"the image model didn't draw it: {e}") from e
-        used = getattr(r, "usage", None)
-        usage.llm(
-            "openai",
-            self.model,
-            input=int(getattr(used, "input_tokens", 0) or 0),
-            output=int(getattr(used, "output_tokens", 0) or 0),
-            reported=used is not None,
-        )
-        data = r.data[0].b64_json if r.data else None
-        if not data:
-            raise HomeError("the image model answered with no picture")
-        return base64.b64decode(data)
-
 
 def make(name: str, spec: dict, context) -> Display:
-    """A [[home.devices]] entry with kind = "display": it needs .env's OpenAI key, for the image model."""
-    from openai import OpenAI
-
+    """A [[home.devices]] entry with kind = "display". Retro Diffusion paints when .env has its key (or service says
+    so), else OpenAI's image model."""
     from .config import OPENAI_KEY
 
     try:
         import PIL  # noqa: F401 - only whether it's there
     except ImportError:
         raise ValueError("it needs Pillow: uv sync") from None
+    service = spec.get("service") or (RETRO if context.secret(RETRO_KEY) else OPENAI)
+    if service == RETRO:
+        key = context.secret(RETRO_KEY)
+        if not key:
+            raise ValueError(f"it draws with Retro Diffusion, and there's no {RETRO_KEY} in .env")
+        return Display(name, RetroDiffusion(key, spec.get("style") or RETRO_STYLE), context.root)
+    from openai import OpenAI
+
     key = context.secret(OPENAI_KEY)
     if not key:
-        raise ValueError(f"it draws with OpenAI's image model, and there's no {OPENAI_KEY} in .env")
+        raise ValueError(f"it draws with an image model: put {RETRO_KEY} (or {OPENAI_KEY}) in .env")
     client = OpenAI(api_key=key, timeout=TIMEOUT_S, max_retries=1)
-    return Display(name, client, context.root, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
+    painter = OpenAIImages(client, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
+    return Display(name, painter, context.root)

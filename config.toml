@@ -353,8 +353,11 @@ container = "homeassistant"
 #
 # [[home.devices]]
 # name = "display"
-# kind = "display"                                  # a 64x64 LED panel: "draw" paints pixel art with OpenAI's image
-#                                                   #   model and sends the panel's picture to the TARS page and chat
+# kind = "display"                                  # a 64x64 LED panel: "draw" paints pixel art and sends the
+#                                                   #   panel's picture to the TARS page and chat
+# service = "retrodiffusion"                        # optional: who paints, retrodiffusion (the default with
+#                                                   #   RETRO_DIFFUSION_API_KEY in .env) or openai
+# style = "rd_core__default"                        # optional: Retro Diffusion's model and style
 
 [presence]
 # Who's home (docs/presence.md): whose phone the home network's routers see, asked every every_s seconds by the
