@@ -176,6 +176,7 @@ class Device:
     call is said as an error. The tool calls one device at a time."""
 
     actions: tuple[str, ...] = (STATUS,)
+    changed_at: float | None = None  # when the home tool last asked it to change anything (time.monotonic)
     label: str | None = None  # [[home.devices]] label: how it's written for people, "Fire TV" for "fire tv"
     takes_temperature = False  # set takes a temperature (an AC, a thermostat): "AC to 23" (commands.py)
 
@@ -227,6 +228,19 @@ class Device:
     def stop(self) -> None:
         """Stops anything it's still doing in the background (the Android TV agent): as TARS shuts down, or someone
         takes over (a button pressed while the agent works the screen)."""
+
+    def sounding(self) -> bool | None:
+        """Whether it's on now and may be talking (a TV), so a wake near it was likely said over it (tvwatch.py); None
+        if it can't tell, or it's nothing that makes sound."""
+        return None
+
+    def hush(self) -> bool:
+        """Pauses what it's playing while someone talks to TARS (tvwatch.py): whether it paused anything, for
+        unhush to play again."""
+        return False
+
+    def unhush(self) -> None:
+        """Plays again what hush paused, if it's still paused and still the same."""
 
 
 def button(args: dict) -> str:
@@ -522,6 +536,7 @@ class HomeTools:
         unlocking = str(getattr(device, "entity", "")) if action == UNLOCK else ""
         with self._lock:
             self._unlocking(unlocking)
+            device.changed_at = time.monotonic()
             try:
                 result = device.call(action, args, request)
             except HomeError as e:

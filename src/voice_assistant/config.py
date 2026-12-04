@@ -166,6 +166,8 @@ class ExtractConfig:
     mixed_level_db: float = 12.0  # ...and the name at most this much louder than it
     kept_least: float = 0.05  # an extraction keeping less than this share of the level is a failed one
     same_voice: float = 0.4  # how like their own reference an extracted wake must sound to be theirs
+    # ...and for the second chance to answer it: live, the TV's lines that came out passing the check were 0.08-0.41
+    again_same_voice: float = 0.5
 
 
 @dataclass
@@ -290,6 +292,10 @@ class HomeConfig:
     config_dir: str = ""
     # Its Docker container: its image runs git, and undoing a change stops and starts it.
     container: str = "homeassistant"
+    # The TVs in earshot of this machine's own microphone, by their names in [[home.devices]] (docs/home.md#tvs): while
+    # one is on, a wake is greeted at once, and with pause_tvs what they play is paused while TARS listens and answers.
+    tvs: list[str] = field(default_factory=list)
+    pause_tvs: bool = False
     # Code of your own for devices Home Assistant doesn't work: a name, and { module = "...", and its own settings }.
     plugins: dict[str, dict] = field(default_factory=dict)
     # [[home.devices]]: each thing TARS may work, by the name people call it (docs/home.md).

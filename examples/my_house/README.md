@@ -145,6 +145,9 @@ goes through `screen.py` first: a channel, a title, an app, a task, "turn on the
 by IR, and TARS waits for the TV to say so over the network (Samsung's `:8001/api/v2/`, no pairing). Then its input is
 chosen by IR, and the soundbar's power button pressed. If the TV is already on, only its input is chosen.
 
+With `tv_address`, the Fire TV also asks the TV itself whether it's on, for [`[home] tvs`](../../docs/home.md#tvs): on
+any input, and whichever remote turned it on. When the TV doesn't answer, the Fire TV's own awake or asleep stands in.
+
 The soundbar can't say whether it's on, and its one button switches it either way. So it's pressed only when the TV
 was certainly off, and again when TARS turns the TV off. Turned off with the TV's own remote, the soundbar stays on,
 and the next time TARS turns the TV on it switches the soundbar off: "turn on the soundbar" fixes that.

@@ -429,7 +429,10 @@ TARS answers is reset when it next listens for its name, and only a wake turned 
 Measured on the owner's 34 takes over his TV with an openWakeWord-embedding stage 1 of ours, streamed as it runs live:
 answered 14 → 20 at `sure = 0.88`, with no false answers on two real TV hours, the lab's TV and audiobook hours, 354
 kept clips of other sounds and 16 lookalike takes (the highest no-wake score with nothing made out was 0.82). The
-value belongs to one model, so it is off (0) by default and household-trained models never use it. Nor does a body's wake
+value belongs to one model, so it is off (0) by default and household-trained models never use it. Live, on a
+living room's speakerphone over two weeks, it was the wrong trade: the five wakes it let through were all the TV or
+nothing at all, and none was a person calling. The lab's takes were said into a quiet mic with the TV beside it; live,
+the TV's own "hey TARS"-ish lines are what the model is surest of when the recognizer hears nothing. Nor does a body's wake
 (the Atom's): its score is its own model's, on a scale of its own, so the check's words decide it alone.
 
 ## A second chance over the TV (experimental)
@@ -455,6 +458,12 @@ TARS heard on other days:
 | Answered, with the second chance | 93% | 76% | 52% | 22% |
 
 No extra false answers: none on the TV-only hours, none on the owner's own lookalikes ("hey cars"...) over the TV.
+
+**It must sound like them.** Live, that wasn't enough: a TV line with something like "hey TARS" in it, lifted out
+with the owner's voice as the reference, sometimes came out clean enough to pass the check. Over two weeks in a living
+room, six of the seven wakes the second chance answered were the TV's. So a voice taken out of the mix answers only
+if it then sounds like that person (speaker similarity to their reference, `again_same_voice`, 0.5): the TV's lines
+came out at 0.08-0.41, the owner's own at 0.63.
 With the wrong person's voice as the reference, extraction suppresses the speaker instead of inventing a wake, and
 an extraction that kept almost nothing is dropped (`kept_least`). The same extraction on the request itself cut
 Deepgram's word errors over the TV from 75-126% to 19-51%.

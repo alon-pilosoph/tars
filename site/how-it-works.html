@@ -260,7 +260,8 @@
           <p class="lead">
             Stage 1 is cheap enough to run on every 80 ms of sound, so it is allowed to be a little eager. Stage 2 only
             runs when stage 1 fires, and it is the one that opens the door. Over a loud TV, a third look can hear the
-            person's own voice alone.
+            person's own voice alone. And a TV that's on says so itself: TARS then says “Yes?” at once, and can pause
+            the show while you talk.
           </p>
         </div>
         <div class="two">
@@ -302,7 +303,8 @@
                   <span class="k">Very sure, but no words made out</span>
                   <p class="small">
                     With the voice under the TV, the recognizer often makes out nothing at all. A wake the larger model
-                    is very sure of (0.88) then stands; any word it does hear, like “hey cars”, still decides.
+                    is very sure of (0.88) then stands; any word it does hear, like “hey cars”, still decides. In a real
+                    living room, what it let through was the TV, so it stays off by default.
                   </p>
                 </div>
               </div>
@@ -313,8 +315,8 @@
                 <span class="k">A second chance, over the TV</span><b>The person's own voice, taken out of the mix</b>
                 <p class="small">
                   Only when the check turned a wake down that was said over other speech: each enrolled person's voice
-                  is lifted out of the same 3 seconds and checked again. Then the request is heard in their voice
-                  alone.<span class="d">
+                  is lifted out of the same 3 seconds and checked again, and must then sound like them: a TV line lifted
+                  out could pass the check. Then the request is heard in their voice alone.<span class="d">
                     Target speaker extraction, on a server with a GPU (0.2 s; 23 s on a Pi). The raw check always goes
                     first, so a guest is judged as before. Experimental, off by default.</span
                   >

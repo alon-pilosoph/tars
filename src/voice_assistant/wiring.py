@@ -231,7 +231,11 @@ def second_chance(cfg: Config, root: Path):
         print(f"([extract] is on, but nobody's enrolled in {x.enroll}: no second chance)")
         return None
     print(f"(a second chance over the TV for {', '.join(extractor.voices)})")
-    return SecondChance(extractor, SileroVAD(root / cfg.recorder.vad_model), x.mixed_share, x.mixed_level_db)
+    from .speaker import SpeakerID
+
+    voices = SpeakerID(root / cfg.speaker.model, root / cfg.speaker.voiceprints, cfg.speaker.threshold)
+    vad = SileroVAD(root / cfg.recorder.vad_model)
+    return SecondChance(extractor, vad, x.mixed_share, x.mixed_level_db, voices.embed, x.again_same_voice)
 
 
 def request_focus(cfg: Config, root: Path):
@@ -712,6 +716,22 @@ def make_home(
     if built.tools and built.tools.ha:
         print("(home: and all of Home Assistant, with the home_assistant tool)")
     return built.tools
+
+
+def tv_watch(cfg: Config, home):
+    """The TVs in earshot of this machine's microphone ([home] tvs), watched in the background, or None."""
+    names = [n.strip().lower() for n in cfg.home.tvs]
+    if not (names and home):
+        return None
+    missing = [n for n in names if n not in home.devices]
+    if missing:
+        print(f"(home: tvs names {', '.join(missing)}, not in the house; see docs/home.md#tvs)")
+    from .tvwatch import TvWatch
+
+    watch = TvWatch(lambda: [home.devices[n] for n in names if n in home.devices], cfg.home.pause_tvs).start()
+    print(f"(home: watching the {', '.join(n for n in names if n not in missing)}: a wake over them is greeted at once"
+          + (", and they're paused while we talk)" if cfg.home.pause_tvs else ")"))  # fmt: skip
+    return watch
 
 
 def auto_locks(cfg: Config, root: Path) -> list[tuple[dict, object, object, object]]:
