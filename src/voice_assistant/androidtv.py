@@ -624,6 +624,7 @@ class TvDevice(Device):
         super().__init__(name)
         self.box, self.agent = box, agent
         self._clock, self._sleep = clock, sleep
+        self._hushed: set[tuple[str, str]] = set()  # what hush paused: (package, title)
 
     def what(self) -> str:
         how = "play a film or episode, do (anything that takes several steps on screen)" if self.agent else ""
@@ -653,6 +654,24 @@ class TvDevice(Device):
                 parts.append(f"{state} {title}")
                 break
         return " · ".join(p for p in parts if p)
+
+    def sounding(self) -> bool | None:
+        """It sleeps and wakes with the TV (HDMI-CEC), whichever remote turned the TV on."""
+        return self.box.awake()
+
+    def hush(self) -> bool:
+        """Pauses whatever plays on it (a show, music), for unhush."""
+        self._hushed = {(package, title) for package, state, title in self.box.media() if state == "playing"}
+        if self._hushed:
+            self.box.press("pause")
+        return bool(self._hushed)
+
+    def unhush(self) -> None:
+        """Plays it again, only if it's still awake and the same thing is still paused (tvwatch.TvWatch also leaves
+        it paused if the home tool was asked to change it meanwhile)."""
+        hushed, self._hushed = self._hushed, set()
+        if hushed and self.box.awake() and any((p, t) in hushed and s == "paused" for p, s, t in self.box.media()):
+            self.box.press("play")
 
     def check(self) -> list[Check]:
         try:

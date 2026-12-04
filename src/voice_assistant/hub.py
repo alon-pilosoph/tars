@@ -74,13 +74,14 @@ class LocalHub:
         return self._devices[name].call(action, args, request)
 
     def ask(self, name: str, what: str, *args):
-        """A read: `what` is one of status, what, history, past, rules, glance, slow, check, stop."""
+        """A read: `what` is one of READS."""
         if what not in READS:
             raise ValueError(f"not a read: {what}")
         return getattr(self._devices[name], what)(*args)
 
 
-READS = ("status", "what", "history", "past", "rules", "glance", "slow", "check", "stop")
+# And the TV watch's (tvwatch.py): whether it's on, and pausing what it plays while someone talks to TARS.
+READS = ("status", "what", "history", "past", "rules", "glance", "slow", "check", "stop", "sounding", "hush", "unhush")
 # What the home_assistant tool asks of Home Assistant (ha_tool.HAAccess, its door check, ha_setup.HASetup): reading it,
 # a service call, and its setup's own.
 HA_REQUESTS = (
@@ -143,6 +144,15 @@ class HubDevice(Device):
 
     def stop(self) -> None:
         self._hub.ask(self._key, "stop")
+
+    def sounding(self) -> bool | None:
+        return self._hub.ask(self._key, "sounding")
+
+    def hush(self) -> bool:
+        return self._hub.ask(self._key, "hush")
+
+    def unhush(self) -> None:
+        self._hub.ask(self._key, "unhush")
 
 
 class HubEvents:

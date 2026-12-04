@@ -24,6 +24,7 @@ It runs on a Raspberry Pi 4 (or 5) with a USB speakerphone, or on a Mac while yo
 - **Nothing leaves the house before the wake word's double-check agrees** ([wake word](docs/wake-word.md)). Over a
   loud TV, an optional **second chance** takes each enrolled person's own voice out of the mix and checks again, then
   hears the rest of their request in their voice alone (target speaker extraction, on a GPU server; experimental).
+  A TV that's on says so itself ([TVs](docs/home.md#tvs)): TARS greets at once, and can pause the show while you talk.
 - **Answers are drafted before you finish**, and thrown away if you keep talking ([response time](docs/latency.md)).
 - **A quick model that hands off**: web questions to OpenAI, hard ones to a thinking model ([models](docs/models.md)).
 - **Evaluated as whole conversations**: hand-offs followed through, corrections, failures mid-conversation, every turn

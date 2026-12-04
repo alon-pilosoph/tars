@@ -116,11 +116,28 @@ class Extractor:
 
 class SecondChance:
     """What VerifiedTrigger asks when the double-check turns a wake down: the enrolled voices taken out of that wake
-    window, but only when it was said over other speech."""
+    window, but only when it was said over other speech, and only a voice that, taken out, sounds like that person
+    (`embed`, speaker similarity to their own reference, at least `same_voice`). Without that last test, a TV line
+    with a "hey TARS"-ish sound in it came out of the extraction clean enough to pass the check: live, six of the
+    seven wakes it answered were the TV's, at 0.08-0.41 like the owner's voice; his own one was 0.63."""
 
-    def __init__(self, extractor: Extractor, speech_detector, share: float, level_db: float):
+    def __init__(self, extractor: Extractor, speech_detector, share: float, level_db: float,
+                 embed: Callable[[np.ndarray], np.ndarray] | None = None, same_voice: float = 0.0):  # fmt: skip
         self._extractor, self._detector = extractor, speech_detector
         self._share, self._level_db = share, level_db
+        self._embed, self._same_voice = embed, same_voice
+        self._prints: dict[str, np.ndarray] | None = None
+
+    def _sounds_like(self, name: str, voice: np.ndarray) -> bool:
+        if self._embed is None:
+            return True
+        if self._prints is None:
+            self._prints = {n: _unit(self._embed(ref)) for n, ref in self._extractor.voices.items()}
+        score = float(_unit(self._embed(voice)) @ self._prints[name])
+        if score < self._same_voice:
+            print(f"(a voice taken out of the mix, but only {score:.2f} like {name}'s: not them)")
+            return False
+        return True
 
     def __call__(self, audio: np.ndarray) -> Iterator[np.ndarray]:
         if not self._extractor.voices:
@@ -128,7 +145,11 @@ class SecondChance:
         self._detector.reset()
         if not mixed(audio, self._detector, self._share, self._level_db):
             return iter(())
-        return self._extractor.each_voice(audio)
+        return (
+            voice
+            for name, reference in self._extractor.voices.items()
+            if (voice := self._extractor.extract(audio, reference)) is not None and self._sounds_like(name, voice)
+        )
 
 
 class FocusedSpeech:

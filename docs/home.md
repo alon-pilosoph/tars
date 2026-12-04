@@ -236,6 +236,34 @@ is tried once more, since nothing went out on it: a stick asleep on the Wi-Fi of
 each step is one request, with a screenshot when the app's text isn't enough, and only the latest screenshot is sent
 again.
 
+### TVs
+
+A TV talking beside TARS's microphone is the hardest place to be heard: the name is said over it, and so is the
+request. `[home] tvs` names the TVs in earshot of the machine's own microphone (an Android TV box, a Home Assistant
+`media_player`), and while one is on:
+
+- **"Yes?" comes at once.** Normally TARS waits a moment after its name, in case the request follows in one breath.
+  With a TV talking on, that moment never ends: the TV was taken for the request starting, so nobody heard "Yes?"
+  and the TV's lines became the request.
+- **What it plays can be paused** (`pause_tvs`, off by default) while TARS listens and answers, and played again
+  when the conversation is over, so the request is heard without it, and so is the reply. It's played again only if it's
+  still paused and still the same, and the home tool wasn't asked to change it meanwhile: "pause the TV" or "turn
+  off the TV" stays done. It's off by default because a false wake then pauses the show too: a stray "Yes?" is
+  easy to ignore, a paused show isn't. Worth it once false wakes are rare in that room.
+
+Whether a TV is on comes from the devices themselves, whoever turned it on, with the TV's own remote too: an Android
+TV box sleeps and wakes with the TV (HDMI-CEC), a `media_player` is on unless Home Assistant says it's off, and a
+plugin's device can say for itself (`Device.sounding`). The sound alone can't tell: a speakerphone cuts quiet to
+digital silence, so a shout over a TV can come out of silence. Asking takes up to a second, too long to wait on at a
+wake, so TARS asks every 15 seconds in the background. A device that stops answering isn't taken as on after a
+minute.
+
+```toml
+[home]
+tvs = ["fire tv"]
+pause_tvs = false
+```
+
 ### A camera
 
 A `[[home.devices]]` with `kind = "camera"` and a `camera.*` `entity` is a Home Assistant camera (`hass.py`). It

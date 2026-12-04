@@ -189,6 +189,9 @@ kept_least = 0.05
 # Who woke it, over a TV: the enrolled voice whose extraction from the wake sounds at least this much like their own
 # reference (speaker similarity). Offline: the owner's 0.44-0.64, a stranger's reference at most 0.34, the TV 0.16.
 same_voice = 0.4
+# The second chance answers only a voice that, taken out, sounds at least this much like that person's reference.
+# Live, without it, six of the seven wakes it answered were the TV's (0.08-0.41); the owner's own was 0.63.
+again_same_voice = 0.5
 [learning]
 # Record every wake and near-miss with its audio, and what's said by voice as audio (in voice_data/events/, never
 # leaves this machine), for the web UI (voice-assistant --web) and for retraining. Off, none of that is kept; the
@@ -315,6 +318,12 @@ local_first = false
 config_dir = ""
 # Home Assistant's Docker container: its image runs git as root, and undoing a change stops and starts it.
 container = "homeassistant"
+# The TVs in earshot of this machine's own microphone, by their names below (docs/home.md#tvs): an Android TV box, a
+# Home Assistant media_player. While one is on, a wake is greeted at once (a TV talking on isn't taken for the request
+# starting), and with pause_tvs what it plays is paused while TARS listens and answers, then played again. Off by
+# default: a false wake then pauses the show too, which is far more annoying than a stray "Yes?".
+tvs = []
+pause_tvs = false
 # Code of your own, for devices Home Assistant doesn't work (docs/home.md#your-own-devices). grant is what it may
 # use, and has to cover what it declares it needs, or it doesn't load (docs/home.md#plugins):
 # [home.plugins.my_house]

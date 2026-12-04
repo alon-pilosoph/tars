@@ -17,6 +17,7 @@ from voice_assistant.androidtv import OPEN_WAIT_S, TV_RULES, AndroidTV, TvAgent,
 from voice_assistant.home import DO, OFF, ON, OPEN, PLAY, HomeError, Request
 
 from .channels import ASK_WHICH, RULES, Tuner, channel, only_news
+from .screen import ON as ON_STATE
 from .screen import Screen
 
 STREMIO = "stremio"
@@ -120,6 +121,11 @@ class FireTv(TvDevice):
 
     def rules(self) -> str:
         return f"{TV_RULES} {RULES}"
+
+    def sounding(self) -> bool | None:
+        """The TV says itself whether it's on, on another input too; the box's say when it doesn't answer."""
+        said = self.screen.state() if self.screen else ""
+        return said == ON_STATE if said else super().sounding()
 
     def stop(self) -> None:
         super().stop()

@@ -68,6 +68,7 @@ from .wiring import (
     start_metering,
     start_presence,
     tell_maintainers,
+    tv_watch,
     voice_errands,
 )
 
@@ -750,7 +751,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     elsewhere = make_chat_when_out(cfg, presence, reminders)
     new_brain = brains(cfg, root, **tools)
 
-    def assistant_on(body, room: str, room_journal: Journal, room_brain, page=None) -> Assistant:
+    def assistant_on(body, room: str, room_journal: Journal, room_brain, page=None, tv=None) -> Assistant:
         return Assistant(
             body,
             transcriber,
@@ -771,6 +772,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
             web=page is not None,
             person=page.person if page is not None else None,
             focus=request_focus(cfg, root),
+            tv=tv,
         )
 
     def in_room(body, room: str, page) -> Assistant:
@@ -803,7 +805,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     if network:  # no microphone of its own: the rooms are all there is
         threading.Event().wait()
     with local_body(cfg, root, voice.sample_rate, push_to_talk, journal) as (body, idle_message):
-        assistant = assistant_on(body, here, journal, brain)
+        assistant = assistant_on(body, here, journal, brain, tv=tv_watch(cfg, home))
         set_muted = body.set_muted = start_buttons(cfg, volume, assistant, root)
         if not push_to_talk:
             from .control import Server

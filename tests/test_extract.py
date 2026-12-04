@@ -91,6 +91,23 @@ def test_a_wake_in_quiet_is_never_sent_anywhere(tmp_path):
     assert len(list(chance(window(2000, 3000)))) == 1 and len(got) == 1
 
 
+def test_the_second_chance_keeps_only_a_voice_that_sounds_like_them(tmp_path):
+    """A TV line can come out of the extraction passing the check: it's dropped unless it sounds like the person."""
+    http, got = server(lambda mix, enroll: mix.astype(np.float32) / 32768)
+    ex = Extractor("http://x/extract", enrolled(tmp_path, "alon"), 1.0, 0.05, http)
+    them, other = np.array([1.0, 0.0]), np.array([0.0, 1.0])
+    like = {"value": other}
+    reference = len(ex.voices["alon"])
+
+    def embed(pcm):
+        return them if len(pcm) == reference else like["value"]
+
+    chance = SecondChance(ex, Detector(), 0.3, 12.0, embed=embed, same_voice=0.5)
+    assert list(chance(window(2000, 3000))) == [] and len(got) == 1
+    like["value"] = them * 0.9 + other * 0.1
+    assert len(list(chance(window(2000, 3000)))) == 1
+
+
 def test_a_wake_turned_down_raw_is_answered_when_the_extracted_voice_passes(hearing):
     trigger = FakeTrigger(fire_at=[3])
     verifier = hearing("")
