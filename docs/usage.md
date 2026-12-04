@@ -37,7 +37,7 @@ checked. Two things are said rather than hidden:
   is closed before its end, but the provider bills it all the same. A fast provider's (Cerebras, Groq) is read to
   its end on the side once TARS has let go of it, for at most 10 s, so it's counted exactly: the reply is usually
   made already, so finishing it costs next to nothing. One that's hung up on (OpenAI's, where reading on would cost
-  more, or one interrupted while it's being read) is kept as an estimate, marked as not reported: its input from the
+  more, or one interrupted while it's being read, which its reader closes and counts as it leaves) is kept as an estimate, marked as not reported: its input from the
   size of what was sent, at the tokens per character that model's reported calls have shown (a quarter of a token per
   character until it's seen one), and its output from the text that had come back. The report says how many there
   were. Checked against Cerebras's request log: every call TARS had a count for matched it token for token, and the

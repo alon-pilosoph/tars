@@ -19,7 +19,7 @@ from typing import Protocol
 
 from openai import OpenAI, OpenAIError, RateLimitError
 
-from . import usage
+from . import hangup, usage
 from .attached import has_parts, put_away, with_parts
 from .config import LLMConfig
 from .conversations import FILE, HOUSEHOLD, KINDS, LINK, LIST, NOTE, PERSON, SentItem
@@ -1697,7 +1697,9 @@ def _chat_tool(tool: dict) -> dict:
 
 
 class _Streams:
-    """The streams _first_to_answer opens, closed together but for the one kept; any that opens after is closed."""
+    """The streams _first_to_answer opens, closed together but for the one kept; any that opens after is closed.
+    Each is usage-counted (usage.CountedChat), so closing one that a thread of the pool is still reading only hangs
+    up on it, and that thread closes it."""
 
     def __init__(self):
         self._lock, self._open, self._done = threading.Lock(), [], False
@@ -1742,10 +1744,16 @@ def _check(writing: _Writing) -> None:
 
 
 def _stop(writing: _Writing, why: str) -> None:
-    """Stops a reply being written, from any thread: its stream ends with ReplyFailed(why)."""
+    """Stops a reply being written, from any thread: its stream ends with ReplyFailed(why). The thread reading it
+    may be mid-read, so the stream is never closed here: ours (usage-counted, or the quick streams) close only what
+    no other thread reads, and an SDK's own (Claude's) is hung up on (hangup.py). Its reader closes it."""
     writing.stopped = writing.stopped or why
-    if (stream := writing.stream) is not None:
+    if (stream := writing.stream) is None:
+        return
+    if isinstance(stream, (usage.Counted, _Streams)):
         _close(stream, "the reply's stream")
+    else:
+        hangup.hang_up(stream)
 
 
 def _why(event) -> str:
