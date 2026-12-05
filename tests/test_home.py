@@ -291,7 +291,8 @@ def test_everything_is_only_for_status_and_reads_every_device():
 
 def test_a_device_it_doesnt_have_or_an_action_it_cant_do_is_an_error():
     h = house()
-    assert "there are: front door, boiler" in h.tools.call(args("garage", "open"), Request())
+    unknown = h.tools.call(args("garage", "open"), Request())
+    assert "there are: front door, boiler" in unknown and "Did you mean the ...?" in unknown  # maybe misheard
     assert h.tools.call(args("front door", "on"), Request()) == "error: the front door can do: status, lock, unlock"
     assert h.tools.call(["not", "an", "object"], Request()) == "error: the arguments must be an object"
 

@@ -78,6 +78,13 @@ MAX_PRESSES = 15
 # Said before a change that takes a few seconds to confirm, when the reply hasn't said anything yet, so TARS doesn't
 # go silent while a bolt turns.
 ONE_MOMENT = "One moment."
+# A spoken request is transcribed, and a name can come out as something the house doesn't have: "turn off the AC,
+# please" was heard as "the AV", and TARS said it couldn't reach one. Said with every "no such thing".
+MISHEARD = (
+    "Spoken requests are transcribed and names get misheard: if one of the house's devices, or something in Home "
+    'Assistant, sounds like what was asked for, ask "Did you mean the ...?" naming it, instead of saying it isn\'t '
+    "there or that you can't"
+)
 
 
 @dataclass
@@ -515,7 +522,7 @@ class HomeTools:
             return "\n".join(self._status(d) for d in self.devices.values())
         device = self.devices.get(name)
         if device is None:
-            return f"error: there's no device called {name!r}; there are: {', '.join(self.devices)}"
+            return f"error: there's no device called {name!r}; there are: {', '.join(self.devices)}. {MISHEARD}"
         if action not in device.actions:
             return f"error: the {name} can do: {', '.join(device.actions)}"
         if action == STATUS:
