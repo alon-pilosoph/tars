@@ -73,8 +73,11 @@ MOODS = [
 class Service:
     """Spotify's API as far as TARS sees it: devices, a search, and a player that plays what it's told."""
 
-    def __init__(self, devices=(TV, PHONE), plays=True, status=200):
-        self.devices, self.plays, self.status = list(devices), plays, status
+    def __init__(self, devices=(TV, PHONE), plays=True, status=200, stuck=0, positions=True):
+        """`plays`: True, False, or how many plays it lets pass first. `stuck`: how many plays it says it's playing
+        while it stands still, as a TV's just-opened app did. `positions`: whether the player says where it's at."""
+        self.devices, self.plays, self.status, self.stuck = list(devices), plays, status, stuck
+        self.positions = positions
         self.played, self.calls, self.player = [], [], None
         self.favourites: list[str] = []
         self.top = {
@@ -106,10 +109,21 @@ class Service:
             body = json.loads(request.content or b"{}")
             self.played.append((query.get("device_id"), body))
             if self.plays is True or (self.plays is not False and len(self.played) > self.plays):
-                self.player = {"is_playing": True, "device": {"id": query.get("device_id"), "name": "x"}}
+                moving = len(self.played) > self.stuck
+                self.player = {
+                    "is_playing": True,
+                    "device": {"id": query.get("device_id"), "name": "x"},
+                    "progress_ms": 0,
+                    "moving": moving,
+                }
             return httpx.Response(204)
         if path == "/me/player":
-            return httpx.Response(200, json=self.player) if self.player else httpx.Response(204)
+            if not self.player:
+                return httpx.Response(204)
+            if self.player.get("moving"):
+                self.player["progress_ms"] += 500
+            shown = {k: v for k, v in self.player.items() if self.positions or k != "progress_ms"}
+            return httpx.Response(200, json=shown)
         return httpx.Response(204)
 
 
@@ -173,6 +187,24 @@ def test_a_play_spotify_lets_pass_is_sent_again():
     service = Service(plays=1)  # the first is ignored
     assert play(device(service), "the Beatles").startswith("done")
     assert len(service.played) == 2
+
+
+def test_playing_that_stands_still_is_sent_again():
+    """Spotify said a just-woken TV app was playing a playlist; it was silent, and TARS said it was playing."""
+    service = Service(stuck=1)
+    assert play(device(service), "the Beatles").startswith("done")
+    assert len(service.played) == 2
+
+
+def test_playing_that_never_moves_isnt_said_to_play(capsys):
+    service = Service(stuck=5)
+    assert play(device(service), "the Beatles").startswith("not confirmed")
+    assert "stayed at 0.0s" in capsys.readouterr().out
+
+
+def test_without_a_position_spotifys_word_is_taken():
+    service = Service(stuck=5, positions=False)
+    assert play(device(service), "the Beatles").startswith("done") and len(service.played) == 1
 
 
 def test_a_just_woken_device_gets_more_tries():

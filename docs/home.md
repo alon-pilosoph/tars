@@ -561,8 +561,9 @@ playing?". It needs Premium. The model says what kind of thing was asked for, an
   nothing asks a model or keeps what's played. Spotify's own picks for them are closed too. **"More like this":**
   more of the artist playing.
 
-It's said to play only once Spotify says so. A TV's app that has only just opened shows up before it can play and
-lets the first play pass, so a play Spotify doesn't take is sent again (three tries after waking it, two otherwise).
+It's said to play only once Spotify says so and the song's position moves on: a TV's app that had only just opened
+was reported as playing while silent, standing still. Such an app shows up before it can play and may let the first
+play pass, so a play that doesn't take is sent again (three tries after waking it, two otherwise).
 
 ```toml
 [[home.devices]]
