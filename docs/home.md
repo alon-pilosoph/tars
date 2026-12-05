@@ -603,7 +603,8 @@ Assistant, not just the devices listed, the way a person with its app has it. Th
 which checks a change took and knows each one's quirks; this is for the rest, and for the past.
 
 - **find**: entities by words in their name, room or id, each with its state. **state**: one entity, attributes and
-  all.
+  all. When nothing matches (here, or a device the home tool doesn't have), TARS is told the name may have been
+  misheard, and asks "Did you mean the AC?" for one that sounds alike, instead of saying it can't reach it.
 - **history**: an entity's changes over a span, and the time it spent in each state: "how long was the boiler on
   today?" Home Assistant keeps about ten days of this. **statistics**: a number's hourly averages, kept for good (the
   same table as a sensor's history).
