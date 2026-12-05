@@ -1183,6 +1183,38 @@ def test_a_line_said_without_its_full_stop_still_goes_to_openai(line):
     assert brain.answered_by == llm.LOOKED_UP and len(openai.requests) == 1
 
 
+def test_a_reply_that_ends_on_a_promise_goes_to_openai():
+    """The quick model said "Hebrew ones, is that it? Give me one second." with no tool call, and nothing followed."""
+    brain, openai, _ = cerebras_brain(lambda m: "Hebrew ones, is that it? Give me one second.")
+    said = "".join(brain.stream_reply("can you put some songs in Hebrew on"))
+    assert said == "Hebrew ones, is that it? Give me one second. From OpenAI."
+    assert brain.answered_by == llm.LOOKED_UP and len(openai.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "text, promise",
+    [
+        ("Give me one second.", True),
+        ("Sure thing! Hang on...", True),
+        ("Okay, one moment", True),
+        ("Got it. I'm looking into it.", True),
+        ("It's 21 degrees. Let me check", True),
+        ("It's 21 degrees.", False),
+        ("Give me one second to say it's sunny.", False),
+        ("Which one, the first or the second?", False),
+        ("", False),
+    ],
+)
+def test_what_ends_on_a_promise(text, promise):
+    assert llm.ends_on_promise(text) is promise
+
+
+def test_a_promise_after_the_quick_models_own_tools_is_its_whole_reply(tmp_path):
+    brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", REMIND)], then="Done. One moment.")
+    assert "".join(brain.stream_reply("pasta timer")) == "Done. One moment."
+    assert openai.requests == []
+
+
 def test_a_line_before_a_ponder_hand_off_is_the_only_one_said():
     brain, _, _ = cerebras_brain(lambda m: f"Let me check. {llm.PONDER}")
     said = "".join(brain.stream_reply("should I refinance?"))

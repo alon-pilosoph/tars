@@ -298,6 +298,30 @@ def only_filler(text: str) -> bool:
     return text.strip().rstrip(".…!").lower() in _FILLER_WORDS
 
 
+# A reply that ends on one of these has promised something it didn't do: the quick model's turn is over when its
+# reply is ("Hebrew ones, is that it? Give me one second." with no tool call, and nothing followed).
+PROMISES = frozenset(
+    {
+        *_FILLER_WORDS,
+        "give me one second", "give me a second", "give me a sec", "give me a moment", "one second", "one sec",
+        "one moment", "just a moment", "just a second", "just a sec", "hang on", "hold on", "let me look",
+        "let me see", "let me look into it", "let me look into that", "let me find it", "let me find that",
+        "let me find one", "i'll check", "i'll look into it", "i'll find it", "looking into it", "checking",
+        "i'm looking into it", "i'm on it",
+    }
+)  # fmt: skip
+_LAST_SENTENCE = re.compile(r"(?:^|[.!?…]\s+)([^.!?…]+)[.!?…\s]*$")
+
+
+def ends_on_promise(text: str) -> bool:
+    """Whether `text`'s last sentence only promises to do something ("Give me one second.", "Let me check...")."""
+    last = _LAST_SENTENCE.search(text.strip())
+    if not last:
+        return False
+    sentence = last[1].strip().lower()
+    return sentence in PROMISES or sentence.rsplit(",", 1)[-1].strip() in PROMISES  # "Okay, one moment"
+
+
 FILE_TYPES = {".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".ics": "text/calendar"}
 # A backstop, not a budget: a request that checks and then acts on a few things (two feeds previewed, then followed)
 # takes several rounds, and a model only uses the rounds it needs. A call repeating one that failed is stopped sooner.
@@ -1303,8 +1327,9 @@ class QuickChat(OpenAIChat):
                 print(f"({service.name} said nothing)")
                 writing.quick_service = None
             break
-        # Only when it did nothing itself: "On it." is the whole reply once it has started the TV on a film.
-        if not handed_off and only_filler(answer) and LOOK_UP in self._markers and not writing.quick_calls:
+        # Only when it did nothing itself: "On it." is the whole reply once it has started the TV on a film. A reply
+        # that ends on a promise ("..., is that it? Give me one second.") would otherwise leave them waiting.
+        if not handed_off and ends_on_promise(answer) and LOOK_UP in self._markers and not writing.quick_calls:
             print(f"({writing.quick_service} said {answer.strip()!r} and stopped; OpenAI answers)")
             handed_off, writing.answered_by = LOOK_UP, LOOKED_UP  # "Let me check." alone would leave them hanging
             if not answer[-1].isspace():
