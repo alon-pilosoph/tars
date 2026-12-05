@@ -145,6 +145,12 @@ with no key, stops a service instead of restarting it every few seconds: `journa
 missing speakerphone, and plugging it in starts TARS again
 ([`deploy/99-tars-speakerphone.rules`](../deploy/99-tars-speakerphone.rules)).
 
+When TARS gets something wrong (a slow "Yes?", no answer, a reply that promised and did nothing), run
+`/what-just-happened` in Claude Code from a clone of this repo, with what you noticed and when ("it said one second
+and nothing happened, around 11:45"). It reads the service's log and the event database on the Pi over SSH (set
+`TARS_SSH=user@host`, or it asks), lays out what TARS heard and did, finds the code behind each step, and proposes
+fixes, changing nothing until you pick one ([`.claude/skills/what-just-happened`](../.claude/skills/what-just-happened/SKILL.md)).
+
 On the Pi, set `[audio] input_device` and `output_device` to the speakerphone's name in `config.local.toml`: the
 system's default output is the headphone jack. A speakerphone that only works at its own rate (the Anker PowerConf
 takes 48 kHz and nothing else, and on Linux nothing converts for it) is opened at that rate, and TARS converts to and
