@@ -167,6 +167,14 @@ class Check(NamedTuple):
     fix: str = ""
 
 
+def spoken_name(device: Device) -> str:
+    """A device's name as speech to text should write it: its label, else its name, a short one in capitals ("ac" is
+    "AC", "tv" is "TV")."""
+    if device.label:
+        return device.label
+    return device.name.upper() if len(device.name) <= 3 and device.name.isalpha() else device.name
+
+
 class Device:
     """Something the home tool works. Home Assistant's entities, an Android TV and a plugin's devices are each one.
 

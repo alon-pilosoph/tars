@@ -493,6 +493,23 @@ class FluxCall:
         self._event("Failed", why, 0.0)
 
 
+class HouseholdWords:
+    """A transcriber told the household's own words on every request (the house's devices, its people, "TARS"), for
+    speech to text to lean towards: "turn off the AC, please" was heard as "the AV", a device the house
+    doesn't have. Words a question just offered come first, so they're never the ones cut at Flux's most."""
+
+    def __init__(self, transcriber: Transcriber, words: Callable[[], list[str]]):
+        self._transcriber, self._words = transcriber, words
+
+    def session(self, expect: tuple[str, ...] = ()) -> Session:
+        try:
+            words = self._words()
+        except Exception as e:  # noqa: BLE001 - the words only help: the request is still heard without them
+            print(f"(couldn't list the household's words for speech to text: {e!r})")
+            words = []
+        return self._transcriber.session(tuple(dict.fromkeys((*expect, *words)))[:MAX_KEYTERMS])
+
+
 class FallbackTranscriber:
     """A transcriber whose audio is also kept, so a backup can transcribe the recording if the first one fails:
     Deepgram's stream, or its endpoint for whole recordings."""

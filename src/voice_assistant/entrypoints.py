@@ -704,8 +704,10 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     from .assistant import Announcements, Assistant
     from .bodylink import PHONE
     from .calls import PHONE_RULES
+    from .home import spoken_name
     from .journal import Journal
     from .rooms import MAIN, Rooms
+    from .stt import HouseholdWords
     from .wiring import make_calls
 
     household = Household(cfg, root)
@@ -738,6 +740,13 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
         transcriber = local_first(cfg, root, commands)
     elif cfg.home.local_first:
         print("(house commands: none, with no devices in the house; local_first is off, the cloud hears every request)")
+
+    def household_words() -> list[str]:
+        devices = [spoken_name(d) for d in home.devices.values()] if home else []
+        return ["TARS", *(speaker_id.names() if speaker_id else []), *devices]
+
+    if transcriber is not None:
+        transcriber = HouseholdWords(transcriber, household_words)
     rooms_on = cfg.bodies.enabled
     here = cfg.bodies.room if rooms_on else MAIN  # this machine's microphone's room
     journal = Journal(events, room=here if rooms_on else None)
@@ -778,10 +787,6 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     def in_room(body, room: str, page) -> Assistant:
         room_brain = new_brain(PHONE_RULES if page and page.kind == PHONE else "")
         return assistant_on(body, room, Journal(events, room=room), room_brain, page)
-
-    def household_words() -> list[str]:
-        devices = [d.display for d in home.devices.values()] if home else []
-        return ["TARS", *(speaker_id.names() if speaker_id else []), *devices]
 
     def wake_loop(assistant: Assistant, idle_message: str) -> None:
         assistant.run_forever(

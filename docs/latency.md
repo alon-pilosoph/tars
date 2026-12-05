@@ -140,6 +140,10 @@ there is the pick, first sound cut off or not ("well" is twelve), where a wrong 
 purchase it asks again. A reply to a question that comes out as no words at all gets "Sorry, I didn't catch that",
 once.
 
+Every request also leans towards the household's own words: "TARS", the names of the people with voiceprints, and the
+house's devices as they're said ("AC", "TV", a device's label), after any choices just offered and within Flux's 100
+(`stt.HouseholdWords`). Without them, "turn off the AC, please" could come out as a device the house doesn't have.
+
 ### The voice
 
 A warm connection to Cartesia sends a sentence's first audio in about 0.2 s, and opening one takes about 0.6 s (0.8 s
