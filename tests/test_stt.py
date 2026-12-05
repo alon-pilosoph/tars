@@ -470,3 +470,35 @@ def test_the_choices_just_offered_go_to_deepgram_as_keyterms(monkeypatch):
     session.transcript()
     assert seen[0].url.params.get_list("keyterm") == []
     assert seen[1].url.params.get_list("keyterm") == ["eleven", "living room"]
+
+
+class Expecting:
+    def __init__(self):
+        self.expected = []
+
+    def session(self, expect=()):
+        self.expected.append(expect)
+        return BufferedSession(lambda pcm: "")
+
+
+def test_every_request_leans_towards_the_households_own_words():
+    """ "Turn off the AC, please" was heard as "the AV", which the house doesn't have."""
+    inner = Expecting()
+    stt.HouseholdWords(inner, lambda: ["TARS", "Alon", "AC"]).session(("11", "eleven", "AC"))
+    assert inner.expected == [("11", "eleven", "AC", "TARS", "Alon")]  # what was just offered first, once each
+
+
+def test_the_households_words_stop_at_fluxs_most():
+    inner = Expecting()
+    stt.HouseholdWords(inner, lambda: [f"w{i}" for i in range(150)]).session(("12",))
+    assert len(inner.expected[0]) == stt.MAX_KEYTERMS and inner.expected[0][0] == "12"
+
+
+def test_a_request_is_still_heard_when_the_words_cant_be_listed(capsys):
+    inner = Expecting()
+
+    def broken():
+        raise OSError("voiceprints unreadable")
+
+    stt.HouseholdWords(inner, broken).session(("yes",))
+    assert inner.expected == [("yes",)] and "household's words" in capsys.readouterr().out
