@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 from . import history as past
 from .ha_setup import ACTIONS as SETUP_ACTIONS
 from .ha_setup import RULES as SETUP_RULES
-from .home import HomeError, Request, set_off_by_door
+from .home import MISHEARD, HomeError, Request, set_off_by_door
 from .toolbox import held_for_the_web
 
 if TYPE_CHECKING:
@@ -266,7 +266,7 @@ class HAAccess:
                 said = f"{s.get('state')}{f' {unit}' if unit else ''}"
                 found.append(f"{entity}: {name}{f' ({area})' if area else ''}: {said}")
         if not found:
-            return f"nothing in Home Assistant matches {query!r}; try fewer words, or null for everything"
+            return f"nothing in Home Assistant matches {query!r}; try fewer words, or null for everything. {MISHEARD}"
         more = f"\n...and {len(found) - MAX_FOUND} more: narrow the query" if len(found) > MAX_FOUND else ""
         return "\n".join(found[:MAX_FOUND]) + more
 
