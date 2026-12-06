@@ -182,7 +182,10 @@ def test_every_model_is_told_to_combine_what_it_has_and_its_cant_list_follows_wh
     "".join(brain.stream_reply("hi"))
     told = client.requests[0]["instructions"]
     assert llm.CANT_MUSIC not in told and llm.CANT_UNLISTED in told and llm.CANT_CALL in told
-    assert "note it there as a wish" in told
+    assert "Note it with the tars tool as a wish" in told
+    without = fake_openai_chat(lambda m: "Fine.")
+    "".join(OpenAIChat(without, LLMConfig(), home=house).stream_reply("hi"))
+    assert "tars tool" not in without.requests[0]["instructions"]  # never told of a tool it hasn't got
 
 
 def test_a_wish_reaches_the_maintainers_chats_and_only_they_mark_it_done(cfg, root, tmp_path):

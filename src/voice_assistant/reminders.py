@@ -520,6 +520,8 @@ def when(at: float, now: float | None = None) -> str:
         return f"tomorrow at {clock}"
     if 1 < days < 7:
         return f"{t:%A} at {clock}"
+    if t.year != today.year and days > 180:
+        return f"{t:%B} {t.day}, {t.year} at {clock}"
     return f"{t:%B} {t.day} at {clock}"
 
 
@@ -540,10 +542,36 @@ CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*([ap])?\.?\s*m?\.?", re
 SMALL_HOURS_END = 4
 
 
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+          "december")  # fmt: skip
+# A month and day as said: "november 3", "nov 3rd", "3rd of november", "3 nov".
+MONTH_DAY = re.compile(r"(?:([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)\.?)")
+
+
+def _month_day(name: str, today: date) -> date | None:
+    """The next `name` (a month and day, as said) from `today` on, this year's or next; None if it isn't one."""
+    match = MONTH_DAY.fullmatch(name)
+    if not match:
+        return None
+    word, number = (match[1], match[2]) if match[1] else (match[4], match[3])
+    months = [i for i, m in enumerate(MONTHS, 1) if len(word) >= 3 and m.startswith(word)]
+    if len(months) != 1:
+        return None
+    for year in range(today.year, today.year + 5):  # February 29 needs a leap year
+        try:
+            d = date(year, months[0], int(number))
+        except ValueError:
+            continue
+        if d >= today:
+            return d
+    return None
+
+
 def due_at(day: str | None, clock: str, now: float | None = None) -> float:
     """When `clock` (HH:MM, 24-hour) on `day` is, in local time. `day` is today, tomorrow, a weekday (the next one:
-    today's only if the time is still to come) or YYYY-MM-DD; none is the next time the clock shows it. The model only
-    copies what was said, and the date arithmetic, where a model gets things wrong, is done here."""
+    today's only if the time is still to come), a month and day as said ("november 3": the next one) or YYYY-MM-DD;
+    none is the next time the clock shows it. The model only copies what was said, and the date arithmetic, where a
+    model gets things wrong, is done here."""
     now = time.time() if now is None else now
     match = CLOCK.fullmatch(str(clock or "").strip())
     try:
@@ -568,10 +596,19 @@ def due_at(day: str | None, clock: str, now: float | None = None) -> float:
     if name == "tomorrow":
         small_hours = datetime.fromtimestamp(now).astimezone().hour < SMALL_HOURS_END and on(today) > now
         return on(today if small_hours else today + timedelta(days=1))
+    if (said := _month_day(name, today)) is not None:
+        return on(said)
     try:
-        return on(date.fromisoformat(name))
+        d = date.fromisoformat(name)
     except ValueError:
-        raise ValueError("day must be today, tomorrow, a weekday, YYYY-MM-DD, or null") from None
+        raise ValueError(
+            "day must be today, tomorrow, a weekday, a month and day like november 3, YYYY-MM-DD, or null"
+        ) from None
+    if d < today:
+        later = _month_day(f"{MONTHS[d.month - 1]} {d.day}", today)
+        hint = f"; for the next one, give {later.isoformat()}" if later else ""
+        raise ValueError(f"{d.isoformat()} has already passed{hint}")
+    return on(d)
 
 
 class ReminderTools:
@@ -680,9 +717,10 @@ class ReminderTools:
         said = line({**new.__dict__, "from_name": None})
         at = when(due, now) if due is not None else self._back(new.for_name)
         where = " aloud at home" if aloud else ""
+        later = f'now, only confirm it in a few words; later, when it\'s due, TARS will say{where}: "{said}"'
         if self._already_set(new, pending):
-            return None, f'already set for {at}, nothing new set; TARS will say{where}: "{said}"'
-        return Change(ADD, reminder=new, asked_at=now, aloud=aloud), f'set for {at}; TARS will say{where}: "{said}"'
+            return None, f"already set for {at}, nothing new set; {later}"
+        return Change(ADD, reminder=new, asked_at=now, aloud=aloud), f"set for {at}; {later}"
 
     def _already_set(self, new: NewReminder, pending: Collection[Change]) -> bool:
         """Whether `new` is one that's active, or asked for earlier in the reply: the same kind, for the same person,
