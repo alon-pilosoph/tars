@@ -66,19 +66,28 @@ class VoiceWithEffect:
         self._voice = voice
         self._make_effect = EFFECTS[effect]
         self.sample_rate = voice.sample_rate
+        self.first_clause = getattr(voice, "first_clause", 0)
 
     def warm(self) -> None:
         self._voice.warm()
 
     def stream(self, text: str) -> Iterator[bytes]:
+        """Asks the voice now, not on the first chunk, so a voice that keeps to the order it's asked in still can."""
+        return self._with_effect(self._voice.stream(text))
+
+    def _with_effect(self, audio) -> Iterator[bytes]:
         effect = self._make_effect(self.sample_rate)
         pending = b""
-        for chunk in self._voice.stream(text):
-            pending += chunk
-            usable = len(pending) - len(pending) % 2
-            if usable:
-                yield effect.process(pending[:usable])
-            pending = pending[usable:]
+        try:
+            for chunk in audio:
+                pending += chunk
+                usable = len(pending) - len(pending) % 2
+                if usable:
+                    yield effect.process(pending[:usable])
+                pending = pending[usable:]
+        finally:
+            if close := getattr(audio, "close", None):
+                close()
         yield effect.process(bytes(int(RING_OUT_S * self.sample_rate) * 2))
 
 

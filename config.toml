@@ -80,16 +80,17 @@ greet_after_s = 0.8
 #   flux      Deepgram's Flux: streamed, and it also decides when you've finished, from your words as well as the
 #             pause (fewer cut-offs, see docs/latency.md); [recorder]'s pause settings are then only a fallback,
 #             and model is ignored (Flux has its own, English only)
-#   local     on this machine, no key: faster-whisper writes down the recording once you've stopped (local_model;
-#             uv sync --all-extras). Downloaded the first time. Every option: docs/local.md
+#   local     on this machine, no key: the recording is written down once you've stopped (local_model;
+#             uv sync --all-extras). Downloaded the first time. Every option, measured: docs/local.md
 # With deepgram or flux, OpenAI's gpt-4o-mini-transcribe transcribes the recording if the stream fails.
 provider = "flux"
 model = "nova-3"
 language = "en"
-# faster-whisper's model, for provider = "local": tiny.en, base.en, small.en (slower, better), or any it knows.
-local_model = "base.en"
-# With provider = "local": a speech-to-text server at home that speaks OpenAI's API instead (whisper.cpp's
-# whisper-server, on a Mac or a PC with a GPU), asked for local_model. A Pi 4 is too slow to hear itself: docs/local.md
+# For provider = "local": NVIDIA's Parakeet, "parakeet-110m" (about half a second on a Pi 4) or "parakeet-0.6b"
+# (better; a Mac's, or a PC's), or a faster-whisper model ("base.en", "small.en", ...).
+local_model = "parakeet-110m"
+# With provider = "local": a speech-to-text server at home that speaks OpenAI's API instead (mlx-audio's or
+# whisper.cpp's, on a Mac), asked for local_model: docs/local.md
 local_url = ""
 # Deepgram's servers: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU: tens of milliseconds closer for
 # a home in Europe or the Middle East, docs/latency.md).
@@ -167,7 +168,8 @@ never read the tag aloud, and if it says unknown, don't guess who it is."""
 # deepgram: model = a Flux TTS or Aura-2 voice, e.g. "flux-wes-en" or "aura-2-zeus-en" (voice and instructions
 # are then ignored). openai: model = "gpt-4o-mini-tts" with the voice and instructions below; Onyx sounds best, but
 # its first audio comes about 0.8 s later than James's (docs/latency.md). cartesia: model = "sonic-3.6" with
-# cartesia_voice. piper: on this machine, no key, with piper_voice (uv sync --all-extras).
+# cartesia_voice. piper: on this machine, no key, with piper_voice (uv sync --all-extras). local: a speech server at
+# home that speaks OpenAI's API, at local_url, asked for model and voice (Kokoro on a Mac's mlx-audio: docs/local.md).
 provider = "cartesia"
 model = "sonic-3.6"
 voice = "onyx"
@@ -179,6 +181,8 @@ cartesia_voice = "42b39f37-515f-4eee-8546-73e841679c1d"
 # models/piper/ the first time. Joe is the deepest of the freely licensed ones, and the easiest to understand
 # (docs/local.md); check a voice's license in its MODEL_CARD before choosing another.
 piper_voice = "en_US-joe-medium"
+# For provider = "local": the server's address, e.g. "http://localhost:8103/v1".
+local_url = ""
 # How to deliver the lines (OpenAI only; gpt-4o-mini-tts and newer).
 instructions = """Low, calm, measured male voice. Completely deadpan and matter-of-fact, with almost no emotional \
 inflection. Even, unhurried pacing and crisp consonants. Deliver jokes perfectly straight, \

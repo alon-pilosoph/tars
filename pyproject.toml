@@ -47,6 +47,7 @@ voice = [
 local = [
     "faster-whisper>=1.2",
     "piper-tts>=1.9",
+    "sherpa-onnx>=2.0",
 ]
 claude = [
     "anthropic>=1",

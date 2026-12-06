@@ -525,7 +525,7 @@ def whisper_models(monkeypatch):
 def local(load, preload=False):
     from voice_assistant.config import STTConfig
 
-    return stt.LocalTranscriber(STTConfig(provider="local"), load=load, preload=preload)
+    return stt.LocalTranscriber(STTConfig(provider="local", local_model="base.en"), load=load, preload=preload)
 
 
 def test_on_this_machine_the_recording_is_written_down_once_it_s_over(whisper_models):
@@ -571,7 +571,7 @@ def test_a_model_that_won_t_load_in_the_background_is_one_line_not_a_traceback(w
     transcriber = local(fails)
     transcriber._quiet_load()
     said = capsys.readouterr().out
-    assert said.startswith("(faster-whisper's base.en didn't load: couldn't reach huggingface.co") and len(said) < 260
+    assert said.startswith("(speech to text's base.en didn't load: couldn't reach huggingface.co") and len(said) < 260
 
 
 def test_a_server_at_home_is_asked_for_its_own_model_and_isn_t_metered(monkeypatch):
@@ -602,3 +602,102 @@ def test_on_this_machine_the_household_s_words_go_to_whisper_as_hotwords(whisper
     plain.feed(b"\x00\x01" * 160)
     plain.transcript()
     assert whisper.heard[1][1]["hotwords"] is None
+
+
+def test_parakeet_hears_on_this_machine_by_default_from_its_own_folder(whisper_models, monkeypatch, tmp_path):
+    from voice_assistant.config import STTConfig
+
+    loads = []
+    monkeypatch.setattr(stt, "_parakeet", lambda name, folder: loads.append((name, folder)) or FakeWhisper(("Hi.",)))
+    session = stt.LocalTranscriber(STTConfig(provider="local"), preload=False, folder=tmp_path).session(("TARS",))
+    session.feed(b"\x00\x01" * 160)
+    assert session.transcript() == "Hi." and loads == [("parakeet-110m", tmp_path)]
+
+
+def test_parakeet_answers_like_whisper_and_takes_no_hints():
+    class Stream:
+        def accept_waveform(self, rate, audio):
+            self.heard = (rate, audio)
+
+    class Recognizer:
+        def create_stream(self):
+            self.stream = Stream()
+            return self.stream
+
+        def decode_stream(self, stream):
+            stream.result = types.SimpleNamespace(text=" Lights off. ")
+
+    recognizer = Recognizer()
+    segments, _ = stt._Parakeet(recognizer).transcribe(np.zeros(160, np.float32), hotwords="TARS")
+    assert [s.text for s in segments] == ["Lights off."] and segments[0].no_speech_prob == 0.0
+    assert recognizer.stream.heard[0] == 16000
+    recognizer.decode_stream = lambda stream: setattr(stream, "result", types.SimpleNamespace(text=" "))
+    assert stt._Parakeet(recognizer).transcribe(np.zeros(160, np.float32))[0] == []
+
+
+def _archive(name: str, files) -> bytes:
+    import io
+    import tarfile
+
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:bz2") as tar:
+        for f in files:
+            info = tarfile.TarInfo(f"{name}/{f}")
+            info.size = 2
+            tar.addfile(info, io.BytesIO(b"ok"))
+    return packed.getvalue()
+
+
+def _http(handler):
+    import httpx
+
+    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+
+
+def test_parakeet_is_downloaded_once_and_unpacked_into_its_folder(tmp_path):
+    import httpx
+
+    archive = stt.PARAKEET["parakeet-110m"]
+    asked = []
+
+    def handler(request):
+        asked.append(str(request.url))
+        return httpx.Response(200, content=_archive(archive, (*stt.PARAKEET_FILES, "test_wavs/0.wav")))
+
+    where = stt.parakeet_model("parakeet-110m", tmp_path, _http(handler))
+    assert where == tmp_path / "parakeet-110m" and asked == [f"{stt.PARAKEET_RELEASES}/{archive}.tar.bz2"]
+    assert sorted(p.name for p in where.iterdir()) == sorted(stt.PARAKEET_FILES)
+    assert [p.name for p in tmp_path.iterdir()] == ["parakeet-110m"]  # nothing half-done left behind
+    stt.parakeet_model("parakeet-110m", tmp_path, _http(handler))
+    assert len(asked) == 1
+
+
+def test_a_parakeet_download_that_fails_says_what_to_do_and_leaves_nothing(tmp_path):
+    import httpx
+
+    with pytest.raises(ServiceError, match="check the network, or unpack"):
+        stt.parakeet_model("parakeet-110m", tmp_path, _http(lambda request: httpx.Response(503)))
+    archive = stt.PARAKEET["parakeet-0.6b"]
+    wrong = _archive(archive, ("encoder.int8.onnx",))
+    with pytest.raises(ServiceError, match="isn't the model it should be"):
+        stt.parakeet_model("parakeet-0.6b", tmp_path, _http(lambda request: httpx.Response(200, content=wrong)))
+    assert list(tmp_path.iterdir()) == []
+    cut = _archive(archive, stt.PARAKEET_FILES)[:200]
+    with pytest.raises(ServiceError, match="check the network, or unpack"):
+        stt.parakeet_model("parakeet-0.6b", tmp_path, _http(lambda request: httpx.Response(200, content=cut)))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_model_that_can_t_be_downloaded_fails_the_request_not_tars(whisper_models, tmp_path, monkeypatch):
+    def offline(name, folder):
+        raise ServiceError("Couldn't download speech to text's parakeet-110m")
+
+    from voice_assistant.config import STTConfig
+
+    monkeypatch.setattr(stt, "_parakeet", offline)
+    transcriber = stt.LocalTranscriber(STTConfig(provider="local"), preload=False, folder=tmp_path)
+    transcriber._quiet_load()
+    session = transcriber.session()
+    session.feed(b"\x00\x01" * 160)
+    with pytest.raises(ServiceError, match="local speech to text failed: Couldn't download"):
+        session.transcript()

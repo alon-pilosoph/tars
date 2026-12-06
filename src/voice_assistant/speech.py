@@ -12,6 +12,7 @@ from .conversations import LLM, OTHER, TTS
 from .tts import Voice
 
 SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
+CLAUSE_END = re.compile(r"[,;:](?=\s)")
 MARKDOWN = re.compile(r"[*_#`]+")
 
 _DONE = object()
@@ -44,16 +45,32 @@ def clean_for_speech(text: str) -> str:
     return MARKDOWN.sub("", text).strip()
 
 
-def split_sentences(pieces: Iterable[str]) -> Iterator[str]:
-    buffer = ""
+def split_sentences(pieces: Iterable[str], first_clause: int = 0) -> Iterator[str]:
+    """`first_clause`: the reply's first piece may end at a comma (or ; or :) once it has this many words, for a voice
+    that only starts on a whole piece and takes a while to make a long one. 0: whole sentences only."""
+    buffer, first = "", True
     for piece in pieces:
         buffer += piece
+        if first and first_clause and not _sentence_end(buffer) and (match := _clause_end(buffer, first_clause)):
+            sentence, buffer = clean_for_speech(buffer[: match.end()]), buffer[match.end() :]
+            if sentence:
+                first = False
+                yield sentence
         while match := _sentence_end(buffer):
+            first = False
             sentence, buffer = clean_for_speech(buffer[: match.end()]), buffer[match.end() :]
             if sentence:
                 yield sentence
     if sentence := clean_for_speech(buffer):
         yield sentence
+
+
+def _clause_end(text: str, words: int) -> re.Match | None:
+    for match in CLAUSE_END.finditer(text):
+        before = text[: match.end()]
+        if len(before.split()) >= words and "[" not in before:
+            return match
+    return None
 
 
 def _sentence_end(text: str) -> re.Match | None:
@@ -69,16 +86,22 @@ def _sentence_end(text: str) -> re.Match | None:
 class _Prefetch:
     def __init__(self, voice: Voice, text: str, stop: threading.Event):
         self._chunks: queue.Queue = queue.Queue()
+        audio = None
+        try:  # asked for here, in the reply's order: a voice that makes one piece at a time keeps to it
+            if not stop.is_set():
+                audio = voice.stream(text)
+        except Exception as e:  # noqa: BLE001 - raised again where the audio is played
+            audio = e
         threading.Thread(
-            target=usage.carried(self._fetch), args=(voice, text, stop), daemon=True, name="tts-sentence"
+            target=usage.carried(self._fetch), args=(audio, stop), daemon=True, name="tts-sentence"
         ).start()
 
-    def _fetch(self, voice: Voice, text: str, stop: threading.Event) -> None:
-        audio = None
+    def _fetch(self, audio, stop: threading.Event) -> None:
         try:
-            if stop.is_set():
+            if isinstance(audio, Exception):
+                raise audio
+            if audio is None or stop.is_set():
                 return
-            audio = voice.stream(text)
             for chunk in audio:
                 if stop.is_set():  # a reply thrown away frees its connection to the voice
                     break
@@ -122,7 +145,8 @@ class StreamedReply:
 
     def _produce(self, pieces: Iterable[str], voice: Voice, on_sentence: Callable[[str], None]) -> None:
         try:
-            for sentence in split_sentences(self._until_stopped(pieces)):
+            first_clause = getattr(voice, "first_clause", 0)
+            for sentence in split_sentences(self._until_stopped(pieces), first_clause):
                 on_sentence(sentence)
                 made = self._made_ahead(sentence)
                 if made and made.done() and not made.exception():

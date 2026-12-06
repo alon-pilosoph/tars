@@ -19,8 +19,10 @@ script.
 | [WeSep](https://github.com/wenet-e2e/wesep) (BSRNN + ECAPA, pretrained on VoxCeleb) and [WeSpeaker](https://github.com/wenet-e2e/wespeaker) | Apache 2.0 | `[extract]`'s server, an enrolled voice taken out of the TV; installed apart, never in this repo |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) (library; its pretrained models are CC BY-NC-SA 4.0) | Apache 2.0 | only for pretrained names like "hey_jarvis" |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [CTranslate2](https://github.com/OpenNMT/CTranslate2), with [Whisper](https://github.com/openai/whisper)'s English models | MIT | speech to text at home (`[stt] provider = "local"`); the optional extra `local`, the model downloaded on first use |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), with its int8 exports of NVIDIA's [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) | Apache-2.0; the models CC-BY-4.0 (NVIDIA) | speech to text at home (`[stt] local_model = "parakeet-110m"` or `"parakeet-0.6b"`); the optional extra `local`, the model downloaded from sherpa-onnx's releases on first use, never in this repo |
 | [Piper](https://github.com/OHF-Voice/piper1-gpl) (`piper-tts`, with espeak-ng) | GPL-3.0 | the voice at home (`[tts] provider = "piper"`); the optional extra `local`, never in this repo. TARS's own code stays MIT; an install with Piper in it is also under Piper's GPL-3.0 |
 | [Piper's voice joe (medium)](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/joe/medium) | CC0 (its dataset, and the rdh voice it was fine-tuned from) | the default voice at home (`[tts] piper_voice`); downloaded on first use. Another voice is under its own model card's terms |
+| [mlx-audio](https://github.com/Blaizzy/mlx-audio), with [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) and Parakeet | MIT; Kokoro Apache-2.0 | a speech server on a Mac that TARS can hear and speak through (`[stt] local_url`, `[tts] provider = "local"`); installed apart, never in this repo |
 
 ## Data TARS looks up
 

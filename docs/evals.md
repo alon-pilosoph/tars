@@ -125,6 +125,17 @@ The one scenario left, a reminder and a hard question in one request, is 3/5: Qw
 itself after setting the reminder, instead of handing it over. (The run's line in `results.jsonl` says `cost_usd`
 0.886, OpenAI's part alone: Qwen's price wasn't in `prices.toml` yet when it ran, so its tokens counted as nothing.)
 
+## The latest run
+
+2026-12-06, all 50 scenarios, 3 runs each, on that day's models (Qwen 3.8 27B on Cerebras, OpenAI's for hand-offs):
+**134/150** (95% interval 83-93%), $1.67. Seven of the misses were the weather scenarios asking "which city?": the
+shipped `config.toml` no longer names one, and the evals now give their household one (London). The 10 scenarios that
+missed, run again 5 times each the same day on `main` and on this version: 36/50 and 39/50, with the weather scenarios
+15/15 here. Still below 100% on both: a reply to a clipped question ("Well."), "pause it" with a TV and a soundbar
+(it asks which), and a reminder and a hard question in one request.
+One more was found and fixed: asked for an unlock challenge's digits, the model sometimes added "one at a time" and
+took its own "one" for another digit.
+
 ## Limitations
 
 - **No judge yet.** Fixed rules check what was done and what mustn't be said, not whether an answer is right or sounds
