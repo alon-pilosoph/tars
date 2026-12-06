@@ -678,6 +678,7 @@ def main() -> None:
     env, t = root / ".env", cfg.tts
     kind = f"{t.provider}|{t.model}|{t.voice}|{t.cartesia_voice}|{t.instructions}|{t.effect}"
     kind += f"|{t.piper_voice}" * (t.provider == "piper")  # and only then: the other voices' lines stay as they are
+    kind += f"|{t.local_url}" * (t.provider == "local")
 
     def voice():
         return make_voice(with_keys(cfg, env_keys(env))[0], env)

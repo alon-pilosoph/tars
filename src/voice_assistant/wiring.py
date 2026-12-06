@@ -110,7 +110,21 @@ def home_transcriber(cfg: Config, spoken: bool = True):
 
     wait = HOME_STT_TIMEOUT_S if spoken else FILE_TIMEOUT_S
     client = OpenAI(base_url=cfg.stt.local_url, api_key="local", timeout=Timeout(wait, connect=2.0), max_retries=0)
-    return OpenAITranscriber(client, cfg.stt, at_home=True)
+    transcriber = OpenAITranscriber(client, cfg.stt, at_home=True)
+    if spoken:  # such a server loads its model on the first request: half a second of silence, from the start
+        threading.Thread(
+            target=_quietly, args=(transcriber, cfg.stt.local_url), daemon=True, name="hearing-load"
+        ).start()
+    return transcriber
+
+
+def _quietly(transcriber, url: str) -> None:
+    session = transcriber.session()
+    session.feed(bytes(16000))
+    try:
+        session.transcript()
+    except Exception as e:  # noqa: BLE001 - said once here; a request that needs it says it again
+        print(f"(speech to text at {url} didn't answer: {e})", flush=True)
 
 
 def make_quick_client(env_path: Path, provider: QuickProvider, url: str = ""):
@@ -1108,6 +1122,7 @@ def make_pipeline(
     skills and preferences, and knows them; with `myself` (myself.py), it knows itself; with `pages` (pages.py), it
     reads the page a link goes to; with `memory` (memory.py), it knows each person and the household."""
     from .stt import (
+        PARAKEET_FOLDER,
         DeepgramTranscriber,
         FallbackTranscriber,
         FluxTranscriber,
@@ -1124,7 +1139,7 @@ def make_pipeline(
     if typed:
         return None, brain, voice
     if cfg.stt.provider == "local":
-        return home_transcriber(cfg) or LocalTranscriber(cfg.stt), brain, voice
+        return home_transcriber(cfg) or LocalTranscriber(cfg.stt, folder=root / PARAKEET_FOLDER), brain, voice
     if cfg.stt.provider == "openai":
         return OpenAITranscriber(client, cfg.stt), brain, voice
     key = api_key(env, DEEPGRAM_KEY)
@@ -1146,6 +1161,10 @@ def make_voice(cfg: Config, env: Path, client=None, root: Path | None = None):
 
     if cfg.tts.provider == "piper":
         speech = PiperSpeech(cfg.tts, (root or env.parent) / PIPER_FOLDER)
+    elif cfg.tts.provider == "local":
+        from openai import OpenAI
+
+        speech = OpenAISpeech(OpenAI(base_url=cfg.tts.local_url, api_key="local"), cfg.tts, at_home=True)
     elif cfg.tts.provider == "deepgram":
         speech = DeepgramSpeech(api_key(env, DEEPGRAM_KEY), cfg.tts)
     elif cfg.tts.provider == "cartesia":
@@ -1164,6 +1183,7 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
 
     from .stt import (
         FILE_TIMEOUT_S,
+        PARAKEET_FOLDER,
         SPOKEN_FILE_TIMEOUT_S,
         DeepgramFileTranscriber,
         FallbackTranscriber,
@@ -1172,7 +1192,9 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
     )
 
     if cfg.stt.provider == "local":
-        return home_transcriber(cfg, spoken) or LocalTranscriber(cfg.stt, preload=spoken)
+        return home_transcriber(cfg, spoken) or LocalTranscriber(
+            cfg.stt, preload=spoken, folder=env.parent / PARAKEET_FOLDER
+        )
     if client is not None:
         # A voice message is a few minutes of audio, not one request; spoken, someone is waiting, so no retry.
         spoken_wait = {"timeout": OPENAI_TIMEOUT_S, "max_retries": 0}
@@ -1592,6 +1614,8 @@ def phrase_folder(cfg: Config, root: Path) -> Path:
     tts = dataclasses.asdict(cfg.tts)
     if cfg.tts.provider != "piper":  # a setting the voice doesn't use: lines already made for it stay where they are
         del tts["piper_voice"]
+    if cfg.tts.provider != "local":
+        del tts["local_url"]
     setup = json.dumps(tts, sort_keys=True)
     return root / PHRASES / hashlib.sha256(setup.encode()).hexdigest()[:12]
 

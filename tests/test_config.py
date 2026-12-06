@@ -312,6 +312,8 @@ def test_the_shipped_config_says_nothing_about_any_one_household():
 
 def test_a_speech_to_text_server_at_home_needs_an_address(tmp_path):
     with pytest.raises(ConfigError, match=re.escape("[stt] local_url")):
-        config(tmp_path, '[stt]\nprovider = "local"\nlocal_url = "192.168.1.20:8101"')
-    cfg = config(tmp_path, '[stt]\nprovider = "local"\nlocal_url = "http://192.168.1.20:8101/v1"')
+        config(tmp_path, '[stt]\nprovider = "local"\nlocal_url = "192.168.1.20:8101"\nlocal_model = "small.en"')
+    cfg = config(
+        tmp_path, '[stt]\nprovider = "local"\nlocal_url = "http://192.168.1.20:8101/v1"\nlocal_model = "small.en"'
+    )
     assert with_keys(cfg, {"OPENAI_API_KEY"})[0].stt.local_url == "http://192.168.1.20:8101/v1"

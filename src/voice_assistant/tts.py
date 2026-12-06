@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol
@@ -24,7 +25,9 @@ from .stt import deepgram_connect
 
 # A reply's audio normally starts within a second. After this long with nothing, TARS gives up and says so in a
 # pre-made clip instead of going quiet for the client's full timeout.
+OWN_NAME = re.compile(r"\bTARS\b")
 STALL_S = 4.0
+LOAD_S = 60.0
 CONNECT_S = 3.0
 SPEAK_URL = "wss://{host}/{version}/speak"
 CARTESIA_API = "https://api.cartesia.ai"
@@ -47,17 +50,34 @@ class OpenAISpeech:
     # OpenAI's raw "pcm" format is 24 kHz, 16-bit, mono.
     sample_rate = 24_000
 
-    def __init__(self, client: OpenAI, cfg: TTSConfig):
+    def __init__(self, client: OpenAI, cfg: TTSConfig, at_home: bool = False):
+        """`at_home`: a server at home that speaks OpenAI's API ([tts] provider = "local"), unmetered, and asked for a
+        word from the start, in the background: such a server loads its model on the first request, which can take
+        longer than a sentence may stall."""
         self._client = client.with_options(timeout=Timeout(STALL_S, connect=CONNECT_S), max_retries=0)
-        self._cfg = cfg
+        self._cfg, self._at_home = cfg, at_home
         # Only gpt-4o-mini-tts and newer accept delivery instructions: leave them empty for older models.
-        self._extra = {"instructions": cfg.instructions} if cfg.instructions else {}
+        self._extra = {"instructions": cfg.instructions} if cfg.instructions and not at_home else {}
+        if at_home:
+            threading.Thread(target=self._load, args=(client,), daemon=True, name="voice-load").start()
+
+    def _load(self, client: OpenAI) -> None:
+        try:
+            with client.with_options(timeout=LOAD_S, max_retries=0).audio.speech.with_streaming_response.create(
+                model=self._cfg.model, voice=self._cfg.voice, input="Hi.", response_format="pcm"
+            ) as response:
+                response.read()
+        except Exception as e:  # noqa: BLE001 - said once here; a sentence that fails says it again
+            print(f"(the voice at {self._cfg.local_url} didn't answer: {e})", flush=True)
 
     def warm(self) -> None:
         pass  # shares the brain's OpenAI connection, which the brain warms
 
     def stream(self, text: str) -> Iterator[bytes]:
-        usage.tts("openai", self._cfg.model, len(text))
+        if not self._at_home:
+            usage.tts("openai", self._cfg.model, len(text))
+        else:  # Kokoro spells a word in capitals out, as it should "AC" and "TV": not its own name
+            text = OWN_NAME.sub("Tars", text)
         with self._client.audio.speech.with_streaming_response.create(
             model=self._cfg.model,
             voice=self._cfg.voice,
@@ -68,6 +88,34 @@ class OpenAISpeech:
             yield from response.iter_bytes(4096)
 
 
+class InTurn:
+    """Turns taken in the order they're asked for: take() a ticket, wait() for it, done() when finished."""
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._next = self._serving = 0
+        self._finished: set[int] = set()
+
+    def take(self) -> int:
+        with self._changed:
+            self._next += 1
+            return self._next - 1
+
+    def wait(self, ticket: int) -> None:
+        with self._changed:
+            self._changed.wait_for(lambda: self._serving == ticket)
+
+    def done(self, ticket: int) -> None:
+        with self._changed:
+            if ticket < self._serving:
+                return  # already given up: a turn can end both when it's done and when it's dropped
+            self._finished.add(ticket)
+            while self._serving in self._finished:
+                self._finished.discard(self._serving)
+                self._serving += 1
+            self._changed.notify_all()
+
+
 class PiperSpeech:
     """Piper's voices on this machine ([tts] provider = "piper"): no key, and a sentence's audio about twenty times
     faster than it plays, on a laptop. The voice is downloaded into `folder` the first time, then loaded once, at
@@ -75,20 +123,35 @@ class PiperSpeech:
 
     # The Atom's firmware plays 24 kHz whatever it's told.
     sample_rate = 24_000
+    # On a Pi 4 a sentence takes about a second to make, a clause a fraction: a reply starts on its first clause.
+    first_clause = 4
 
     def __init__(self, cfg: TTSConfig, folder: Path, load: Callable[[Path], object] | None = None):
         self._voice = (load or _piper)(piper_voice(cfg.piper_voice, folder))
         self._rate = self._voice.config.sample_rate
+        self._turns = InTurn()
 
     def warm(self) -> None:
         pass  # nothing to connect to
 
     def stream(self, text: str) -> Iterator[bytes]:
+        """One piece at a time, in the order asked: a reply's sentences are all asked for at once, and made side by
+        side they share the CPU, so the first, the one being waited for, took three times as long on a Pi 4. The turn
+        is taken now, when asked, and given up when the audio is done, closed, or dropped without being started."""
+        ticket = self._turns.take()
+        audio = self._made(text, ticket)
+        weakref.finalize(audio, self._turns.done, ticket)
+        return audio
+
+    def _made(self, text: str, ticket: int) -> Iterator[bytes]:
         try:
+            self._turns.wait(ticket)
             for chunk in self._voice.synthesize(text):
                 yield self._to_24k(np.frombuffer(chunk.audio_int16_bytes, np.int16))
         except Exception as e:
             raise ServiceError(f"Piper failed: {e}") from e
+        finally:
+            self._turns.done(ticket)
 
     def _to_24k(self, sentence: np.ndarray) -> bytes:
         """A whole sentence at a time (each starts and ends in silence), with SciPy's compiled resampler."""

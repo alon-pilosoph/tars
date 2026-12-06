@@ -19,10 +19,10 @@ class ConfigError(SystemExit):
 OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"
 # Running on this machine, with no keys: faster-whisper's small English model (quick on a laptop; a Pi 4 takes
 # seconds: docs/local.md), a deep Piper voice, and Ollama's OpenAI-compatible server.
-LOCAL_STT_MODEL = "base.en"
+LOCAL_STT_MODEL = "parakeet-110m"
 LOCAL_VOICE = "en_US-joe-medium"
 LOCAL_LLM_URL = "http://localhost:11434/v1"
-LOCAL_SETUP = '[stt] provider = "local" and [tts] provider = "piper" (uv sync --all-extras)'
+LOCAL_SETUP = '[stt] provider = "local" and [tts] provider = "piper" or "local" (uv sync --all-extras)'
 
 DEEPGRAM_HOST = "api.deepgram.com"
 DEEPGRAM_STT_MODEL = "nova-3"
@@ -110,7 +110,7 @@ class STTConfig:
     model: str = OPENAI_STT_MODEL
     language: str = "en"
     deepgram_host: str = DEEPGRAM_HOST
-    local_model: str = LOCAL_STT_MODEL  # faster-whisper's, for provider = "local"
+    local_model: str = LOCAL_STT_MODEL  # for provider = "local": parakeet-110m, parakeet-0.6b or faster-whisper's
     local_url: str = (
         ""  # with provider = "local": a speech-to-text server at home instead, OpenAI's API at this address
     )
@@ -154,7 +154,8 @@ class LLMConfig:
 
 @dataclass
 class TTSConfig:
-    provider: str = "openai"  # openai | deepgram (Flux TTS or Aura-2, by the model's name) | cartesia (Sonic) | piper
+    # openai | deepgram (Flux TTS or Aura-2, by the model's name) | cartesia (Sonic) | piper | local (a server at home)
+    provider: str = "openai"
     model: str = "gpt-4o-mini-tts"
     voice: str = "alloy"
     instructions: str = ""
@@ -162,6 +163,7 @@ class TTSConfig:
     deepgram_host: str = DEEPGRAM_HOST
     cartesia_voice: str = ""
     piper_voice: str = LOCAL_VOICE  # for provider = "piper": a voice's name, downloaded into models/piper/ once
+    local_url: str = ""  # for provider = "local": a speech server at home that speaks OpenAI's API, asked for model
 
 
 @dataclass
@@ -573,7 +575,7 @@ def with_keys(cfg: Config, keys: set[str]) -> tuple[Config, list[str]]:
     qwen_used = aloud or cfg.telegram.brain != "openai" or OPENAI_KEY not in keys
     openai, deepgram = OPENAI_KEY in keys, DEEPGRAM_KEY in keys
     cloud_hears = stt.provider != "local"
-    cloud_speaks = tts.provider != "piper" and not (tts.provider == "cartesia" and CARTESIA_KEY in keys)
+    cloud_speaks = tts.provider not in ("piper", "local") and not (tts.provider == "cartesia" and CARTESIA_KEY in keys)
     if not (openai or deepgram) and (cloud_hears or cloud_speaks):
         raise ConfigError(
             f"Hearing and speaking need {DEEPGRAM_KEY} or {OPENAI_KEY} in .env (see .env.example), or to run on this "
@@ -693,6 +695,11 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[llm] memory_minutes must be 0 or more")
     if r.greet not in GREETS:
         problems.append(f"[recorder] greet must be {', '.join(GREETS)}, not {r.greet!r}")
+    if stt.local_url and stt.local_model.startswith("parakeet-") and "/" not in stt.local_model:
+        problems.append(
+            f"[stt] local_model is the name local_url's server knows the model by (mlx-audio's "
+            f'"mlx-community/parakeet-tdt-0.6b-v2", say), not {stt.local_model!r}'
+        )
     if stt.local_url and not re.fullmatch(r"https?://\S+", stt.local_url):
         problems.append(
             f"[stt] local_url must be an http(s) address, like http://192.168.1.20:8101/v1, not {stt.local_url!r}"
@@ -703,8 +710,18 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[llm] think_timeout_s must be 0 (no limit) or more")
     if cfg.llm.home_country and not re.fullmatch(r"[A-Z]{2}", cfg.llm.home_country):
         problems.append(f"[llm] home_country must be a two-letter country code, like IL, not {cfg.llm.home_country!r}")
-    if cfg.tts.provider not in ("openai", "deepgram", "cartesia", "piper"):
-        problems.append(f"[tts] provider must be openai, deepgram, cartesia or piper, not {cfg.tts.provider!r}")
+    if cfg.tts.provider not in ("openai", "deepgram", "cartesia", "piper", "local"):
+        problems.append(f"[tts] provider must be openai, deepgram, cartesia, piper or local, not {cfg.tts.provider!r}")
+    elif cfg.tts.provider == "local" and not re.fullmatch(r"https?://\S+", cfg.tts.local_url):
+        problems.append(
+            f"[tts] provider local needs local_url, an http(s) address like http://192.168.1.20:8103/v1, not "
+            f"{cfg.tts.local_url!r}"
+        )
+    elif cfg.tts.provider == "local" and cfg.tts.model.startswith(("sonic", "gpt-", "tts-", "aura-", "flux-")):
+        problems.append(
+            f'[tts] model, for provider local, is the server\'s model ("mlx-community/Kokoro-82M-bf16", say), not '
+            f"{cfg.tts.model!r}"
+        )
     elif cfg.tts.provider == "piper" and not re.fullmatch(
         r"[a-z]{2,3}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high)", cfg.tts.piper_voice
     ):

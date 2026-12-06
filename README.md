@@ -33,7 +33,7 @@ On Linux (a Pi included), first `sudo apt install libportaudio2 libatomic1 alsa-
 ```bash
 git clone https://github.com/alon-pilosoph/tars.git && cd tars
 uv sync --all-extras                    # every optional part; about 750 MB installed
-cp .env.example .env && chmod 600 .env  # an OpenAI key is enough to start; with no keys, see "Everything at home"
+cp .env.example .env && chmod 600 .env  # an OpenAI key is enough to start; with no keys, see "Going local"
 uv run voice-assistant --mic-test       # the microphone and the wake word, no keys needed
 uv run voice-assistant --check          # what works, what's missing, and what to do about it
 uv run voice-assistant                  # say "hey TARS", then ask something
@@ -45,7 +45,7 @@ Pick how it hears, thinks and speaks:
 |---|---|---|
 | **The fastest** | Deepgram, Cartesia, Cerebras, OpenAI | as shipped |
 | **One key** | OpenAI | nothing more: TARS says at startup what it does instead of the rest |
-| **Everything at home** | none | Whisper, Piper and a model on MLX, llama.cpp or Ollama, on a Mac or a PC with a GPU (a Pi can hand its hearing and thinking to one), set in `config.local.toml` before `--check`: [running everything at home](docs/local.md) |
+| **Everything at home** | none | Parakeet, Piper or Kokoro, and a model on MLX, llama.cpp or Ollama, on a Mac (a Pi can hand them to one): [going local](#going-local) |
 
 The first start downloads about 75 MB of models (about 300 MB with everything at home); the wake word's are in the repo.
 On a Mac, allow your terminal to use the microphone when macOS asks.
@@ -88,18 +88,39 @@ Every stage has a cloud service, an at-home option, and a fallback when there's 
 
 | Stage | As shipped | At home | Fallback |
 |---|---|---|---|
-| Speech to text | Deepgram Flux, streamed while you talk | faster-whisper, once you've stopped | OpenAI, on the same recording |
-| Brain | Qwen on Cerebras, handing web and hard questions to OpenAI | a model on Ollama or MLX, on a machine with a GPU or Apple silicon | OpenAI |
-| Voice | Cartesia Sonic | Piper | a spoken error line, made at startup |
+| Speech to text | Deepgram Flux, streamed while you talk | Parakeet (or Whisper), once you've stopped | OpenAI, on the same recording |
+| Brain | Qwen on Cerebras, handing web and hard questions to OpenAI | a model on MLX, llama.cpp or Ollama, on a machine with a GPU or Apple silicon | OpenAI |
+| Voice | Cartesia Sonic | Piper, or Kokoro on a Mac | a spoken error line, made at startup |
+
+## Going local
+
+With a Mac at home, nothing has to leave the house. With no API keys, TARS hears with NVIDIA's Parakeet, speaks with
+Piper or Kokoro, and thinks with Qwen3 4B, all open models on open-source servers on your own machines. The setups,
+each timed the same way, from the end of speech to TARS's first sound, on the same 8 spoken questions
+([how it was measured](docs/local.md#how-these-were-measured)):
+
+| Setup | Hearing, voice, brain | End of speech to first sound |
+|---|---|---|
+| Everything on a Mac | Parakeet and Kokoro on mlx-audio, Qwen3 4B (8-bit) on MLX | 1.57-1.61 s |
+| Everything on a Mac, quickest | Parakeet and Piper inside TARS, Qwen3 4B on MLX | 1.29-1.38 s |
+| A Pi with a Mac at home | all three on the Mac, over the home Wi-Fi | 1.69-1.71 s |
+| A Pi on its own | Parakeet 110M and Piper on the Pi, the brain a cloud key (Cerebras's free tier) | about 3.2-3.7 s |
+| For comparison: the cloud | Deepgram Flux, Cartesia, Cerebras | 1.6-2.6 s |
+
+What it costs: the 4B model gets every one of the capability benchmark's requests right on a Mac (156/156, MLX's
+8-bit build), but there's no web search or thinking model without an OpenAI key; and the best local hearing, of 16
+setups measured on 133 real requests said across a room, still disagrees with Deepgram on about a third of the words.
+The Mac needs Apple silicon and about 10 GB of memory free while it serves. Every option tried, with its numbers and
+the setup steps: [running everything at home](docs/local.md).
 
 ## In numbers
 
 | | |
 |---|---|
 | [Wake word](docs/wake-word.md) | 99% of held-out voices in quiet, 71% with a TV 10 dB below the voice; over an hour of real TV, no false answers and 5 wakes an hour (was 65) |
-| [Response time](docs/latency.md) | 2.2 s median from you stopping to its first sound, over 21 requests on a Pi 4; 1.6-2.6 s on the benchmark with Deepgram's EU servers, down from 3.5 s; everything at home on a Mac, 1.7-1.8 s ([at home](docs/local.md#how-long-a-turn-takes)) |
+| [Response time](docs/latency.md) | 2.2 s median from you stopping to its first sound, over 21 requests on a Pi 4; 1.6-2.6 s on the benchmark with Deepgram's EU servers, down from 3.5 s; everything at home on a Mac, 1.3-1.6 s ([at home](docs/local.md#how-long-a-turn-takes)) |
 | [Quick model](docs/models.md) | 149/156 on the capability benchmark (26 requests, 6 runs each); a 4B model at home, 156/156 on a Mac with MLX's 8-bit build, 50/52 on four CPU cores with Ollama's (two runs of each) ([running everything at home](docs/local.md)) |
-| [Whole conversations](docs/evals.md) | 48 scenarios through the real brain; the 29 measured so far: 143 of 145 runs right (99%), up from 87% before the fixes the evals found |
+| [Whole conversations](docs/evals.md) | 50 scenarios through the real brain; the first 29, 143 of 145 runs right (99%), up from 87% before the fixes the evals found; all 50 on today's models, 134 of 150 ([the latest run](docs/evals.md#the-latest-run)) |
 
 ## Compared with
 
@@ -116,7 +137,7 @@ Every stage has a cloud service, an at-home option, and a fallback when there's 
 |---|---|
 | [How TARS fits together](docs/architecture.md) | the pipeline, failures, missing keys, privacy, the code map |
 | [Running TARS at home](docs/deployment.md) | the Pi, services, enrolling voices, backup, updates, a test run |
-| [Running everything at home](docs/local.md) | no keys: two setups (a Mac; a Pi with a Mac or PC), which model and server, hearing and the voice, measured |
+| [Running everything at home](docs/local.md) | no keys: three setups (a Mac; a Pi with a Mac; a Pi on its own), every model and server tried, measured side by side |
 | [Hearing "hey TARS"](docs/wake-word.md) | the two-stage wake word, its training and evaluation |
 | [Training the models](training/README.md) | the training pipeline, from public data to the household's pair |
 | [Response time](docs/latency.md) | where the time goes, and the steps from 3.5 s |
