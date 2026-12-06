@@ -502,3 +502,103 @@ def test_a_request_is_still_heard_when_the_words_cant_be_listed(capsys):
 
     stt.HouseholdWords(inner, broken).session(("yes",))
     assert inner.expected == [("yes",)] and "household's words" in capsys.readouterr().out
+
+
+class FakeWhisper:
+    def __init__(self, words=("Set a timer.",), fails=False, silence=()):
+        self.words, self.fails, self.silence, self.heard = words, fails, silence, []
+
+    def transcribe(self, audio, **options):
+        if self.fails:
+            raise RuntimeError("model file is broken\n" + "detail " * 100)
+        self.heard.append((audio, options))
+        segments = [types.SimpleNamespace(text=f" {w} ", no_speech_prob=0.1) for w in self.words]
+        segments += [types.SimpleNamespace(text=f" {w} ", no_speech_prob=0.9) for w in self.silence]
+        return iter(segments), None
+
+
+@pytest.fixture
+def whisper_models(monkeypatch):
+    monkeypatch.setattr(stt, "_models", {})
+
+
+def local(load, preload=False):
+    from voice_assistant.config import STTConfig
+
+    return stt.LocalTranscriber(STTConfig(provider="local"), load=load, preload=preload)
+
+
+def test_on_this_machine_the_recording_is_written_down_once_it_s_over(whisper_models):
+    whisper, loads = FakeWhisper(("Set a timer", "for ten minutes.")), []
+    transcriber = local(lambda m: loads.append(m) or whisper)
+    session = transcriber.session()
+    session.feed(np.full(1600, 16384, np.int16).tobytes())
+    assert session.transcript() == "Set a timer for ten minutes."
+    audio, options = whisper.heard[0]
+    assert audio.dtype == np.float32 and audio[0] == 0.5 and options["language"] == "en"
+    assert options["vad_filter"] and not options["condition_on_previous_text"]
+    local(lambda m: loads.append(m) or whisper).session().transcript()
+    session.transcript()
+    assert loads == ["base.en"]  # loaded once, for every transcriber in the process
+
+
+def test_what_whisper_thinks_is_silence_is_not_heard(whisper_models):
+    session = local(lambda m: FakeWhisper(("Lights off.",), silence=("You",))).session()
+    session.feed(b"\x00\x01" * 160)
+    assert session.transcript() == "Lights off."
+
+
+def test_on_this_machine_nothing_said_is_nothing_heard_and_a_failure_is_a_service_s(whisper_models):
+    transcriber = local(lambda m: FakeWhisper(fails=True))
+    assert transcriber.session().transcript() == ""
+    session = transcriber.session()
+    session.feed(b"\x00\x01" * 160)
+    with pytest.raises(ServiceError, match="local speech to text failed: model file is broken") as failed:
+        session.transcript()
+    assert len(str(failed.value)) < 220  # one short line, not the download's page of detail
+
+
+def test_on_this_machine_the_model_loads_in_the_background_from_the_start(whisper_models):
+    loaded = threading.Event()
+    local(lambda m: loaded.set() or FakeWhisper(), preload=True)
+    assert loaded.wait(2)
+
+
+def test_a_model_that_won_t_load_in_the_background_is_one_line_not_a_traceback(whisper_models, capsys):
+    def fails(name):
+        raise OSError("couldn't reach huggingface.co\n" + "frame " * 200)
+
+    transcriber = local(fails)
+    transcriber._quiet_load()
+    said = capsys.readouterr().out
+    assert said.startswith("(faster-whisper's base.en didn't load: couldn't reach huggingface.co") and len(said) < 260
+
+
+def test_a_server_at_home_is_asked_for_its_own_model_and_isn_t_metered(monkeypatch):
+    from voice_assistant import usage
+    from voice_assistant.config import STTConfig
+
+    asked, metered = [], []
+    monkeypatch.setattr(usage, "stt", lambda *a, **k: metered.append(a))
+    client = types.SimpleNamespace(
+        audio=types.SimpleNamespace(
+            transcriptions=types.SimpleNamespace(
+                create=lambda **kw: asked.append(kw) or types.SimpleNamespace(text=" Lights off.\n")
+            )
+        )
+    )
+    session = stt.OpenAITranscriber(client, STTConfig(provider="local", local_model="small.en"), at_home=True).session()
+    session.feed(b"\x00\x01" * 160)
+    assert session.transcript() == "Lights off." and asked[0]["model"] == "small.en" and metered == []
+
+
+def test_on_this_machine_the_household_s_words_go_to_whisper_as_hotwords(whisper_models):
+    whisper = FakeWhisper(("Turn off the Eight Sleep.",))
+    session = local(lambda m: whisper).session(("TARS", "Eight Sleep"))
+    session.feed(b"\x00\x01" * 160)
+    session.transcript()
+    assert whisper.heard[0][1]["hotwords"] == "TARS Eight Sleep"
+    plain = local(lambda m: whisper).session()
+    plain.feed(b"\x00\x01" * 160)
+    plain.transcript()
+    assert whisper.heard[1][1]["hotwords"] is None

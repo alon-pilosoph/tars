@@ -17,6 +17,12 @@ class ConfigError(SystemExit):
 
 # The default speech to text, and the backup for the streaming services.
 OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"
+# Running on this machine, with no keys: faster-whisper's small English model (quick on a laptop; a Pi 4 takes
+# seconds: docs/local.md), a deep Piper voice, and Ollama's OpenAI-compatible server.
+LOCAL_STT_MODEL = "base.en"
+LOCAL_VOICE = "en_US-joe-medium"
+LOCAL_LLM_URL = "http://localhost:11434/v1"
+LOCAL_SETUP = '[stt] provider = "local" and [tts] provider = "piper" (uv sync --all-extras)'
 
 DEEPGRAM_HOST = "api.deepgram.com"
 DEEPGRAM_STT_MODEL = "nova-3"
@@ -28,8 +34,8 @@ TELEGRAM_KEY = "TELEGRAM_BOT_TOKEN"
 
 class QuickProvider(NamedTuple):
     name: str
-    url: str
-    key_name: str
+    url: str  # empty = [llm] local_url
+    key_name: str  # empty = needs no key
     setting: str
     max_tokens: int  # a reply's cap, reasoning included
 
@@ -38,7 +44,9 @@ class QuickProvider(NamedTuple):
 # key allows 1,000 written tokens a minute, and refuses a request whose cap is over what's left, so its replies are
 # capped at 500: enough for a spoken answer, not for a long note. Cerebras has room for one, and takes the turn when
 # Groq's reply runs out before anything was said or done.
+# A model at home (any server that speaks OpenAI's chat completions) needs no key, and is asked first.
 QUICK_PROVIDERS = (
+    QuickProvider("Local model", "", "", "local_model", 2000),
     QuickProvider("Groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", "groq_model", 500),
     QuickProvider("Cerebras", "https://api.cerebras.ai/v1", "CEREBRAS_API_KEY", "cerebras_model", 2000),
 )
@@ -98,10 +106,14 @@ class RecorderConfig:
 
 @dataclass
 class STTConfig:
-    provider: str = "openai"  # openai | deepgram (streams while you talk) | flux (Deepgram also ends your turn)
+    provider: str = "openai"  # openai | deepgram (streams while you talk) | flux (Deepgram also ends your turn) | local
     model: str = OPENAI_STT_MODEL
     language: str = "en"
     deepgram_host: str = DEEPGRAM_HOST
+    local_model: str = LOCAL_STT_MODEL  # faster-whisper's, for provider = "local"
+    local_url: str = (
+        ""  # with provider = "local": a speech-to-text server at home instead, OpenAI's API at this address
+    )
 
 
 @dataclass
@@ -111,6 +123,11 @@ class LLMConfig:
     # Empty = not used; both empty = `model` answers all.
     groq_model: str = ""
     cerebras_model: str = ""
+    # A model on an OpenAI-compatible server at local_url (Ollama's, by default), asked first. Empty = not used.
+    local_model: str = ""
+    local_url: str = LOCAL_LLM_URL
+    # Below 0 = the server's own.
+    local_temperature: float = 0.7
     service_tier: str = ""
     reasoning_effort: str = ""  # OpenAI's model's, and the quick model's unless quick_reasoning_effort is set
     quick_reasoning_effort: str = ""  # the quick model's (Groq's and Cerebras's); empty = reasoning_effort
@@ -137,13 +154,14 @@ class LLMConfig:
 
 @dataclass
 class TTSConfig:
-    provider: str = "openai"  # openai | deepgram (Flux TTS or Aura-2, by the model's name) | cartesia (Sonic)
+    provider: str = "openai"  # openai | deepgram (Flux TTS or Aura-2, by the model's name) | cartesia (Sonic) | piper
     model: str = "gpt-4o-mini-tts"
     voice: str = "alloy"
     instructions: str = ""
     effect: str = ""
     deepgram_host: str = DEEPGRAM_HOST
     cartesia_voice: str = ""
+    piper_voice: str = LOCAL_VOICE  # for provider = "piper": a voice's name, downloaded into models/piper/ once
 
 
 @dataclass
@@ -547,15 +565,21 @@ def with_keys(cfg: Config, keys: set[str]) -> tuple[Config, list[str]]:
     """config.toml's setup, cut down to the services there are API keys for (`keys`, the names set in .env): (the setup
     that runs, a line for each thing done differently). Every paid service is optional, as long as each stage has one:
     a missing quick provider is skipped, Deepgram's stages fall to OpenAI's and OpenAI's to Deepgram's, and without
-    OpenAI Qwen answers everything itself. A chat-only home ([audio] enabled = false) isn't told about what only the
-    voice uses: the voice, live speech to text, and Qwen when chats go to OpenAI."""
+    OpenAI Qwen (or the local model) answers everything itself. What runs on this machine ([stt] provider = "local",
+    [tts] provider = "piper", [llm] local_model) needs no key at all. A chat-only home ([audio] enabled = false)
+    isn't told about what only the voice uses: the voice, live speech to text, and Qwen when chats go to OpenAI."""
     stt, tts, llm, notes = cfg.stt, cfg.tts, cfg.llm, []
     aloud = cfg.audio.enabled
     qwen_used = aloud or cfg.telegram.brain != "openai" or OPENAI_KEY not in keys
     openai, deepgram = OPENAI_KEY in keys, DEEPGRAM_KEY in keys
-    if not (openai or deepgram):
-        raise ConfigError(f"Hearing and speaking need {DEEPGRAM_KEY} or {OPENAI_KEY} in .env (see .env.example).")
-    if stt.provider != "openai" and not deepgram:
+    cloud_hears = stt.provider != "local"
+    cloud_speaks = tts.provider != "piper" and not (tts.provider == "cartesia" and CARTESIA_KEY in keys)
+    if not (openai or deepgram) and (cloud_hears or cloud_speaks):
+        raise ConfigError(
+            f"Hearing and speaking need {DEEPGRAM_KEY} or {OPENAI_KEY} in .env (see .env.example), or to run on this "
+            f"machine: {LOCAL_SETUP}."
+        )
+    if stt.provider in ("deepgram", "flux") and not deepgram:
         stt = dataclasses.replace(stt, provider="openai", model=OPENAI_STT_MODEL)
         notes += [f"no {DEEPGRAM_KEY}: OpenAI transcribes, once you've stopped talking"] * aloud
     elif stt.provider == "openai" and not openai:
@@ -576,15 +600,19 @@ def with_keys(cfg: Config, keys: set[str]) -> tuple[Config, list[str]]:
         tts = dataclasses.replace(tts, provider="deepgram", model=DEEPGRAM_VOICE)
         notes += [f"no {OPENAI_KEY}: Deepgram's {DEEPGRAM_VOICE} voice speaks"] * aloud
     for provider in QUICK_PROVIDERS:
-        if getattr(llm, provider.setting) and provider.key_name not in keys:
+        if getattr(llm, provider.setting) and provider.key_name and provider.key_name not in keys:
             llm = dataclasses.replace(llm, **{provider.setting: ""})
             notes += [f"no {provider.key_name}: Qwen doesn't run on {provider.name}"] * qwen_used
     if not openai:
         if not any(getattr(llm, provider.setting) for provider in QUICK_PROVIDERS):
-            names = ", ".join(provider.key_name for provider in QUICK_PROVIDERS)
-            raise ConfigError(f"The brain needs {OPENAI_KEY}, or one of {names} with its [llm] model set.")
+            names = ", ".join(provider.key_name for provider in QUICK_PROVIDERS if provider.key_name)
+            raise ConfigError(
+                f"The brain needs {OPENAI_KEY}, or one of {names} with its [llm] model set, or a model on this "
+                "machine: [llm] local_model (Ollama's, say)."
+            )
         llm = dataclasses.replace(llm, web_search=False, think_effort="", send=llm.send and llm.quick_tools)
-        notes.append(f"no {OPENAI_KEY}: Qwen answers everything, with no web search, thinking model or backup")
+        quick = "the local model" if llm.local_model and not (llm.groq_model or llm.cerebras_model) else "Qwen"
+        notes.append(f"no {OPENAI_KEY}: {quick} answers everything, with no web search, thinking model or backup")
     return dataclasses.replace(cfg, stt=stt, tts=tts, llm=llm), notes
 
 
@@ -634,8 +662,8 @@ def _problems(cfg: Config) -> list[str]:
     r, stt, problems = cfg.recorder, cfg.stt, []
     if cfg.wake.mode not in ("wakeword", "push-to-talk"):
         problems.append(f"[wake] mode must be wakeword or push-to-talk, not {cfg.wake.mode!r}")
-    if stt.provider not in ("openai", "deepgram", "flux"):
-        problems.append(f"[stt] provider must be openai, deepgram or flux, not {stt.provider!r}")
+    if stt.provider not in ("openai", "deepgram", "flux", "local"):
+        problems.append(f"[stt] provider must be openai, deepgram, flux or local, not {stt.provider!r}")
     elif stt.provider == "deepgram" and stt.model.startswith("gpt-"):
         problems.append(f"[stt] model must be a Deepgram model (e.g. nova-3) for provider deepgram, not {stt.model!r}")
     elif stt.provider == "flux" and stt.language and not stt.language.lower().startswith("en"):
@@ -665,12 +693,24 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[llm] memory_minutes must be 0 or more")
     if r.greet not in GREETS:
         problems.append(f"[recorder] greet must be {', '.join(GREETS)}, not {r.greet!r}")
+    if stt.local_url and not re.fullmatch(r"https?://\S+", stt.local_url):
+        problems.append(
+            f"[stt] local_url must be an http(s) address, like http://192.168.1.20:8101/v1, not {stt.local_url!r}"
+        )
+    if cfg.llm.local_model and not re.fullmatch(r"https?://\S+", cfg.llm.local_url):
+        problems.append(f"[llm] local_url must be an http(s) address, like {LOCAL_LLM_URL}, not {cfg.llm.local_url!r}")
     if cfg.llm.think_timeout_s < 0:
         problems.append("[llm] think_timeout_s must be 0 (no limit) or more")
     if cfg.llm.home_country and not re.fullmatch(r"[A-Z]{2}", cfg.llm.home_country):
         problems.append(f"[llm] home_country must be a two-letter country code, like IL, not {cfg.llm.home_country!r}")
-    if cfg.tts.provider not in ("openai", "deepgram", "cartesia"):
-        problems.append(f"[tts] provider must be openai, deepgram or cartesia, not {cfg.tts.provider!r}")
+    if cfg.tts.provider not in ("openai", "deepgram", "cartesia", "piper"):
+        problems.append(f"[tts] provider must be openai, deepgram, cartesia or piper, not {cfg.tts.provider!r}")
+    elif cfg.tts.provider == "piper" and not re.fullmatch(
+        r"[a-z]{2,3}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high)", cfg.tts.piper_voice
+    ):
+        problems.append(
+            f"[tts] piper_voice must be a Piper voice's name, like {LOCAL_VOICE}, not {cfg.tts.piper_voice!r}"
+        )
     elif cfg.tts.provider == "cartesia" and not cfg.tts.model.startswith("sonic"):
         problems.append(f"[tts] model must be a Cartesia model (sonic-...), not {cfg.tts.model!r}")
     elif cfg.tts.provider == "cartesia" and not cfg.tts.cartesia_voice:

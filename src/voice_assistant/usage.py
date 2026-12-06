@@ -36,6 +36,7 @@ from .events import person_key
 LLM, STT, TTS = "llm", "stt", "tts"
 VOICE, TELEGRAM, WEB, ERRAND, SKILL, BACKGROUND = "voice", "telegram", "web", "errand", "skill", "background"
 PRICES = Path(__file__).with_name("prices.toml")
+LOCAL_SERVICE = "Local model"
 KEEP_DAYS = 400  # a little over a year: this month against the same one last year
 COLUMNS = ("input", "output", "reasoning", "cached", "searches", "seconds", "characters")
 TOKENS_PER_CHAR = 0.25  # a cut-off call's estimate, until a model's reported calls have shown its own
@@ -164,7 +165,10 @@ class Prices:
     checked: str = "?"
 
     def of(self, row: dict) -> float | None:
-        """What a row's use cost, in dollars; None if its model or voice has no price (not free: not known)."""
+        """What a row's use cost, in dollars; None if its model or voice has no price (not free: not known). A model
+        at home ([llm] local_model) is free."""
+        if row.get("service") == LOCAL_SERVICE:
+            return 0.0
         if row["kind"] == LLM:
             p = self.models.get(row["model"])
             if not p:

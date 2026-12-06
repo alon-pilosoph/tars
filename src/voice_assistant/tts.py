@@ -1,19 +1,24 @@
-"""Text to speech: OpenAI's voices over HTTP, or Deepgram's and Cartesia's over websockets kept warm."""
+"""Text to speech: OpenAI's voices over HTTP, Deepgram's and Cartesia's over websockets kept warm, or Piper's on this
+machine."""
 
 import base64
 import json
+import math
 import queue
+import re
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlencode
 
+import numpy as np
 from openai import OpenAI, Timeout
 
 from . import usage
-from .config import TTSConfig
+from .config import ConfigError, TTSConfig
 from .errors import ServiceError, said, status_of
 from .stt import deepgram_connect
 
@@ -61,6 +66,91 @@ class OpenAISpeech:
             **self._extra,
         ) as response:
             yield from response.iter_bytes(4096)
+
+
+class PiperSpeech:
+    """Piper's voices on this machine ([tts] provider = "piper"): no key, and a sentence's audio about twenty times
+    faster than it plays, on a laptop. The voice is downloaded into `folder` the first time, then loaded once, at
+    startup. Piper yields a sentence at a time, so a long reply starts as soon as its first sentence is ready."""
+
+    # The Atom's firmware plays 24 kHz whatever it's told.
+    sample_rate = 24_000
+
+    def __init__(self, cfg: TTSConfig, folder: Path, load: Callable[[Path], object] | None = None):
+        self._voice = (load or _piper)(piper_voice(cfg.piper_voice, folder))
+        self._rate = self._voice.config.sample_rate
+
+    def warm(self) -> None:
+        pass  # nothing to connect to
+
+    def stream(self, text: str) -> Iterator[bytes]:
+        try:
+            for chunk in self._voice.synthesize(text):
+                yield self._to_24k(np.frombuffer(chunk.audio_int16_bytes, np.int16))
+        except Exception as e:
+            raise ServiceError(f"Piper failed: {e}") from e
+
+    def _to_24k(self, sentence: np.ndarray) -> bytes:
+        """A whole sentence at a time (each starts and ends in silence), with SciPy's compiled resampler."""
+        if self._rate == self.sample_rate:
+            return sentence.tobytes()
+        from scipy.signal import resample_poly
+
+        divisor = math.gcd(self._rate, self.sample_rate)
+        out = resample_poly(sentence.astype(np.float32), self.sample_rate // divisor, self._rate // divisor)
+        return np.clip(np.round(out), -32768, 32767).astype(np.int16).tobytes()
+
+
+PIPER_VOICES = "https://huggingface.co/rhasspy/piper-voices"
+PIPER_FOLDER = "models/piper"
+PIPER_VOICE = re.compile(
+    r"(?P<family>[a-z]{2,3})_(?P<region>[A-Z]{2})-(?P<name>[a-z0-9_]+)-(?P<quality>x_low|low|medium|high)"
+)
+PIPER_DOWNLOAD_S = 30.0
+
+
+def piper_voice(name: str, folder: Path, http=None) -> Path:
+    """The voice's model file in `folder`, downloaded from Piper's voices on Hugging Face if it isn't there yet. A
+    download that fails is a ConfigError saying what to do, never a half-written file."""
+    path = folder / f"{name}.onnx"
+    files = (path, path.with_suffix(".onnx.json"))
+    if all(f.exists() for f in files):
+        return path
+    import httpx
+
+    v = PIPER_VOICE.fullmatch(name)
+    if v is None:
+        raise ConfigError(f"[tts] piper_voice {name!r} isn't a Piper voice's name, like en_US-joe-medium")
+    where = f"{PIPER_VOICES}/resolve/main/{v['family']}/{v['family']}_{v['region']}/{v['name']}/{v['quality']}/{name}"
+    folder.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading the voice {name} to {folder}...", flush=True)
+    client = http or httpx.Client(timeout=PIPER_DOWNLOAD_S, follow_redirects=True)
+    try:
+        for file in files:
+            partial = file.with_suffix(file.suffix + ".part")
+            with client.stream("GET", f"{where}{''.join(file.suffixes)}") as response:
+                if response.status_code == 404:
+                    raise ConfigError(f"[tts] piper_voice: there's no Piper voice {name} (the list: {PIPER_VOICES})")
+                response.raise_for_status()
+                with partial.open("wb") as out:
+                    for block in response.iter_bytes():
+                        out.write(block)
+            partial.replace(file)
+    except httpx.HTTPError as e:
+        raise ConfigError(
+            f"Couldn't download the voice {name} ({type(e).__name__}): check the network, or put {path.name} and "
+            f"{path.name}.json from {PIPER_VOICES} in {folder}"
+        ) from None
+    finally:
+        if http is None:
+            client.close()
+    return path
+
+
+def _piper(path: Path):
+    from piper_tts import PiperVoice
+
+    return PiperVoice.load(path)
 
 
 class WarmSockets:

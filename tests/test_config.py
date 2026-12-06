@@ -255,3 +255,57 @@ def test_a_chat_only_home_isnt_told_about_keys_only_the_voice_uses():
     assert any("voice speaks" in n for n in aloud) and any("Qwen doesn't run" in n for n in aloud)
     quick = dataclasses.replace(chat_only, telegram=dataclasses.replace(cfg.telegram, brain="quick"))
     assert any("Qwen doesn't run" in n for n in with_keys(quick, {"OPENAI_API_KEY"})[1])  # Qwen answers chats then
+
+
+LOCAL = '[stt]\nprovider = "local"\n[tts]\nprovider = "piper"\n[llm]\nlocal_model = "qwen3:4b"'
+
+
+def test_everything_on_this_machine_runs_with_no_keys_at_all(tmp_path):
+    local = config(tmp_path, LOCAL)
+    cfg, notes = with_keys(local, set())
+    assert (cfg.stt.provider, cfg.tts.provider, cfg.llm.local_model) == ("local", "piper", "qwen3:4b")
+    assert not cfg.llm.web_search and notes == [
+        "no OPENAI_API_KEY: the local model answers everything, with no web search, thinking model or backup"
+    ]
+
+
+def test_a_local_model_is_kept_alongside_the_cloud_and_needs_no_key_of_its_own(tmp_path):
+    cfg, notes = with_keys(config(tmp_path, '[llm]\nlocal_model = "qwen3:4b"'), {"OPENAI_API_KEY"})
+    assert cfg.llm.local_model == "qwen3:4b" and not any("Local" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    "setup, says",
+    [
+        ('[stt]\nprovider = "local"\n[llm]\nlocal_model = "q"', "Hearing and speaking need"),  # the voice is a cloud's
+        ('[stt]\nprovider = "local"\n[tts]\nprovider = "piper"', "a model on this machine"),  # and the brain
+    ],
+)
+def test_without_keys_each_stage_that_isnt_local_stops_at_startup(tmp_path, setup, says):
+    with pytest.raises(ConfigError, match=says):
+        with_keys(config(tmp_path, setup), set())
+
+
+def test_hearing_here_and_cartesia_speaking_needs_neither_openai_nor_deepgram(tmp_path):
+    setup = '[stt]\nprovider = "local"\n' + CARTESIA + '\n[llm]\nlocal_model = "q"'
+    cfg, _ = with_keys(config(tmp_path, setup), {"CARTESIA_API_KEY"})
+    assert (cfg.stt.provider, cfg.tts.provider) == ("local", "cartesia")
+
+
+@pytest.mark.parametrize(
+    "setting, says",
+    [
+        ('[tts]\nprovider = "piper"\npiper_voice = "ryan"', "piper_voice"),
+        ('[llm]\nlocal_model = "q"\nlocal_url = "localhost:11434"', "local_url"),
+    ],
+)
+def test_a_local_setting_that_cant_work_is_named(tmp_path, setting, says):
+    with pytest.raises(ConfigError, match=re.escape(says)):
+        config(tmp_path, setting)
+
+
+def test_a_speech_to_text_server_at_home_needs_an_address(tmp_path):
+    with pytest.raises(ConfigError, match=re.escape("[stt] local_url")):
+        config(tmp_path, '[stt]\nprovider = "local"\nlocal_url = "192.168.1.20:8101"')
+    cfg = config(tmp_path, '[stt]\nprovider = "local"\nlocal_url = "http://192.168.1.20:8101/v1"')
+    assert with_keys(cfg, {"OPENAI_API_KEY"})[0].stt.local_url == "http://192.168.1.20:8101/v1"

@@ -18,6 +18,9 @@ script.
 | [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM) | CC BY 4.0 | speaker ID; downloaded |
 | [WeSep](https://github.com/wenet-e2e/wesep) (BSRNN + ECAPA, pretrained on VoxCeleb) and [WeSpeaker](https://github.com/wenet-e2e/wespeaker) | Apache 2.0 | `[extract]`'s server, an enrolled voice taken out of the TV; installed apart, never in this repo |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) (library; its pretrained models are CC BY-NC-SA 4.0) | Apache 2.0 | only for pretrained names like "hey_jarvis" |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [CTranslate2](https://github.com/OpenNMT/CTranslate2), with [Whisper](https://github.com/openai/whisper)'s English models | MIT | speech to text at home (`[stt] provider = "local"`); the optional extra `local`, the model downloaded on first use |
+| [Piper](https://github.com/OHF-Voice/piper1-gpl) (`piper-tts`, with espeak-ng) | GPL-3.0 | the voice at home (`[tts] provider = "piper"`); the optional extra `local`, never in this repo. TARS's own code stays MIT; an install with Piper in it is also under Piper's GPL-3.0 |
+| [Piper's voice joe (medium)](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/joe/medium) | CC0 (its dataset, and the rdh voice it was fine-tuned from) | the default voice at home (`[tts] piper_voice`); downloaded on first use. Another voice is under its own model card's terms |
 
 ## Data TARS looks up
 

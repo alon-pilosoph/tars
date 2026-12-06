@@ -198,3 +198,60 @@ def test_the_event_log_tars_runs_with_caps_near_misses_as_config_says(tmp_path):
         log.add_near_miss(np.zeros(1600, dtype=np.int16), 0.1 * i, ts=1_800_000_000.0 + 60 * i)
     kept = log.store.row("SELECT COUNT(*) AS n FROM events WHERE audio IS NOT NULL")["n"]
     assert kept == 2
+
+
+def test_everything_at_home_is_built_with_an_empty_env_and_speaks_at_every_body_s_rate(tmp_path, monkeypatch):
+    from voice_assistant import stt, tts
+
+    (tmp_path / ".env").write_text("")
+    (tmp_path / "config.toml").write_text(
+        '[stt]\nprovider = "local"\n[tts]\nprovider = "piper"\n[llm]\nlocal_model = "qwen3:4b-instruct"\n'
+        'local_url = "http://192.168.1.20:11434/v1"\ncerebras_model = ""'
+    )
+    voices = tmp_path / tts.PIPER_FOLDER
+    voices.mkdir(parents=True)
+    for name in ("en_US-joe-medium.onnx", "en_US-joe-medium.onnx.json"):
+        (voices / name).write_bytes(b"")
+    piper = type("Voice", (), {"config": type("C", (), {"sample_rate": 22050})})()
+    monkeypatch.setattr(tts, "_piper", lambda path: piper)
+    monkeypatch.setattr(stt, "_whisper", lambda name: object())
+    monkeypatch.setattr(stt, "_models", {})
+    cfg = load_config(tmp_path / "config.toml")
+
+    transcriber, brain, voice = wiring.make_pipeline(cfg, tmp_path)
+    assert isinstance(transcriber, stt.LocalTranscriber) and voice.sample_rate == 24000  # as a body plays it
+    (home,) = brain._quick
+    assert home.at_home and home.model == "qwen3:4b-instruct" and str(home.client.base_url).startswith("http://192.")
+    assert brain._client is None  # nothing in the cloud to hand over to
+    assert isinstance(wiring.make_recording_transcriber(cfg, tmp_path / ".env", None), stt.LocalTranscriber)
+
+
+def test_the_phrases_already_made_keep_their_folder_unless_the_voice_is_piper_s(tmp_path):
+    import hashlib
+    import json
+
+    from voice_assistant.config import TTSConfig
+
+    cfg = load_config(REPO_CONFIG, local=False)
+    before = {k: v for k, v in dataclasses.asdict(cfg.tts).items() if k != "piper_voice"}  # as main hashed them
+    old = hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()[:12]
+    assert wiring.phrase_folder(cfg, tmp_path).name == old
+    piper = dataclasses.replace(cfg, tts=TTSConfig(provider="piper"))
+    other = dataclasses.replace(cfg, tts=TTSConfig(provider="piper", piper_voice="en_US-bryce-medium"))
+    assert wiring.phrase_folder(piper, tmp_path) != wiring.phrase_folder(other, tmp_path)
+
+
+def test_hearing_on_another_machine_at_home_goes_to_its_server_for_requests_and_voice_messages(tmp_path):
+    from voice_assistant import stt
+    from voice_assistant.config import STTConfig
+
+    cfg = dataclasses.replace(
+        load_config(REPO_CONFIG, local=False),
+        stt=STTConfig(provider="local", local_url="http://192.168.1.20:8101/v1", local_model="small.en"),
+    )
+    spoken = wiring.home_transcriber(cfg)
+    assert isinstance(spoken, stt.OpenAITranscriber) and spoken._model == "small.en" and spoken._at_home
+    assert str(spoken._client.base_url).startswith("http://192.168.1.20:8101/v1")
+    message = wiring.make_recording_transcriber(cfg, tmp_path / ".env", None)
+    assert isinstance(message, stt.OpenAITranscriber) and message._client.timeout.read > spoken._client.timeout.read
+    assert wiring.home_transcriber(dataclasses.replace(cfg, stt=STTConfig(provider="local"))) is None
