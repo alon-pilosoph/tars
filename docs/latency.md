@@ -418,7 +418,7 @@ TARS's own voice ([when a service fails](#when-a-service-fails)). **Trade-off:**
 | `[stt] provider` | `"flux"` | `flux`: Deepgram's Flux transcribes while you talk and decides when you're done. `deepgram`: Nova-3 transcribes while you talk, and the local rules below decide. `openai`: the finished recording is sent after the local rules decide (slowest, one key fewer) |
 | `[llm] groq_model` | `""` | the quick brain on Groq, asked first with Cerebras as its hedge, when set and with a `GROQ_API_KEY` |
 | `[llm] cerebras_model` | `"qwen-3.8-27b"` | the quick brain, on Cerebras; empty, or no `CEREBRAS_API_KEY`: not used. Neither: OpenAI's `model` answers everything (~0.3 s slower) |
-| `[stt] deepgram_host`, `[tts] deepgram_host` | `"api.eu.deepgram.com"` | Deepgram's servers: the EU's, or `api.deepgram.com` for the US (from Israel, the voice's first audio ~0.2 s later) |
+| `[stt] deepgram_host`, `[tts] deepgram_host` | `"api.deepgram.com"` | Deepgram's servers: the US's, or `api.eu.deepgram.com` for the EU (from Israel, the EU's gave the voice's first audio ~0.2 s sooner) |
 | `[tts] provider`, `model`, `cartesia_voice` | `"cartesia"`, `"sonic-3.6"`, James's id | the voice; `deepgram` with a Flux or Aura-2 voice as the model; `openai` with `gpt-4o-mini-tts` takes delivery instructions but starts ~0.8 s later |
 | `[tts] effect` | `""` | `"tars"`: a speaker in a metal box, applied as the voice streams |
 | `[recorder] end_silence_s` | `0.8` | without Flux: silence that ends your turn |
