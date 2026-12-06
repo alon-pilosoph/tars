@@ -122,7 +122,7 @@ to end. When TARS wakes, it connects to Cerebras, OpenAI and the voice while you
 
 ### Running on the keys there are
 
-**Constraint:** TARS uses five services with a key each (Deepgram, Cartesia, Cerebras and OpenAI), and not
+**Constraint:** TARS uses up to five services with a key each (Deepgram, Cartesia, Groq, Cerebras and OpenAI), and not
 every household will have an account with each, or keep it paid. A missing key shouldn't mean a TARS that won't
 start, or one that fails on the first request.
 
@@ -135,6 +135,7 @@ the rest of the code only sees the setup that runs:
 | Deepgram | OpenAI transcribes once you've stopped (the local rules decide when). Cartesia still speaks; with `[tts] provider = "deepgram"`, OpenAI's voice speaks instead |
 | Cartesia | Deepgram's Flux voice Wes speaks, or OpenAI's without Deepgram |
 | OpenAI | Deepgram hears (Flux) and Cartesia speaks; Qwen answers everything itself, hard questions included, with no web search or speech-to-text backup; it's told it can't look things up, nor set reminders or send without its own tools (`quick_tools`), so asked to, it says so |
+| Any of them | Whatever is set to run on this machine needs no key: faster-whisper hears (`[stt] provider = "local"`, or a speech-to-text server at home with `local_url`), Piper speaks (`[tts] provider = "piper"`), and a model at home answers (`[llm] local_model`, on Ollama or any server that speaks OpenAI's chat completions). With all three, TARS runs with an empty `.env` ([running everything at home](local.md)) |
 
 Each change prints one line at startup ("no OPENAI_API_KEY: Qwen answers everything, with no web search, thinking
 model or backup"). TARS stops, naming the keys, only when hearing, thinking or speaking has no service left. `--check`
@@ -286,6 +287,11 @@ copied to an S3 bucket, and a request's audio leaves the machine after a month, 
     key, it gets the audio instead of Deepgram. It gets the reply text, to speak it, with `[tts] provider =
     "openai"`, with `provider = "deepgram"` and no Deepgram key, or with neither a Cartesia nor a Deepgram key.
     Without a Cartesia key but with Deepgram's, Deepgram gets the reply text instead.
+  - **None of them**, for a stage that runs at home: with `[stt] provider = "local"` the audio stays on the machine
+    (or, with `[stt] local_url`, goes only to that server at home), with `[tts] provider = "piper"` so does the reply
+    text, and with `[llm] local_model` the conversation goes only to
+    the server at `local_url`. With all three and no OpenAI key, a turn leaves the house only if a skill, a feed or an
+    errand fetches something for it ([running everything at home](local.md)).
 - **With `[home] commands_on_pi`,** a request that's exactly a house command, as speech to text wrote it, goes to no
   model: it's done through Home Assistant on the home network and answered from a line made ahead. Its words and the
   reply join the conversation, so the models get them as text with the next request in that conversation that goes to

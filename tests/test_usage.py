@@ -209,6 +209,14 @@ def test_what_has_no_price_is_not_priced_rather_than_free():
     assert PRICES.of(row(TTS, "alloy", characters=10)) is None
 
 
+def test_a_model_at_home_is_free_whatever_it_s_called():
+    from voice_assistant.config import QUICK_PROVIDERS
+
+    local = next(provider.name for provider in QUICK_PROVIDERS if not provider.key_name)
+    assert local == usage.LOCAL_SERVICE
+    assert PRICES.of({**row(LLM, "qwen3:4b", input=10_000, output=500), "service": local}) == 0.0
+
+
 def test_the_month_adds_up_by_service_and_by_person(meter):
     with usage.turn("Alon", usage.TELEGRAM):
         usage.llm("openai", "gpt-6-luna", input=2_000_000, output=0)

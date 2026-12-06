@@ -4,6 +4,7 @@
     uv run python tools/capability_bench.py --runs 2     # a quicker look
     uv run python tools/capability_bench.py --brain claude --model claude-haiku-5-5    # another quick model
     uv run python tools/capability_bench.py --brain openai --model gpt-6-luna
+    uv run python tools/capability_bench.py --brain local --model qwen3:4b-instruct-2507-q8_0   # at [llm] local_url
 
 Qwen on Cerebras (or Groq, with --brain groq), with its own tools (quick_tools on, whatever config.toml says), hears
 each request with no conversation before it, and each answer is sorted by what it did: set, cancelled or snoozed a
@@ -272,17 +273,19 @@ class _Tiers:
             yield chunk
 
 
-BRAINS = ("cerebras", "groq", "openai", "responses", "claude")
+BRAINS = ("cerebras", "groq", "local", "openai", "responses", "claude")
 
 
-PROVIDERS = {provider.name.lower(): provider for provider in QUICK_PROVIDERS}
+# By its first word: "local" is the model at home ([llm] local_model, at local_url or --url).
+PROVIDERS = {provider.name.lower().split()[0]: provider for provider in QUICK_PROVIDERS}
 
 
-def quick_client_for(brain: str):
-    """(the quick model's client, the brain class that uses it). Keys come from .env, as TARS's do."""
+def quick_client_for(brain: str, url: str = ""):
+    """(the quick model's client, the brain class that uses it). Keys come from .env, as TARS's do; `url`: the local
+    model's server."""
     env = REPO / ".env"
     if brain in PROVIDERS:
-        return make_quick_client(env, PROVIDERS[brain]), QuickChat
+        return make_quick_client(env, PROVIDERS[brain], url), QuickChat
     if brain == "openai":
         return make_openai_client(env), QuickChat  # Chat Completions, as Cerebras's API is
     if brain == "responses":
@@ -342,9 +345,10 @@ def main() -> None:
         "--brain",
         choices=BRAINS,
         default="cerebras",
-        help="where the quick model runs: cerebras (default), groq, openai (Chat Completions), responses (OpenAI's "
-        "Responses API: Luna with reasoning) or claude",
+        help="where the quick model runs: cerebras (default), groq, local (a server at home, free), openai (Chat "
+        "Completions), responses (OpenAI's Responses API: Luna with reasoning) or claude",
     )
+    parser.add_argument("--url", help="the local model's server, instead of [llm] local_url (with --brain local)")
     parser.add_argument(
         "--model", help="the quick model, instead of [llm] cerebras_model or groq_model (e.g. claude-haiku-5-5)"
     )
@@ -380,7 +384,7 @@ def main() -> None:
             case.want, case.check = LOOK_UP, None
         if args.no_ponder and case.want == PONDER:
             case.want = ANSWER
-    client, brain_class = quick_client_for(args.brain)
+    client, brain_class = quick_client_for(args.brain, args.url or cfg.llm.local_url)
     folder = Path(tempfile.mkdtemp(prefix="tars-bench-"))
     reminders = Reminders(EventLog(folder / "events").store)
     SEEDED["pasta"] = reminders.add(NewReminder(TIMER, "pasta", due=time.time() + 600), WEB)
@@ -395,7 +399,7 @@ def main() -> None:
         brain = brain_class(
             openai_side or handed_over_client(),
             llm,
-            [QuickService(args.brain, quick, model, cap)],
+            [QuickService(args.brain, quick, model, cap, at_home=args.brain == "local")],
             reminders=tools,
         )
         if args.brain == "openai" and cfg.llm.service_tier:

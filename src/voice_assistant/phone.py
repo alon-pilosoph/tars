@@ -677,6 +677,7 @@ def main() -> None:
         ask_to_unlock()  # again: what was waiting went with the last run
     env, t = root / ".env", cfg.tts
     kind = f"{t.provider}|{t.model}|{t.voice}|{t.cartesia_voice}|{t.instructions}|{t.effect}"
+    kind += f"|{t.piper_voice}" * (t.provider == "piper")  # and only then: the other voices' lines stay as they are
 
     def voice():
         return make_voice(with_keys(cfg, env_keys(env))[0], env)

@@ -146,13 +146,19 @@ def keys(cfg: Config, env: Path) -> Result:
     try:
         _, notes = with_keys(cfg, have)
     except ConfigError as e:
-        return Result("API keys", FAIL, str(e.code), f"put them in {env} (see .env.example)")
+        return Result(
+            "API keys",
+            FAIL,
+            str(e.code),
+            f"put them in {env} (see .env.example); or none, with everything at home: docs/local.md, its settings "
+            f"in {env.with_name('config.local.toml')}",
+        )
     shared = [f"other users can read {env.name}"] if readable_by_others(env) else []
     if notes or shared:
-        fix = [f"for all of config.toml's setup, put the keys in {env}"] if notes else []
+        fix = [f"optional: the keys these lines name, in {env}, turn on what they say is off"] if notes else []
         fix += [f"chmod 600 {env}"] if shared else []
         return Result("API keys", WARN, "; ".join(notes + shared), "; ".join(fix))
-    used = [OPENAI_KEY, DEEPGRAM_KEY, CARTESIA_KEY, *(provider.key_name for provider in QUICK_PROVIDERS)]
+    used = [OPENAI_KEY, DEEPGRAM_KEY, CARTESIA_KEY, *(p.key_name for p in QUICK_PROVIDERS if p.key_name)]
     return Result("API keys", OK, ", ".join(name for name in used if name in have))
 
 
@@ -275,6 +281,123 @@ def service_error(name: str, e: Exception) -> Result:
     return Result(name, FAIL, what, "check the network, and the service's status page")
 
 
+def home_stt_problem(cfg: Config) -> str:
+    """Why [stt] local_url's server didn't write down half a second of silence; empty if it did."""
+    from . import wiring
+
+    try:
+        session = wiring.home_transcriber(cfg).session()
+        session.feed(bytes(16000))
+        session.transcript()
+        return ""
+    except Exception as e:  # noqa: BLE001 - what went wrong is the result
+        return said(e)
+
+
+def whisper_cached(model: str) -> bool:
+    """Whether faster-whisper's `model` is on this machine already (a name in Hugging Face's cache, or a folder)."""
+    from faster_whisper.utils import download_model
+
+    try:
+        download_model(model, local_files_only=True)
+        return True
+    except Exception:  # noqa: BLE001 - not in the cache, whatever the library calls it
+        return False
+
+
+WHISPER_SIZES = {"tiny.en": "75 MB", "base.en": "145 MB", "small.en": "485 MB", "medium.en": "1.5 GB"}
+
+
+def local_parts(cfg: Config, root: Path, cached: Callable[[str], bool], ask: bool = False) -> Result:
+    """What runs at home, and whether its models are here yet or come with the first start (a download that needs the
+    network then). With `ask` (--check), a speech-to-text server at home ([stt] local_url) is sent half a second of
+    silence, to see that it answers."""
+    from .tts import PIPER_FOLDER
+
+    parts, coming = [], []
+    if cfg.stt.provider == "local" and cfg.stt.local_url:
+        parts.append(f"speech to text at {cfg.stt.local_url} ({cfg.stt.local_model})")
+        if ask and (problem := home_stt_problem(cfg)):
+            return Result(
+                "On this machine",
+                FAIL,
+                f"nothing transcribing at {cfg.stt.local_url} ([stt] local_url): {problem}",
+                "start the server (whisper.cpp: whisper-server --host 0.0.0.0 --inference-path "
+                "/v1/audio/transcriptions, docs/local.md)",
+            )
+    elif cfg.stt.provider == "local":
+        parts.append(f"faster-whisper {cfg.stt.local_model}")
+        size = WHISPER_SIZES.get(cfg.stt.local_model)
+        about = f" (about {size})" if size else ""
+        coming += [f"faster-whisper's {cfg.stt.local_model}{about}"] * (not cached(cfg.stt.local_model))
+    if cfg.tts.provider == "piper":
+        parts.append(f"Piper {cfg.tts.piper_voice}")
+        voice = root / PIPER_FOLDER / f"{cfg.tts.piper_voice}.onnx"
+        coming += [f"the voice {cfg.tts.piper_voice} (about 60 MB)"] * (not voice.exists())
+    if coming:
+        return Result("On this machine", OK, f"{', '.join(parts)}; downloaded on first use: {', '.join(coming)}")
+    return Result("On this machine", OK, ", ".join(parts))
+
+
+LOCAL_CHECK_S = 5.0
+
+
+SLOW_FOR_A_VOICE_S = 3.0
+
+
+def local_server(client, url: str, model: str, answer_timeout: float = 60.0, ask: bool = False) -> Result:
+    """The model at home: its server answers and lists the model, and with `ask` (--check, not the Status page, which
+    asks every minute while it's open), says one word, timed: loading the model counted, since a model that has to
+    load before a quiet spell's first answer is slow for a voice. Asking costs the server what it kept of TARS's last
+    request, and waits behind a turn being answered, so the Status page only looks at the list. llama.cpp's server
+    lists its model file's name and answers to any, so a model it doesn't list is a warning, not a failure."""
+    ids = [m.id for m in client.models.list()]
+    if model not in ids:
+        return Result(
+            "Local model",
+            WARN,
+            f"{url} answers, but lists {', '.join(ids[:4]) or 'no models'}, not {model}",
+            f"ollama pull {model}, or set [llm] local_model to one it lists (llama.cpp's server answers to any name)",
+        )
+    if not ask:
+        return Result("Local model", OK, f"{url} serves {model}")
+    t = time.perf_counter()
+    try:
+        client.with_options(timeout=answer_timeout).chat.completions.create(
+            model=model, messages=[{"role": "user", "content": "Say OK."}], max_tokens=1, max_completion_tokens=1
+        )
+    except Exception as e:  # noqa: BLE001 - it listed the model, so it's there: too slow, or the model won't load
+        return Result(
+            "Local model",
+            WARN,
+            f"{url} lists {model}, but asked for one word: {said(e)}",
+            "check the server's log; a model too big for its memory, or a CPU too slow, won't answer in time "
+            "(docs/local.md#where-to-run-it)",
+        )
+    took = time.perf_counter() - t
+    if took > SLOW_FOR_A_VOICE_S:
+        return Result(
+            "Local model",
+            WARN,
+            f"{model} took {took:.1f} s for one word at {url}",
+            "a first answer includes loading the model: run --check again; if it's still slow, run the model on a "
+            "machine with a GPU or Apple silicon (docs/local.md#where-to-run-it)",
+        )
+    return Result("Local model", OK, f"{model} answered in {took:.1f} s at {url}")
+
+
+def local_server_error(url: str, model: str, e: Exception) -> Result:
+    """The model at home failing --check: nothing answering at its address, or not serving the model."""
+    if isinstance(e, ValueError):  # has_model's: it answers, without the model
+        return Result("Local model", FAIL, str(e), f"ollama pull {model} (or load it in the server at {url})")
+    return Result(
+        "Local model",
+        FAIL,
+        f"nothing answering at {url} ([llm] local_url): {said(e)}",
+        f"start the server (Ollama: open the app, or ollama serve), then ollama pull {model}",
+    )
+
+
 def has_model(models: Iterable, wanted: str) -> str:
     ids = [m.id for m in models]
     if wanted not in ids:
@@ -340,23 +463,32 @@ def unit_exec_start(unit: str) -> str:
         return ""
 
 
-def web(get: Callable[[str], int], port: int = WEB_PORT, cfg: Config | None = None) -> Result | list[Result]:
-    """Whether the web UI answers, and, with `cfg`, whether it asks anyone to sign in ([web] sign_in)."""
+def web(
+    get: Callable[[str], int], port: int = WEB_PORT, cfg: Config | None = None, installed: bool | None = None
+) -> Result | list[Result]:
+    """Whether the web UI answers, and, with `cfg`, whether it asks anyone to sign in ([web] sign_in). `installed`:
+    whether it runs as a service here (deploy/install-pi.sh's): one that isn't answering is something to look at; on a
+    machine where nobody set it up, it's only not running, and whether it asks for a sign-in doesn't matter yet."""
+    installed = WEB_UNIT.exists() if installed is None else installed
     https = bool(cfg and cfg.web.tls_cert)
     try:
         status = get(f"{'https' if https else 'http'}://127.0.0.1:{port}/api/status")
     except Exception:  # noqa: BLE001 - refused, timed out, not HTTP: not running, as far as TARS can tell
         status = None
+    running = status in (200, 401)  # 401: it's running, and asks for a session
     if cfg is not None:
-        return [web(lambda url: status, port), sign_in(cfg, https)]
-    if status not in (200, 401):  # 401: it's running, and asks for a session
-        return Result(
-            "Web UI",
-            WARN,
-            f"not answering on port {port}",
-            "systemctl --user start voice-assistant-web on the Pi, or voice-assistant --web",
-        )
-    return Result("Web UI", OK, f"running on port {port}")
+        here = web(lambda url: status, port, installed=installed)
+        return [here, sign_in(cfg, https)] if running or installed else [here]
+    if running:
+        return Result("Web UI", OK, f"running on port {port}")
+    if not installed:
+        return Result("Web UI", SKIP, f"not running (voice-assistant --web serves it on port {port})")
+    return Result(
+        "Web UI",
+        WARN,
+        f"not answering on port {port}",
+        "systemctl --user start voice-assistant-web, or voice-assistant --web",
+    )
 
 
 def sign_in(cfg: Config, https: bool) -> Result:
@@ -983,7 +1115,7 @@ def with_keys_there(cfg: Config, env: Path) -> tuple[Config, set[str], bool]:
         return cfg, have, False
 
 
-def service_checks(cfg: Config, root: Path) -> ServiceChecks:
+def service_checks(cfg: Config, root: Path, ask_home_model: bool = False) -> ServiceChecks:
     """The cloud services TARS uses, and Home Assistant, each asked with its own key: --check runs them, and so does
     the web UI's Status page. A service TARS doesn't use, as config.toml and .env set it up, is a SKIP."""
     import httpx
@@ -1008,16 +1140,23 @@ def service_checks(cfg: Config, root: Path) -> ServiceChecks:
     def quick(provider: QuickProvider):
         model = getattr(cfg.llm, provider.setting)
         if not model:
-            why = f"no {provider.key_name}" if provider.key_name not in have else f"[llm] {provider.setting} is empty"
+            missing = provider.key_name and provider.key_name not in have
+            why = f"no {provider.key_name}" if missing else f"[llm] {provider.setting} is empty"
             return Result(provider.name, SKIP, f"not used ({why})")
         try:
-            client = wiring.make_quick_client(env, provider)
+            client = wiring.make_quick_client(env, provider, cfg.llm.local_url)
+            if not provider.key_name:
+                return local_server(
+                    client.with_options(timeout=LOCAL_CHECK_S), cfg.llm.local_url, model, ask=ask_home_model
+                )
             return timed(provider.name, lambda: has_model(client.models.list(), model))
         except Exception as e:  # noqa: BLE001
+            if not provider.key_name:
+                return local_server_error(cfg.llm.local_url, model, e)
             return service_error(provider.name, e)
 
     def deepgram():
-        if cfg.stt.provider == "openai" and cfg.tts.provider != "deepgram":
+        if cfg.stt.provider not in ("deepgram", "flux") and cfg.tts.provider != "deepgram":
             return Result("Deepgram", SKIP, "not used")
         key = wiring.api_key(env, DEEPGRAM_KEY)
         t = time.perf_counter()
@@ -1058,11 +1197,23 @@ def service_checks(cfg: Config, root: Path) -> ServiceChecks:
         token = env_value(env, TOKEN_KEY)
         return home_assistant(cfg, token, lambda: hass_ping(token or ""))
 
+    def on_this_machine():
+        import importlib.util
+
+        hears_here = cfg.stt.provider == "local" and not cfg.stt.local_url
+        wanted = {"faster_whisper": hears_here, "piper_tts": cfg.tts.provider == "piper"}
+        if not any(wanted.values()) and not cfg.stt.local_url:
+            return Result("On this machine", SKIP, "not used")
+        if missing := [name for name, used in wanted.items() if used and importlib.util.find_spec(name) is None]:
+            return Result("On this machine", FAIL, f"{', '.join(missing)} not installed", "uv sync --all-extras")
+        return local_parts(cfg, root, whisper_cached, ask_home_model)
+
     keyed: list[tuple[str, Check]] = [
         ("OpenAI", openai),
         *((provider.name, lambda provider=provider: quick(provider)) for provider in QUICK_PROVIDERS),
         ("Deepgram", deepgram),
         ("Cartesia", cartesia),
+        ("On this machine", on_this_machine),
     ]
     return ServiceChecks(
         keyed if have_keys else [],
@@ -1145,7 +1296,7 @@ def check_all(cfg: Config, root: Path, silent: bool = False) -> int:
         context.tv_agent = functools.partial(make_tv_agent, cfg, env, context.announce)
         return build(cfg.home, context)
 
-    services = service_checks(asked, root)
+    services = service_checks(asked, root, ask_home_model=True)
     hass_check = functools.cache(services.home_assistant)  # asked once: the house's devices want to know too
     secret = functools.partial(env_value, env)
 

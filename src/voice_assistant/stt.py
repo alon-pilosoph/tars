@@ -1,5 +1,5 @@
 """Speech to text: streamed to Deepgram while you talk, with OpenAI transcribing the same recording if that fails.
-With Flux, Deepgram also decides when you've finished talking.
+With Flux, Deepgram also decides when you've finished talking. Or on this machine, with faster-whisper.
 
 A session starts when TARS starts listening, before anyone speaks, so a streaming service can connect ahead. It's fed
 the audio as it's recorded, asked for the words so far (at a pause, and at the end), and closed.
@@ -120,21 +120,107 @@ class BufferedSession:
 
 
 class OpenAITranscriber:
-    def __init__(self, client: OpenAI, cfg: STTConfig):
+    """OpenAI's speech to text, or (`at_home`) any server at home that speaks its API ([stt] local_url: whisper.cpp's
+    server, for one), with [stt] local_model, unmetered."""
+
+    def __init__(self, client: OpenAI, cfg: STTConfig, at_home: bool = False):
         self._client = client
         self._cfg = cfg
+        self._model, self._at_home = (cfg.local_model, True) if at_home else (cfg.model, False)
 
     def session(self, expect: tuple[str, ...] = ()) -> Session:
         return BufferedSession(self._transcribe)
 
     def _transcribe(self, pcm: bytes) -> str:
         result = self._client.audio.transcriptions.create(
-            model=self._cfg.model,
+            model=self._model,
             file=("speech.wav", wav_bytes(pcm), "audio/wav"),
             language=self._cfg.language or None,
         )
-        usage.stt("openai", self._cfg.model, audio_seconds(len(pcm)))
+        if not self._at_home:
+            usage.stt("openai", self._model, audio_seconds(len(pcm)))
         return result.text.strip()
+
+
+# Whisper writes "You" or "Thank you" over a cough, the TV or a hum: a segment it rates likelier silence is dropped.
+NO_SPEECH = 0.6
+
+
+class LocalTranscriber:
+    """faster-whisper on this machine ([stt] provider = "local"): no key and nothing sent anywhere. The recording is
+    written down once you've stopped, like OpenAI's. The model is downloaded the first time, then loaded once per
+    process and shared (`preload`: from the start, in the background, so the first request doesn't wait for it)."""
+
+    def __init__(self, cfg: STTConfig, load: Callable[[str], object] | None = None, preload: bool = True):
+        self._cfg = cfg
+        self._load = load or _whisper
+        if preload:
+            threading.Thread(target=self._quiet_load, daemon=True, name="whisper-load").start()
+
+    def session(self, expect: tuple[str, ...] = ()) -> Session:
+        """`expect`: the household's words and the choices just offered, given to Whisper as hotwords."""
+        return BufferedSession(lambda pcm: self._transcribe(pcm, expect))
+
+    def _quiet_load(self) -> None:
+        try:
+            self._loaded()
+        except Exception as e:  # noqa: BLE001 - said once here; the request that needs it says it again, briefly
+            print(f"(faster-whisper's {self._cfg.local_model} didn't load: {said_briefly(e)})", flush=True)
+
+    def _loaded(self):
+        return _shared_model(self._cfg.local_model, self._load)
+
+    def _transcribe(self, pcm: bytes, expect: tuple[str, ...] = ()) -> str:
+        audio = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
+        if not audio.size:
+            return ""
+        try:
+            segments, _ = self._loaded().transcribe(
+                audio,
+                language=self._cfg.language or None,
+                beam_size=5,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                hotwords=" ".join(expect) or None,
+            )
+            heard = [s.text.strip() for s in segments if getattr(s, "no_speech_prob", 0.0) < NO_SPEECH]
+            return " ".join(heard).strip()
+        except Exception as e:
+            raise ServiceError(f"local speech to text failed: {said_briefly(e)}") from e
+
+
+_models: dict[str, object] = {}
+_models_lock = threading.Lock()
+
+
+def _shared_model(name: str, load: Callable[[str], object]):
+    """One copy of each faster-whisper model in the process, whoever asks: the voice, the house's commands and a
+    Telegram voice message share it (small.en is hundreds of MB, on a Pi)."""
+    with _models_lock:
+        if name not in _models:
+            _models[name] = load(name)
+        return _models[name]
+
+
+def said_briefly(e: Exception) -> str:
+    """An exception's message, on one line and short: a download's failure comes with a page of detail."""
+    text = " ".join(str(e).split()) or type(e).__name__
+    return text if len(text) <= 160 else f"{text[:157]}..."
+
+
+def _whisper(model: str):
+    """faster-whisper's `model` (a name, downloaded once into Hugging Face's cache, or a folder), on the CPU in int8:
+    the fastest there is on a Pi, and on a Mac within a few tens of milliseconds of anything else."""
+    import logging
+
+    import ctranslate2
+    from faster_whisper import WhisperModel
+
+    ctranslate2.set_log_level(logging.ERROR)
+    try:  # online first otherwise: a network that's down costs over a minute
+        return WhisperModel(model, device="cpu", compute_type="int8", local_files_only=True)
+    except Exception:  # noqa: BLE001 - not here yet, whatever the library calls that: downloaded once, now
+        return WhisperModel(model, device="cpu", compute_type="int8")
 
 
 class DeepgramTranscriber:

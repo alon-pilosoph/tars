@@ -6,8 +6,9 @@ limit, and the web UI shows who acknowledged it and how.
 
 Three rules shape the design: a reminder is **never said over a conversation**, "got it" is **understood, not
 matched** against a phrase list, and **times are computed by TARS, not the model**, so a misheard time is heard back
-at once. With `[reminders] enabled = false`, or in push-to-talk mode, there are none, and TARS says it can't set
-timers or reminders (`CANT_RULES` in `llm.py`) instead of pretending it did.
+at once. With `[reminders] enabled = false`, in push-to-talk mode (`--ptt`) or with typed questions (`--text`),
+there are none: TARS says it can't set timers or reminders (`CANT_RULES` in `llm.py`) instead of pretending it did.
+They need the wake-word loop, which is what says them when they're due.
 
 ## What it does
 
@@ -150,7 +151,7 @@ if they don't speak to TARS first.
 ## Settings
 
 In `config.toml`'s `[reminders]`: `enabled`, `repeat_every_min = 5`, `max_tries = 4`, `timer_ring_min = 15`,
-`ack_window_s = 6`. Push-to-talk and typed (`--text`) modes don't say reminders.
+`ack_window_s = 6`. Push-to-talk and typed (`--text`) modes can't set or say reminders.
 
 ## Not built yet
 

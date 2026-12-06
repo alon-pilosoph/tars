@@ -66,7 +66,9 @@ It runs on a Raspberry Pi 4 (or 5) with a USB speakerphone, or on a Mac while yo
   by a restart; never who may unlock, the keys or the models ([the LLM's tools](docs/architecture.md#the-llms-tools)).
 - **Updates itself**: what's merged is installed at a quiet moment, checked, and taken back if it fails; a change to
   the database or the system waits for a maintainer's tap ([updates](docs/deployment.md#updates)).
-- **Every paid service is optional** ([what runs instead](docs/architecture.md#running-on-the-keys-there-are)).
+- **Every paid service is optional** ([what runs instead](docs/architecture.md#running-on-the-keys-there-are)), and
+  with none at all, TARS hears, speaks and thinks at home: faster-whisper, Piper and a model on Ollama
+  ([running everything at home](docs/local.md)).
 - **Knows what it used and what that cost**, per service and per person (`--usage`, [usage](docs/usage.md)).
 - **A household web UI**: conversations, what TARS sent, wakes to review, reminders, voices, and a Status page:
   every part running, the services, the backup, the Pi ([web UI](docs/web-ui.md)). Its **Talk** page is TARS from a
@@ -125,7 +127,7 @@ Needs [uv](https://docs.astral.sh/uv/). On Linux (a Pi included), first `sudo ap
 
 ```bash
 git clone https://github.com/alon-pilosoph/tars.git && cd tars
-uv sync --all-extras                   # every extra: the voice, echo cancellation, Claude, Android TV, the IR blaster, S3 backup
+uv sync --all-extras                   # every extra: the voice, running at home, echo cancellation, Claude, Android TV, S3 backup
 cp .env.example .env                   # then your API keys: OpenAI, Deepgram, Cartesia, Cerebras, or some
 uv run voice-assistant --check         # keys, devices, models, services, voice and mic: what's wrong, what to do
 uv run voice-assistant --mic-test      # loudness, speech and wake-word meters; no API key needed
@@ -133,7 +135,8 @@ uv run voice-assistant                 # say "hey TARS", then ask something
 uv run voice-assistant --web           # in a second terminal: the web UI at http://127.0.0.1:8080
 ```
 
-No microphone or speaker? TARS also runs chat-only, on Telegram and the web UI, from a Docker image or with
+No API keys? Everything can run at home, with faster-whisper, Piper and a model on Ollama:
+[running everything at home](docs/local.md). No microphone or speaker? TARS also runs chat-only, on Telegram and the web UI, from a Docker image or with
 `uv sync` and no extras: [without a microphone](docs/deployment.md#without-a-microphone).
 
 Also `--ptt` (press Enter instead of the wake word), `--text` (type, hear answers) and `--list-devices`. On a Pi,
@@ -159,6 +162,7 @@ assistant, edit the system prompt.
 | [Training the models](training/README.md) | the training pipeline, from public data to the household's pair |
 | [Response time](docs/latency.md) | where the time goes, and the steps from 3.5 s |
 | [Choosing the quick model](docs/models.md) | the capability benchmark, every model tried, routers |
+| [Running everything at home](docs/local.md) | no keys: faster-whisper, Piper and a model on Ollama; which model, what's different |
 | [Evaluating whole conversations](docs/evals.md) | scenario evals: hand-offs followed through, corrections, failures, and what they found |
 | [How TARS fits together](docs/architecture.md) | the pipeline, failures, missing keys, privacy, the code map |
 | [Self-learning TARS](docs/self-learning.md) | what's kept, automatic labels, voices, retraining |
