@@ -55,7 +55,7 @@ output_device = "PowerConf"
 ```
 
 Set
-`[llm] home_city` and `home_country` to where the house is (Tel Aviv, IL in the repo), so "what's the weather?" is
+`[llm] home_city` and `home_country` to where the house is (empty in the repo), so "what's the weather?" is
 about home. Then:
 
 ```bash

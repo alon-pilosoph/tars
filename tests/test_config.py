@@ -304,6 +304,12 @@ def test_a_local_setting_that_cant_work_is_named(tmp_path, setting, says):
         config(tmp_path, setting)
 
 
+def test_the_shipped_config_says_nothing_about_any_one_household():
+    cfg = load_config(REPO_CONFIG, local=False)
+    assert (cfg.llm.home_city, cfg.llm.home_country) == ("", "")
+    assert cfg.stt.deepgram_host == cfg.tts.deepgram_host == "api.deepgram.com"
+
+
 def test_a_speech_to_text_server_at_home_needs_an_address(tmp_path):
     with pytest.raises(ConfigError, match=re.escape("[stt] local_url")):
         config(tmp_path, '[stt]\nprovider = "local"\nlocal_url = "192.168.1.20:8101"')
