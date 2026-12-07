@@ -62,7 +62,7 @@ On a Mac, allow your terminal to use the microphone when macOS asks.
 
 ## What it does
 
-| | |
+| TARS | How |
 |---|---|
 | **Talks** | a two-stage "hey TARS" made to ignore the TV ([wake word](docs/wake-word.md)); follow-ups without the name; "thanks" ends it; a quick question instead of "I can't" |
 | **Remembers** | reminders and timers said until someone says "got it", sent to their phone if they're out ([reminders](docs/reminders.md)); each person's words for things and how they like their answers, shown and editable ([memory](docs/memory.md)) |
@@ -117,7 +117,7 @@ Every option tried, with its numbers and the setup steps: [running everything at
 
 ## In numbers
 
-| | |
+| Measured | Result |
 |---|---|
 | [Wake word](docs/wake-word.md) | 99% of held-out voices in quiet, 71% with a TV 10 dB below the voice; over an hour of real TV, no false answers and 5 wakes an hour (was 65) |
 | [Response time](docs/latency.md) | 2.2 s median from you stopping to its first sound, over 21 requests on a Pi 4; 1.6-2.6 s on the benchmark with Deepgram's EU servers, down from 3.5 s; everything at home on a Mac, 1.3-1.6 s ([at home](docs/local.md#how-long-a-turn-takes)) |
