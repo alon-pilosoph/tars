@@ -61,7 +61,7 @@ NEEDS = "anything about TARS itself: what's new in it, how it works, what it did
 
 TOOL = {
     "type": "function",
-    "name": "tars",
+    "name": toolbox.TARS_TOOL,
     "description": "TARS itself: what it is and how it's running, what changed in it, its own docs, its records of "
     "what was said and done, and its log.",
     "strict": True,

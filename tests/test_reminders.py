@@ -355,3 +355,42 @@ def test_sounds_alike_matches_one_person_only():
         None,
         None,
     ]
+
+
+@pytest.mark.parametrize(
+    "day, clock, due",
+    [
+        ("november 3", "10:00", "2026-11-03T10:00"),  # still to come this year
+        ("Nov 3rd", "10:00", "2026-11-03T10:00"),
+        ("3rd of November", "10:00", "2026-11-03T10:00"),
+        ("march 4", "10:00", "2027-03-04T10:00"),  # gone this year: next year's
+        ("october 7", "18:00", "2026-10-07T18:00"),  # today, its time still to come
+        ("october 7", "10:00", "2026-10-07T10:00"),  # today, its time gone: as "today" is, so check() says it's passed
+        ("february 29", "09:00", "2028-02-29T09:00"),  # the next year that has one
+    ],
+)
+def test_a_date_as_said_is_the_next_one_and_the_year_is_worked_out_here(day, clock, due):
+    assert due_at(day, clock, local(WEDNESDAY_5PM)) == local(due)
+
+
+@pytest.mark.parametrize("day", ["juxember 3", "ju 3", "november 31", "the 3rd"])
+def test_a_date_that_isn_t_one_says_how_to_give_it(day):
+    with pytest.raises(ValueError, match="a month and day like november 3"):
+        due_at(day, "10:00", local(WEDNESDAY_5PM))
+
+
+def test_a_full_date_gone_by_says_which_one_was_likely_meant():
+    with pytest.raises(ValueError, match="2026-03-04 has already passed; for the next one, give 2027-03-04"):
+        due_at("2026-03-04", "10:00", local(WEDNESDAY_5PM))
+
+
+def test_a_past_29th_of_february_points_to_the_next_one():
+    with pytest.raises(ValueError, match="2024-02-29 has already passed; for the next one, give 2028-02-29"):
+        due_at("2024-02-29", "10:00", local(WEDNESDAY_5PM))
+
+
+def test_a_moment_nearly_a_year_off_is_said_with_its_year():
+    from voice_assistant.reminders import when
+
+    assert when(local("2027-10-01T09:00"), local(WEDNESDAY_5PM)) == "October 1, 2027 at 9:00 AM"
+    assert when(local("2027-01-05T09:00"), local(WEDNESDAY_5PM)) == "January 5 at 9:00 AM"  # plainly next year's

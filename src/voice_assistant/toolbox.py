@@ -150,6 +150,9 @@ def one_tool(provider, does: str, failed: str, outside: bool = False, markers: S
     return Toolset([tool], [provider.rules], [provider.can], [provider.needs], markers)
 
 
+TARS_TOOL = "tars"
+
+
 class Toolbox:
     """Toolsets, in order: what a model is offered of them, and each call to one of their tools, by its name."""
 
@@ -164,6 +167,9 @@ class Toolbox:
     @property
     def specs(self) -> list[Mapping]:
         return [tool.spec for tool in self._tools.values()]
+
+    def offers(self, name: str) -> bool:
+        return name in self._tools
 
     @property
     def rules(self) -> list[str]:

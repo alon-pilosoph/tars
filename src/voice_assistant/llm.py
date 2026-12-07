@@ -25,7 +25,7 @@ from .config import LLMConfig
 from .conversations import FILE, HOUSEHOLD, KINDS, LINK, LIST, NOTE, PERSON, SentItem
 from .home import ONE_MOMENT, HomeTools, Request
 from .reminders import Change, ReminderTools
-from .toolbox import COLLECTS, Marker, Provider, Tool, Toolbox, Toolset, Turn
+from .toolbox import COLLECTS, TARS_TOOL, Marker, Provider, Tool, Toolbox, Toolset, Turn
 
 # The whole conversation is sent until it goes quiet for `memory_minutes`; this only stops a marathon session from
 # growing the prompt forever.
@@ -122,6 +122,12 @@ CANT_UNLISTED = "work anything in the house the home tool doesn't list"
 CANT_REMIND = "set timers, alarms or reminders"
 CANT_WEB = "look anything up on the web"
 CANT_SEND = "send anything to a phone or the TARS page"
+NO_LIVE_FACTS = (
+    "You can't look anything up on the web, so you don't know what changes from day to day: today's weather, the "
+    "news, scores, prices, opening hours, what's on. Never guess one of those; asked for one, say in one short line "
+    "that you can't look that up, unless one of your tools gives it. Everything else you know (facts, history, how "
+    "things work, the capital of a country), answer as usual."
+)
 # A request that could mean more than one thing gets a question, not a refusal or a guess (Gemini for Home does the
 # same: "which bedroom?").
 ASK_DONT_REFUSE = (
@@ -169,7 +175,13 @@ REMIND_TOOLS = [
             "additionalProperties": False,
             "required": ["kind", "text", "for", "in_minutes", "day", "time", "when_back", "wait_for_ack"],
             "properties": {
-                "kind": {"type": "string", "enum": ["timer", "reminder", "message"]},
+                "kind": {
+                    "type": "string",
+                    "enum": ["timer", "reminder", "message"],
+                    "description": 'timer: a countdown with nothing to do but hear it ring ("a timer for ten '
+                    'minutes", "pasta timer"); reminder: something for someone to do ("remind me to call the bank '
+                    'at six"); message: something to tell someone ("tell Stacey dinner\'s ready").',
+                },
                 "text": {
                     "type": ["string", "null"],
                     "description": 'What to say, short, as said to them ("call the bank"). A timer\'s optional '
@@ -179,8 +191,9 @@ REMIND_TOOLS = [
                 "in_minutes": {"type": ["number", "null"], "description": "Due this many minutes from now."},
                 "day": {
                     "type": ["string", "null"],
-                    "description": "With time: the day as said: today, tomorrow, a weekday (monday...sunday), or "
-                    "YYYY-MM-DD for a date. null: the next time the clock shows that time.",
+                    "description": "With time: the day as said: today, tomorrow, a weekday (monday...sunday), or a "
+                    'date as said, like "november 3" (TARS works out which year). null: the next time the clock shows '
+                    "that time.",
                 },
                 "time": {"type": ["string", "null"], "description": "Due at this clock time, HH:MM, 24-hour."},
                 "when_back": {"type": "boolean", "description": "Wait until their voice is next heard instead."},
@@ -417,9 +430,12 @@ def web_search_tool(cfg: LLMConfig) -> dict:
     return {"type": "web_search", "user_location": {"type": "approximate", **where}}
 
 
-def abilities(can: list[str], hand_offs: list[tuple[str, str, list[str], list[str]]], cant: list[str]) -> str:
+def abilities(
+    can: list[str], hand_offs: list[tuple[str, str, list[str], list[str]]], cant: list[str], wishes: bool = False
+) -> str:
     """What a model can do itself (`can`), what it hands over and how ((marker, intro, what for, examples)), and what
-    TARS can't do at all, from one place, so it never claims what it can't do or hands over what it could have done."""
+    TARS can't do at all, from one place, so it never claims what it can't do or hands over what it could have done.
+    `wishes`: it has the tars tool, to note what it couldn't do as a wish."""
     parts = [f"What you can do yourself: {'; '.join(can)}."] if can else []
     parts.append(ASK_DONT_REFUSE)
     parts.append(DO_IT_NOW)
@@ -455,8 +471,9 @@ def abilities(can: list[str], hand_offs: list[tuple[str, str, list[str], list[st
         f"You can't {', '.join(cant)}. Before you say you can't do anything, these or something else, see whether "
         "what you have does it, combined: a skill that runs at a time or when something happens, a reminder or a "
         "message, the house, the web, what you know of yourself. Say you can't only when nothing does, and then in "
-        "one short line: exactly what stops you, and what would make it possible. If you have the tars tool, note it "
-        "there as a wish, so whoever looks after TARS sees it. Never say you did something you can't do."
+        "one short line: exactly what stops you, and what would make it possible."
+        + " Note it with the tars tool as a wish, so whoever looks after TARS sees it." * wishes
+        + " Never say you did something you can't do."
     )
     return "\n\n".join(parts)
 
@@ -858,7 +875,8 @@ class OpenAIChat:
         self._system_prompt = cfg.system_prompt.replace("{humor}", str(cfg.humor))
         can = [CAN_WEB] * cfg.web_search + self._toolbox.can
         rules = [*home_rule(cfg), SKIP_RULES, *self._reminder_rules(), *self._toolbox.rules]
-        rules.append(abilities(can, [], self._cant()))
+        rules += [NO_LIVE_FACTS] * (not cfg.web_search)
+        rules.append(abilities(can, [], self._cant(), wishes=self._toolbox.offers(TARS_TOOL)))
         self._instructions = "\n\n".join([self._system_prompt, *rules, *self._channel_rules])
         # Only send optional settings that are configured; not every model accepts them.
         self._extra = {}
@@ -1265,7 +1283,8 @@ class QuickChat(OpenAIChat):
         alone = client is None  # nobody to hand a turn to: what Qwen can't do itself, it can't do
         cant = self._cant() + [CANT_REMIND] * (bool(reminders) and not own_remind and alone)
         cant += [CANT_SEND] * (cfg.send and not own_send and alone)
-        rules.append(abilities(can, hand_offs, cant))
+        rules += [NO_LIVE_FACTS] * (not cfg.web_search and LOOK_UP not in self._markers)
+        rules.append(abilities(can, hand_offs, cant, wishes=mine.offers(TARS_TOOL)))
         self._quick_instructions = "\n\n".join([self._system_prompt, *rules, *self._channel_rules])
         effort = cfg.quick_reasoning_effort or cfg.reasoning_effort
         self._quick_extra = {"reasoning_effort": effort} if effort else {}

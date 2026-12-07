@@ -1479,3 +1479,16 @@ def test_a_brain_carries_over_anothers_conversation_but_not_the_question_it_is_o
     assert [m["content"] for m in second._history] == ["hello", "hi"]
     second.remember_said("more")
     assert [m["content"] for m in first._history] == ["hello", "hi", "something slow"]
+
+
+def test_with_no_web_search_the_brain_is_told_never_to_make_up_what_changes():
+    from voice_assistant import llm
+    from voice_assistant.config import LLMConfig
+    from voice_assistant.llm import OpenAIChat
+
+    from .conftest import fake_openai_chat
+
+    for web, told in ((False, True), (True, False)):
+        client = fake_openai_chat(lambda m: "Fine.")
+        "".join(OpenAIChat(client, LLMConfig(web_search=web)).stream_reply("what's the weather?"))
+        assert (llm.NO_LIVE_FACTS in client.requests[0]["instructions"]) is told
