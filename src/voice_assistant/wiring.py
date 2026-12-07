@@ -51,6 +51,8 @@ if TYPE_CHECKING:
 OPENAI_TIMEOUT_S = 15.0
 BROWSER_TIMEOUT_S = 120.0  # a browser turn at high effort over a long errand's pages
 QUICK_TIMEOUT_S = 4.0  # the quick brain's replies take well under a second
+# A model at home loads on its first request after an idle spell: seconds, more on a CPU.
+LOCAL_TIMEOUT_S = 60.0
 UNLOCK_WAIT_S = 30 * 86400.0  # how long a Telegram button to unlock calls (phone.py) stays good
 PHRASES = "voice_data/phrases"  # the short lines TARS makes ahead, kept across restarts
 MUTED_FILE = "voice_data/muted"  # there while TARS is muted, so a restart keeps it muted
@@ -94,14 +96,33 @@ def make_browser_client(env_path: Path):
     return OpenAI(api_key=api_key(env_path, OPENAI_KEY), timeout=BROWSER_TIMEOUT_S, max_retries=3)
 
 
-def make_quick_client(env_path: Path, provider: QuickProvider):
+HOME_STT_TIMEOUT_S = 10.0
+
+
+def home_transcriber(cfg: Config, spoken: bool = True):
+    """[stt] local_url's server at home, as a transcriber; None without one. `spoken`: a request said aloud, waited for
+    briefly; a voice message, a few minutes of audio, longer."""
+    if not cfg.stt.local_url:
+        return None
+    from openai import OpenAI, Timeout
+
+    from .stt import FILE_TIMEOUT_S, OpenAITranscriber
+
+    wait = HOME_STT_TIMEOUT_S if spoken else FILE_TIMEOUT_S
+    client = OpenAI(base_url=cfg.stt.local_url, api_key="local", timeout=Timeout(wait, connect=2.0), max_retries=0)
+    return OpenAITranscriber(client, cfg.stt, at_home=True)
+
+
+def make_quick_client(env_path: Path, provider: QuickProvider, url: str = ""):
+    """`url`: the server's, for a provider without its own ([llm] local_url)."""
     from openai import OpenAI, Timeout
 
     # No retries and a short wait: when one is slow or says "too many requests", the next one answers instead.
     return OpenAI(
-        base_url=provider.url,
-        api_key=api_key(env_path, provider.key_name),
-        timeout=Timeout(QUICK_TIMEOUT_S, connect=2.0),
+        base_url=provider.url or url,
+        # A local server takes any key: OpenAI's client only insists there is one.
+        api_key=api_key(env_path, provider.key_name) if provider.key_name else "local",
+        timeout=Timeout(QUICK_TIMEOUT_S if provider.key_name else LOCAL_TIMEOUT_S, connect=2.0),
         max_retries=0,
     )
 
@@ -110,7 +131,13 @@ def quick_services(llm: LLMConfig, env_path: Path) -> list[QuickService]:
     from .llm import QuickService
 
     return [
-        QuickService(provider.name, make_quick_client(env_path, provider), model, provider.max_tokens)
+        QuickService(
+            provider.name,
+            make_quick_client(env_path, provider, llm.local_url),
+            model,
+            provider.max_tokens,
+            at_home=not provider.key_name,
+        )
         for provider in QUICK_PROVIDERS
         if (model := getattr(llm, provider.setting))
     ]
@@ -1084,6 +1111,7 @@ def make_pipeline(
         DeepgramTranscriber,
         FallbackTranscriber,
         FluxTranscriber,
+        LocalTranscriber,
         OpenAITranscriber,
     )
 
@@ -1092,9 +1120,11 @@ def make_pipeline(
     cfg, _ = with_keys(cfg, keys)
     client = make_openai_client(env) if OPENAI_KEY in keys else None
     brain = brains(cfg, root, typed, reminders, home, browser, feeds, skills, myself, pages, memory)()
-    voice = make_voice(cfg, env, client)
+    voice = make_voice(cfg, env, client, root)
     if typed:
         return None, brain, voice
+    if cfg.stt.provider == "local":
+        return home_transcriber(cfg) or LocalTranscriber(cfg.stt), brain, voice
     if cfg.stt.provider == "openai":
         return OpenAITranscriber(client, cfg.stt), brain, voice
     key = api_key(env, DEEPGRAM_KEY)
@@ -1108,13 +1138,15 @@ def make_pipeline(
     return FallbackTranscriber(streaming, backup), brain, voice
 
 
-def make_voice(cfg: Config, env: Path, client=None):
+def make_voice(cfg: Config, env: Path, client=None, root: Path | None = None):
     """TARS's voice, as config.toml picks it (already cut down to the keys in `env`), with its effect. `client`:
-    OpenAI's, for its voices."""
+    OpenAI's, for its voices; `root`: where models/piper/ is, for Piper's (`env`'s folder if not given)."""
     from .effects import apply_effect
-    from .tts import CartesiaSpeech, DeepgramSpeech, OpenAISpeech
+    from .tts import PIPER_FOLDER, CartesiaSpeech, DeepgramSpeech, OpenAISpeech, PiperSpeech
 
-    if cfg.tts.provider == "deepgram":
+    if cfg.tts.provider == "piper":
+        speech = PiperSpeech(cfg.tts, (root or env.parent) / PIPER_FOLDER)
+    elif cfg.tts.provider == "deepgram":
         speech = DeepgramSpeech(api_key(env, DEEPGRAM_KEY), cfg.tts)
     elif cfg.tts.provider == "cartesia":
         speech = CartesiaSpeech(api_key(env, CARTESIA_KEY), cfg.tts)
@@ -1135,9 +1167,12 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
         SPOKEN_FILE_TIMEOUT_S,
         DeepgramFileTranscriber,
         FallbackTranscriber,
+        LocalTranscriber,
         OpenAITranscriber,
     )
 
+    if cfg.stt.provider == "local":
+        return home_transcriber(cfg, spoken) or LocalTranscriber(cfg.stt, preload=spoken)
     if client is not None:
         # A voice message is a few minutes of audio, not one request; spoken, someone is waiting, so no retry.
         spoken_wait = {"timeout": OPENAI_TIMEOUT_S, "max_retries": 0}
@@ -1195,7 +1230,10 @@ def start_look_back(cfg: Config, root: Path, household) -> None:
         return
     env = root / ".env"
     if OPENAI_KEY not in env_keys(env):
-        print(f"(memory: no {OPENAI_KEY}, so TARS doesn't look back on conversations; what's kept is still used)")
+        print(
+            f"(memory: without {OPENAI_KEY}, TARS doesn't learn from past conversations; what it already knows is "
+            "still used)"
+        )
         return
     from .reflect import LookBack, openai_asker
 
@@ -1551,7 +1589,10 @@ def tell_maintainers(cfg: Config, root: Path, text: str, buttons: list[tuple[str
 
 def phrase_folder(cfg: Config, root: Path) -> Path:
     """Where the short lines' audio is kept: one folder per [tts] setup, so a new voice makes them again."""
-    setup = json.dumps(dataclasses.asdict(cfg.tts), sort_keys=True)
+    tts = dataclasses.asdict(cfg.tts)
+    if cfg.tts.provider != "piper":  # a setting the voice doesn't use: lines already made for it stay where they are
+        del tts["piper_voice"]
+    setup = json.dumps(tts, sort_keys=True)
     return root / PHRASES / hashlib.sha256(setup.encode()).hexdigest()[:12]
 
 

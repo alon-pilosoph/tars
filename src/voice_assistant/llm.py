@@ -1213,9 +1213,80 @@ class QuickService:
     model: str
     max_tokens: int = QUICK_MAX_TOKENS
     back_at: float = 0.0
+    at_home: bool = False  # a server on the home network ([llm] local_model): free, and maybe slow to load
+    warmed_at: float = float("-inf")
 
 
 type _Opened = tuple[object, Iterator]
+
+
+# "e.g. at dinner", "6 p.m. tomorrow": one sentence that goes on.
+_NOT_AN_END = r"(?<![eE]\.g)(?<![iI]\.e)(?<!\bvs)(?<!\betc)(?<!\ba\.m)(?<!\bp\.m)(?<!\bU\.S)(?<!\.\.)"
+_SENTENCE_START = re.compile(rf"(^\s*|{_NOT_AN_END}[.!?]\s+|\n\s*)([a-z])(\w*)")
+_NEXT_SENTENCE = re.compile(rf"({_NOT_AN_END}[.!?]\s+|\n\s*)([a-z])(\w*)")
+_LONE_I = re.compile(r"\bi\b(?!\.e\.)(?=['\u2019\s.,!?]|$)")
+_OWN_NAME = re.compile(r"\btars\b(?!\.\w)")  # not in an address: tars.example.com
+
+
+LOOP_PROBE = 30
+
+
+def _until_it_loops(pieces: Iterable[str], name: str) -> Iterator[str]:
+    """`pieces`, until the reply starts going round in a loop."""
+    said, held = "", ""
+    for piece in pieces:
+        said += piece
+        if len(said) >= 3 * LOOP_PROBE and said.count(said[-LOOP_PROBE:]) >= 3:
+            print(f"({name} was repeating itself; its reply ends here)")
+            return
+        held += piece
+        cut = max(held.rfind(" "), held.rfind("\n"))
+        if cut >= 0:
+            yield held[: cut + 1]
+            held = held[cut + 1 :]
+    if held:
+        yield held
+
+
+def _cased(pieces: Iterable[str]) -> Iterator[str]:
+    """`pieces`, as they stream, with sentence case put right; let out a word at a time, so a word split between two
+    pieces is seen whole."""
+    held, start = "", True
+    for piece in pieces:
+        held += piece
+        cut = max(held.rfind(" "), held.rfind("\n"))
+        if cut > 0:
+            out, held = held[:cut], held[cut:]
+            yield _sentence_case(out, start)
+            if out.strip():
+                start = bool(re.search(rf"{_NOT_AN_END}[.!?]$", out.rstrip())) or out.endswith("\n")
+    if held:
+        yield _sentence_case(held, start)
+
+
+def _sentence_case(text: str, start: bool) -> str:
+    """`text` with each sentence's first letter capitalized (its first too, if `start`: a sentence begins it), a lone
+    "i" made "I", and TARS's name in capitals."""
+    text = _LONE_I.sub("I", _OWN_NAME.sub("TARS", text))
+
+    def upper(m: re.Match) -> str:
+        return m[0] if any(c.isupper() for c in m[3]) else m[1] + m[2].upper() + m[3]
+
+    return (_SENTENCE_START if start else _NEXT_SENTENCE).sub(upper, text)
+
+
+AT_HOME_WARM_S = 60.0
+WARM_ASK = {"role": "user", "content": "Say nothing."}
+
+
+def _at_home_hint(service: QuickService, e: Exception) -> str:
+    """What to do about a server at home failing, where there's something to do: its context is set on the server."""
+    if service.at_home and "context size" in str(e):
+        return (
+            f"\n({service.name}: TARS's instructions are longer than the server's context. For Ollama, start it with "
+            "OLLAMA_CONTEXT_LENGTH=16384: docs/local.md)"
+        )
+    return ""
 
 
 def _cooldown(e: Exception) -> float:
@@ -1312,7 +1383,7 @@ class QuickChat(OpenAIChat):
             # <look-up>").
             reply = _UpTo(quick, tuple(self._watch))
             try:
-                for piece in reply:
+                for piece in _cased(_until_it_loops(reply, service.name)) if service.at_home else reply:
                     answer += piece
                     yield piece
                 found = self._watch.get(reply.found)
@@ -1391,6 +1462,20 @@ class QuickChat(OpenAIChat):
         finally:
             timer.cancel()
 
+    def _stable_first(self, messages: list) -> list:
+        """For a server at home, which keeps the start of the last request it read and reads only what changed: the
+        instructions alone first (its template puts the tools right after them), the conversation as it was, and what
+        changes from minute to minute (the time, the reminders, the last round's note) in a system message at the end.
+        In the person's own message instead, a small model took it for theirs ("that's right, I just told you")."""
+        system, *rest = messages
+        content = system["content"]
+        if not content.startswith(self._quick_instructions):
+            return messages
+        changing = content[len(self._quick_instructions) :].strip()
+        if not changing:
+            return messages
+        return [{**system, "content": self._quick_instructions}, *rest, {"role": "system", "content": changing}]
+
     def _quick_messages(self, context: list) -> list:
         return [{"role": "system", "content": f"{self._quick_instructions}\n\n{self._now()}"}, *context]
 
@@ -1404,11 +1489,16 @@ class QuickChat(OpenAIChat):
         if self._quick_tools and _last_round(round_, writing):
             system, *rest = messages
             messages = [{**system, "content": f"{system['content']}\n\n{OUT_OF_STEPS}"}, *rest]
+        if service.at_home:
+            messages = self._stable_first(messages)
         stream = service.client.chat.completions.create(
             model=service.model,
             stream=True,
             messages=messages,
             max_completion_tokens=service.max_tokens,
+            # Ollama's chat completions ignore max_completion_tokens.
+            **({"max_tokens": service.max_tokens} if service.at_home else {}),
+            **self._at_home_sampling(service),
             **self._quick_extra,
             **self._quick_tools_for(round_, writing),
         )
@@ -1466,7 +1556,7 @@ class QuickChat(OpenAIChat):
     def _cool_down(self, service: QuickService, e: Exception) -> None:
         cooldown = _cooldown(e)
         service.back_at = self._clock() + cooldown
-        print(f"({service.name} failed: {e!r}; skipped for the next {cooldown:.0f} s)")
+        print(f"({service.name} failed: {e!r}; skipped for the next {cooldown:.0f} s){_at_home_hint(service, e)}")
 
     def _quick_reply(
         self, service: QuickService, context: list, writing: _Writing, opened: _Opened | None = None
@@ -1539,10 +1629,34 @@ class QuickChat(OpenAIChat):
     def warm(self) -> None:
         for service in self._quick:
             try:
-                service.client.models.list()
+                if service.at_home:
+                    self._warm_at_home(service)
+                else:
+                    service.client.models.list()
             except OpenAIError:
                 pass  # only a head start
         super().warm()
+
+    def _warm_at_home(self, service: QuickService) -> None:
+        """A server at home loads its model on the first request (seconds, after five idle minutes on Ollama) and
+        reads TARS's long instructions once, then keeps them: one word asked with the same instructions does both
+        while the person is still talking. At most once a minute: after that, they're still there."""
+        if self._clock() - service.warmed_at < AT_HOME_WARM_S:
+            return
+        service.warmed_at = self._clock()
+        service.client.chat.completions.create(
+            model=service.model,
+            messages=self._stable_first(self._quick_messages([WARM_ASK])),
+            max_tokens=1,
+            max_completion_tokens=1,
+            **self._quick_extra,
+            **self._at_home_sampling(service),
+            **self._quick_tools_for(0),
+        )
+
+    def _at_home_sampling(self, service: QuickService) -> dict:
+        temperature = self._cfg.local_temperature
+        return {"temperature": temperature} if service.at_home and temperature >= 0 else {}
 
 
 class QuickFailed(OpenAIError):

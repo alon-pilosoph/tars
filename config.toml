@@ -80,10 +80,17 @@ greet_after_s = 0.8
 #   flux      Deepgram's Flux: streamed, and it also decides when you've finished, from your words as well as the
 #             pause (fewer cut-offs, see docs/latency.md); [recorder]'s pause settings are then only a fallback,
 #             and model is ignored (Flux has its own, English only)
+#   local     on this machine, no key: faster-whisper writes down the recording once you've stopped (local_model;
+#             uv sync --all-extras). Downloaded the first time. Every option: docs/local.md
 # With deepgram or flux, OpenAI's gpt-4o-mini-transcribe transcribes the recording if the stream fails.
 provider = "flux"
 model = "nova-3"
 language = "en"
+# faster-whisper's model, for provider = "local": tiny.en, base.en, small.en (slower, better), or any it knows.
+local_model = "base.en"
+# With provider = "local": a speech-to-text server at home that speaks OpenAI's API instead (whisper.cpp's
+# whisper-server, on a Mac or a PC with a GPU), asked for local_model. A Pi 4 is too slow to hear itself: docs/local.md
+local_url = ""
 # Deepgram's servers: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU, about 70 ms closer to Israel).
 deepgram_host = "api.eu.deepgram.com"
 
@@ -96,6 +103,15 @@ deepgram_host = "api.eu.deepgram.com"
 # Empty, or no key for it = not used; neither = `model` answers everything.
 groq_model = ""
 cerebras_model = "qwen-3.8-27b"
+# A model on this machine or another at home, asked before either of those: any server that speaks OpenAI's chat
+# completions (MLX's mlx_lm.server, llama.cpp's llama-server, Ollama, LM Studio, vLLM), at local_url. No key. With no
+# OPENAI_API_KEY it answers everything itself. E.g. "mlx-community/Qwen3-4B-Instruct-2507-8bit" on a Mac, or
+# "qwen3:4b-instruct-2507-q8_0" with Ollama. Empty = not used. Which model and server: docs/local.md
+local_model = ""
+local_url = "http://localhost:11434/v1"
+# Its sampling temperature: 0.7, as Qwen recommends for its instruct models (docs/local.md has what else was tried).
+# Below 0 = the server's own.
+local_temperature = 0.7
 # The model above sets reminders and sends notes, lists and files itself, saving those turns the hand-off.
 # `uv run python tools/capability_bench.py` checks it gets them right.
 quick_tools = true
@@ -149,7 +165,7 @@ never read the tag aloud, and if it says unknown, don't guess who it is."""
 # deepgram: model = a Flux TTS or Aura-2 voice, e.g. "flux-wes-en" or "aura-2-zeus-en" (voice and instructions
 # are then ignored). openai: model = "gpt-4o-mini-tts" with the voice and instructions below; Onyx sounds best, but
 # its first audio comes about 0.8 s later than James's (docs/latency.md). cartesia: model = "sonic-3.6" with
-# cartesia_voice.
+# cartesia_voice. piper: on this machine, no key, with piper_voice (uv sync --all-extras).
 provider = "cartesia"
 model = "sonic-3.6"
 voice = "onyx"
@@ -157,6 +173,10 @@ voice = "onyx"
 deepgram_host = "api.eu.deepgram.com"
 # A Cartesia voice id (play.cartesia.ai), for provider = "cartesia": James, "very deep, authoritative".
 cartesia_voice = "42b39f37-515f-4eee-8546-73e841679c1d"
+# A Piper voice, for provider = "piper": its name from rhasspy/piper-voices on Hugging Face, downloaded into
+# models/piper/ the first time. Joe is the deepest of the freely licensed ones, and the easiest to understand
+# (docs/local.md); check a voice's license in its MODEL_CARD before choosing another.
+piper_voice = "en_US-joe-medium"
 # How to deliver the lines (OpenAI only; gpt-4o-mini-tts and newer).
 instructions = """Low, calm, measured male voice. Completely deadpan and matter-of-fact, with almost no emotional \
 inflection. Even, unhurried pacing and crisp consonants. Deliver jokes perfectly straight, \
