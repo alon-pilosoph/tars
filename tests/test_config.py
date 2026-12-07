@@ -189,6 +189,7 @@ def test_home_country_is_a_two_letter_code(tmp_path, country, ok):
         ("[recorder]\ngreet_after_s = -1", "[recorder] greet_after_s must be 0 (off) or more"),
         ("[llm]\nhumor = 150", "[llm] humor must be a percentage"),
         ("[llm]\nmemory_minutes = -5", "[llm] memory_minutes must be 0 or more"),
+        ('[extract]\nfocus_when = "always"', "[extract] focus_when must be tv, speech, either"),
     ],
 )
 def test_a_setting_out_of_its_range_stops_at_startup_saying_which(tmp_path, setup, says):

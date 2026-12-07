@@ -232,11 +232,13 @@ def test_a_conversation_woken_over_the_tv_hears_one_voice(monkeypatch):
             return super().record(**kw)
 
     class Focus:
+        heard = True
+
         def reset(self):
             pass
 
     class Maker:
-        def for_wake(self, audio):
+        def for_conversation(self, audio, tv_on):
             return Focus()
 
         def transcribe(self, focus, pcm):
@@ -249,3 +251,103 @@ def test_a_conversation_woken_over_the_tv_hears_one_voice(monkeypatch):
     assert isinstance(assistant.body.speech, Focus)
     assert brain.asked and "turn on the lights" in brain.asked[0] and "[Said over" not in brain.asked[0]
     assert assistant._focus is None  # only for that conversation
+
+
+def test_a_tentative_focus_hears_the_raw_audio_until_their_voice_comes_out_of_the_mix():
+    """With a TV on, the focus starts tentative: the TV is heard as speech, as without a focus, until their voice
+    comes back from the server; from then on only their voice counts, and it's what's transcribed."""
+    from voice_assistant.extract import FocusedSpeech
+
+    n = RATE * 5
+    voice = np.zeros(n, np.int16)
+    voice[RATE : RATE * 3] = talk(2.0, 3000)  # the TV talks throughout; they speak from 1 s to 3 s
+    mix = (voice.astype(np.int32) + talk(5.0, 2500, 5)).clip(-32768, 32767).astype(np.int16)
+    extractor = Pieces(voice)
+    focus = FocusedSpeech(extractor, talk(1.0, 2000), Detector(), Detector())
+    assert not focus.heard
+    probs = feed(focus, mix, extractor)
+    assert min(probs[:6]) == 1.0  # before they speak: the TV, raw, as without a focus
+    assert focus.heard and max(probs[-10:]) == 0.0  # after they stop: their silence, the TV taken out
+    kept = focus.pcm()
+    assert kept is not None and np.abs(kept[RATE * 3 + 8000 :]).max() == 0
+
+
+def test_a_tentative_focus_on_someone_else_talking_is_heard_as_always():
+    """Someone who isn't the enrolled person talks over the TV: nothing comes out of the mix, so the recording hears
+    the raw audio throughout and the raw recording is transcribed, as without a focus."""
+    from voice_assistant.extract import FocusedSpeech
+
+    mix = talk(3.0, 2500, 5)
+    extractor = Pieces(np.zeros(len(mix), np.int16))
+    focus = FocusedSpeech(extractor, talk(1.0, 2000), Detector(), Detector())
+    probs = feed(focus, mix, extractor)
+    assert not focus.heard and min(probs) == 1.0 and focus.pcm() is None
+    focus.reset()
+    assert not focus.heard  # each recording starts tentative again
+
+
+def test_a_tentative_focus_whose_server_fails_hears_the_raw_audio():
+    from voice_assistant.extract import FocusedSpeech
+
+    mix = talk(3.0, 2500, 5)
+    extractor = Pieces(np.zeros(len(mix), np.int16), fail_after=0)
+    focus = FocusedSpeech(extractor, talk(1.0, 2000), Detector(), Detector())
+    probs = feed(focus, mix, extractor)
+    assert focus.failed and min(probs) == 1.0 and focus.pcm() is None
+
+
+def test_with_a_tv_on_the_one_enrolled_voice_is_listened_for_without_asking_the_server_first(tmp_path):
+    from voice_assistant.extract import EITHER, OVER_SPEECH, OVER_TV, FocusedSpeech, RequestFocus
+
+    http, got = server(lambda mix, enroll: enroll[: len(mix)].astype(np.float32) / 32768)
+    ex = Extractor("http://x/extract", enrolled(tmp_path, "alon"), 1.0, 0.05, http)
+
+    def focus(when):
+        return RequestFocus(ex, Detector(), lambda pcm: "", 0.3, 12.0, embedder(ex.voices["alon"]), 0.4, when,
+                            Detector())  # fmt: skip
+
+    tv = focus(OVER_TV).for_conversation(window(0, 3000), tv_on=True)
+    assert isinstance(tv, FocusedSpeech) and not tv.heard and got == []  # nothing sent before "Yes?"
+    assert focus(OVER_TV).for_conversation(window(2000, 3000), tv_on=False) is None
+    assert focus(OVER_SPEECH).for_conversation(window(0, 3000), tv_on=True) is None  # said in quiet, TV ignored
+    over = focus(EITHER).for_conversation(window(2000, 3000), tv_on=False)
+    assert isinstance(over, FocusedSpeech) and over.heard
+
+
+def test_with_more_than_one_enrolled_the_tv_doesnt_say_whose_voice_to_listen_for(tmp_path):
+    from voice_assistant.extract import OVER_TV, RequestFocus
+
+    http, _ = server(lambda mix, enroll: mix.astype(np.float32) / 32768)
+    ex = Extractor("http://x/extract", enrolled(tmp_path, "alon", "stacey"), 1.0, 0.05, http)
+    rf = RequestFocus(ex, Detector(), lambda pcm: "", 0.3, 12.0, embedder(ex.voices["alon"]), 0.4, OVER_TV, Detector())
+    assert rf.for_conversation(window(0, 3000), tv_on=True) is None
+
+
+def test_a_conversation_with_the_tv_on_asks_for_a_focus_over_it():
+    from voice_assistant.body import Wake
+
+    from .conftest import FakeBody, make_assistant, speech
+
+    class Body(FakeBody, LocalFakeBody):
+        pass
+
+    class Tv:
+        pause = False
+
+        def on(self):
+            return True
+
+        def hush(self):
+            return lambda: None
+
+    asked = []
+
+    class Maker:
+        def for_conversation(self, audio, tv_on):
+            asked.append(tv_on)
+
+    assistant, _ = make_assistant([speech()], [])
+    assistant.body = Body([speech()])
+    assistant._focus_maker, assistant._tv = Maker(), Tv()
+    assistant.converse(0.0, wake=Wake(ANSWER, None), greet="never")
+    assert asked == [True]

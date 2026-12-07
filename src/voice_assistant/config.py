@@ -57,6 +57,7 @@ SPRITE_NAME = r"[a-z0-9][a-z0-9-]{0,62}"  # a Fly Sprite's name ([browser] sprit
 
 
 GREETS = ("pause", "always", "never")  # [recorder] greet
+FOCUS_WHEN = ("tv", "speech", "either")  # [extract] focus_when: extract.OVER_TV, OVER_SPEECH, EITHER
 
 
 @dataclass
@@ -188,6 +189,10 @@ class ExtractConfig:
     same_voice: float = 0.4  # how like their own reference an extracted wake must sound to be theirs
     # ...and for the second chance to answer it: live, the TV's lines that came out passing the check were 0.08-0.41
     again_same_voice: float = 0.5
+    second_chance: bool = True  # the wake's second chance; off, only the request is focused
+    # Which conversations hear one voice alone: "tv" (a TV in [home] tvs is on), "speech" (the wake was said over
+    # other speech), or "either".
+    focus_when: str = "tv"
 
 
 @dataclass
@@ -695,6 +700,8 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[llm] memory_minutes must be 0 or more")
     if r.greet not in GREETS:
         problems.append(f"[recorder] greet must be {', '.join(GREETS)}, not {r.greet!r}")
+    if cfg.extract.focus_when not in FOCUS_WHEN:
+        problems.append(f"[extract] focus_when must be {', '.join(FOCUS_WHEN)}, not {cfg.extract.focus_when!r}")
     if stt.local_url and stt.local_model.startswith("parakeet-") and "/" not in stt.local_model:
         problems.append(
             f"[stt] local_model is the name local_url's server knows the model by (mlx-audio's "

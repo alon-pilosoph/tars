@@ -416,10 +416,11 @@ what's merged is installed on the Pi by the updater.
 
 With `[extract]` on (off by default; experimental), a wake the double-check turns down said over other speech is sent
 to an extraction server on another machine at home (`tools/extract_server.py`, a computer with a GPU), with each
-enrolled person's reference: a few of their ordinary requests, kept in `voice_data/enroll/<name>/`.
+enrolled person's reference: a few of their ordinary requests, kept in `voice_data/enroll/<name>/`. So is the request
+that follows a wake with a TV on (`focus_when`), as it's recorded, a few seconds at a time.
 
-- **What leaves the machine:** the 3 s around such a wake, and the references, at most a few times a day. Nothing
-  else: the request that follows is heard as always.
+- **What leaves the machine:** the 3 s around such a wake; every request said while a TV is on, in overlapping 3 s
+  pieces; and the references.
 - **Defenses:** it's only for an address `[extract] url` names; a server that doesn't answer within `timeout_s`
   costs nothing but the second chance; a wrong or failed extraction never answers on its own (the check still has to
   hear the name in it).
