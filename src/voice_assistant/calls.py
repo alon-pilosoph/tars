@@ -58,6 +58,9 @@ PHONE_RULES = (
 INTERRUPTED, UNHEARD = "[Interrupted you]", "[Interrupted you before you answered]"
 CUT = "…"  # where a reply was cut off, in the conversation
 GOODBYE = "Talk later."
+# Said after their name when TARS picks up, one at random, so answering the phone sounds like a person and not a
+# recording.
+ASKS = ("What's up?", "How's it going?", "What can I do for you?", "How can I help?", "What's going on?")
 LOST = "I can't hear you properly. Call me back in a minute."
 STILL_ON_IT = "Still on it."
 FOUND = "About what you asked before."
@@ -232,7 +235,7 @@ class CallConversation:
         threading.Thread(target=self._pump, daemon=True, name="call-audio").start()
         threading.Thread(target=self.a.brain.warm, daemon=True, name="brain-warm").start()
         self.a.voice.warm()
-        hello = f"Hey {shown(self.person)}." if self.person else "Hey."
+        hello = (f"Hey {shown(self.person)}. " if self.person else "Hey. ") + random.choice(ASKS)
         self._say(hello)
         if not usage.capped():
             self.a.prepare_phrases()

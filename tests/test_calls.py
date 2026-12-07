@@ -142,14 +142,15 @@ def a():
         one.ends()
 
 
-def test_it_greets_then_answers_and_is_ready_for_the_next_without_a_wake(a):
+def test_it_greets_then_answers_and_is_ready_for_the_next_without_a_wake(a, monkeypatch):
+    monkeypatch.setattr(calls, "ASKS", ("What's up?",))
     it = a(["Sunny.", "Warm."])
     it.says("what's the weather")
     it.speaks(2)
     it.finished()
     it.says("and tomorrow")
     it.speaks(3)
-    assert it.brain.remembered == ["Hey Robin."]
+    assert it.brain.remembered == ["Hey Robin. What's up?"]
     assert it.brain.asked == ["what's the weather", "and tomorrow"]
     request = it.brain.requests[0]
     assert request.by_web and not request.by_voice and request.speaker == "robin"
@@ -463,14 +464,15 @@ def test_silence_ends_the_call(a, monkeypatch):
     until(lambda: "hangup" in it.phone.sent)
 
 
-def test_the_call_is_in_the_conversations(a, log, convos):
+def test_the_call_is_in_the_conversations(a, log, convos, monkeypatch):
+    monkeypatch.setattr(calls, "ASKS", ("What's up?",))
     it = a(["Sunny."], log=log)
     it.says("weather")
     it.speaks(2)
     it.finished()
     it.ends()
     (kept,) = convos.conversations()
-    assert [t["text"] for t in kept["turns"]] == ["Hey Robin.", "weather", "Sunny."]
+    assert [t["text"] for t in kept["turns"]] == ["Hey Robin. What's up?", "weather", "Sunny."]
     assert not kept["turns"][1].get("audio")
 
 
