@@ -112,6 +112,29 @@ provider = "piper"                # en_US-joe-medium, downloaded the first time 
 
 and a key for the brain in `.env` (`CEREBRAS_API_KEY`, free; [the keys](../.env.example)).
 
+### Local first, the cloud when it's needed
+
+Each stage is its own setting, so a home can keep what's cheap and good in the cloud and bring the rest home. The mix
+that costs least for what it gives up: the quick brain on a Mac, which is most of a cloud home's cost (it reads TARS's
+instructions on every turn), with Deepgram's hearing and Cartesia's voice kept, which cost little and are better than
+any local option, and OpenAI for what only it can do. On the Pi, in `config.local.toml`:
+
+```toml
+[llm]
+local_model = "mlx-community/Qwen3-4B-Instruct-2507-8bit"
+local_url = "http://192.168.1.20:8090/v1"     # the Mac
+# cerebras_model stays: it answers when the Mac is asleep or away
+```
+
+and nothing else changes. The model on the Mac answers first; a request for the web, a hard question, a photo or an
+errand is handed to OpenAI's model, as Cerebras's Qwen hands them over ([handing over](#handing-over)); when the Mac
+doesn't answer, TARS asks Cerebras, half a second later at most, and the turn goes on. Telegram's chats ask the brains
+in the same order.
+
+On the Mac, [`deploy/mac/brain.sh`](../deploy/mac/brain.sh) `install` sets the model up to run at every login and
+come back if it stops, and prints the two lines for the Pi ([keeping it running](#keeping-it-running)). Give the Mac a
+fixed address on the router.
+
 ## How long a turn takes
 
 [`tools/latency_bench.py`](../tools/latency_bench.py): the same 8 spoken questions the cloud is timed on, played at
@@ -173,6 +196,29 @@ add little: one changed request is 6 points of 156. Read a few points between ro
 scored as the 4B did (44 of 52 each) and took 3.8 s to its first word, 15 s with a tool. A bigger instruct model wasn't
 better either: the 30B mixture-of-experts scored 126/156 with earlier instructions, writing reminders out as text.
 
+### Handing over
+
+The quick model answers what it can and hands the rest over: what's live to OpenAI's model with web search
+(`<look-up>`), what needs real thinking to the thinking model (`<ponder>`). `capability_bench.py --cases handoff`
+asks 30 requests on the line between them, 6 times each: 10 for the web, 5 that need thinking, and 15 a quick model
+should answer itself (sums, facts, how-tos, small talk); rows in [`handoffs.jsonl`](handoffs.jsonl):
+
+| Quick model | The web | Thinking | Itself | All |
+|---|---|---|---|---|
+| Qwen3 4B, 8-bit, MLX on the M1 Max, before | 60/60 | 21/30 | 81/90 | 162/180 |
+| **the same, with these instructions** | **60/60** | **30/30** | **81/90** | **171/180** |
+| TARS's quick model, Qwen 27B on Cerebras, before | 59/60 | 22/30 | 90/90 | 171/180 |
+| **the same, with these instructions** | **59/60** | **30/30** | **90/90** | **179/180** |
+
+What the 4B did: it said it couldn't plan a five-year-old's birthday party rather than handing it over (4 of 6),
+and sent sums and dates to the web: what day Christmas falls on (6 of 6), when a 2-hour-35 train from 3:40 arrives
+(3 of 6). The instructions now say that planning, comparing or working something out is never what it can't do;
+the refusals are gone, and on the 26 capability requests it still gets 156/156. The same wording took Cerebras's
+27B from 22/30 to 30/30 on the hard questions, and from 148/156 to 150/156 on the capability requests. Its remaining misses are hand-offs
+that weren't needed, which cost a second and a web search, never a wrong answer. Attempts to have it work out dates
+itself had it guess opening hours and the full moon instead, so they were dropped. It decides in 0.14 s (median),
+Cerebras in 0.52 s, so a handed-over answer starts sooner from a Mac.
+
 ### Where to run the brain
 
 It needs a GPU or Apple silicon, and memory:
@@ -192,6 +238,35 @@ that shape, at most once a minute, so the model is loaded and has read the instr
 finished: on Ollama's CPU, the answer after a wake took 2.0 s, and one after the clock's minute changed 3.4 s; a wake
 that left the tools out made the server let go of them, and the next answer took 18-22 s. With Cerebras or Groq set up
 too, the model at home is asked first, and the cloud one half a second later if it hasn't started answering.
+
+### Keeping it running
+
+For a home that asks the Mac first all day, the model has to stay loaded and answer as fast after an hour of quiet
+as after a minute, without taking over the Mac. Each way of running it was asked one of TARS's own requests (its
+instructions and tools, through TARS's brain) right after starting, then after 1, 5, 15 and 30 minutes of nothing, on
+the M1 Max, overnight:
+
+| How it ran | First request after starting | First words after 1-30 min idle | Memory it held | Idle |
+|---|---|---|---|---|
+| **MLX's server, started at login by launchd, `ProcessType` Interactive** | 7.2 s | **0.36-0.41 s** | **5.3 GB** | 0.1% CPU |
+| the same, started by hand in a terminal | | 0.39-0.41 s | 5.3 GB | 0% |
+| the same, launchd's default for a background agent | 6.4 s | 0.80-0.83 s | 5.2 GB | 0% |
+| llama.cpp's server, 8-bit GGUF, `-c 16384` | 4.5 s | 0.23-0.31 s | 6.6 GB (2.4 GB of its own, the rest the model file, mapped) | 0.1% |
+
+- **Nothing fades with time.** An hour of quiet costs nothing: the answer after 30 minutes came as fast as after one.
+- **The first request after a start reads TARS's instructions** (7 s); TARS asks the model for a word when it wakes,
+  so that happens while someone is still talking, and only once after each start.
+- **macOS slows a background agent.** Started by launchd as a background service, the model took twice as long;
+  marked Interactive, it's as fast as in a terminal. `deploy/mac/brain.sh` marks it so.
+- **MLX or llama.cpp.** llama.cpp's server started 0.1-0.15 s sooner, but held more (the model file it maps counts once
+  macOS keeps it in memory) and, on the hand-off requests, 166/180 against MLX's 171/180, both 156/156 on the
+  capability requests. Either is fine; the script uses MLX.
+
+`brain.sh install` gives it its own Python, downloads the model once (4.3 GB) and adds the login item, with the
+settings above (`--prompt-cache-size 1 --kv-bits 8`, about 5 GB held); `brain.sh status` says whether it's running,
+how much it holds and how long a short answer takes; `brain.sh uninstall` takes the login item and its Python away again (the model stays in Hugging Face's cache until
+you delete it). A Mac that sleeps
+stops answering, and TARS's cloud brain answers instead until it wakes.
 
 ### Loops
 
