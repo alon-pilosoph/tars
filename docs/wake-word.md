@@ -5,10 +5,11 @@ locally on a Raspberry Pi on every 80 ms of audio, and it must not wake on the T
 lenient microWakeWord streaming model, then a Vosk double-check with a small learned layer that turns down the
 lookalikes. Both were trained without any household recordings, on synthetic speech from more than 2,000 voices, 342
 real speakers reached through voice conversion and real lookalike words cut from audiobooks, and evaluated end to
-end on voices and recordings they never trained on, in 8 listening conditions. The shipped pair answers 97% of
-held-out synthetic voices in quiet, 97% of the owner's takes in quiet (a voice it never heard) and 73% of 486 cloned
-real speakers across all 8 conditions, lets 0–10% of lookalikes through, and gave one false answer in an hour of TV
-and none in an hour of audiobooks.
+end on voices and recordings they never trained on, in 8 listening conditions. The shipped pair answers 99% of
+held-out synthetic voices in quiet and 93% of the owner's takes in quiet (a voice it never heard), lets 0–14% of
+lookalikes through, and gave no false answer in an hour of TV or an hour of audiobooks
+([results](#the-shipped-generic-pair)). The pair before it answered 73% of 486 cloned real speakers across all 8
+conditions; those weren't on disk to measure the shipped pair on.
 
 This page covers the problem, the design, how the models were built and measured, the results, the design decisions
 and their evidence, the limitations, and the interrupt phrase "TARS stop" under development. The commands are in
@@ -138,7 +139,7 @@ trained anything ([the shipped generic pair](#the-shipped-generic-pair); the ste
 - **Harder negatives**, weighted 40 against the positives: cuts of real read speech, and a first model's own false
   wakes on the training audio (hard-negative mining).
 - **Snapshot averaging.** microWakeWord keeps the checkpoint its own validation likes best, and on real recordings
-  that choice is a lottery: retrains of one recipe caught anywhere from 59% to 93% of the owner's takes over a TV.
+  that choice varies widely: retrains of one recipe caught anywhere from 59% to 93% of the owner's takes over a TV.
   Saving the weights every 2,000 steps and averaging the last five (stochastic weight averaging) gives a model that
   lands in a narrow band instead.
 - **Distillation from a committee.** Four averaged models (one trained with loud talk and TV at −10 to 10 dB) teach
