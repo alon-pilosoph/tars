@@ -46,6 +46,9 @@ from .scenarios import Scenario, load
 REPO = Path(__file__).parents[1]
 PROVIDERS = {p.name.lower(): p for p in QUICK_PROVIDERS}
 WAITS_S = (10, 20, 40, 60, 60)
+# The scenarios' household lives somewhere: config.toml ships with no home.
+EVAL_CITY, EVAL_COUNTRY = "London", "GB"
+
 # What the brain's behavior comes from besides config.toml: its rules, prompts and tools.
 BRAIN_CODE = (
     "src/voice_assistant/llm.py",
@@ -156,6 +159,8 @@ def main() -> None:
     print()
 
     cfg = load_config(REPO / "config.toml")
+    if not cfg.llm.home_city:  # the scenarios ask for the weather without a city, as a household would
+        cfg = dataclasses.replace(cfg, llm=dataclasses.replace(cfg.llm, home_city=EVAL_CITY, home_country=EVAL_COUNTRY))
     provider = PROVIDERS[args.brain]
     model = args.model or getattr(cfg.llm, provider.setting)
     if not model:

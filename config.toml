@@ -91,8 +91,9 @@ local_model = "base.en"
 # With provider = "local": a speech-to-text server at home that speaks OpenAI's API instead (whisper.cpp's
 # whisper-server, on a Mac or a PC with a GPU), asked for local_model. A Pi 4 is too slow to hear itself: docs/local.md
 local_url = ""
-# Deepgram's servers: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU, about 70 ms closer to Israel).
-deepgram_host = "api.eu.deepgram.com"
+# Deepgram's servers: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU: tens of milliseconds closer for
+# a home in Europe or the Middle East, docs/latency.md).
+deepgram_host = "api.deepgram.com"
 
 [llm]
 # The quick brain: Qwen on Cerebras (CEREBRAS_API_KEY in .env), about 0.6 s to its first sentence at the reasoning
@@ -131,8 +132,8 @@ model = "gpt-6-luna"
 # "fast" = OpenAI's priority processing: lower latency, higher price per token. Empty = default tier.
 service_tier = "fast"
 # OpenAI's model's reasoning effort (and the quick model's, if quick_reasoning_effort is empty). Empty = the default.
-# Medium, like every everyday call to the model (the owner's choice, 2026-11-19): high cost seconds more before the
-# first word when Qwen hands over. The hardest questions think at think_effort above.
+# Medium, like every everyday call to the model: high costs seconds more before the first word when Qwen hands over.
+# The hardest questions think at think_effort above.
 reasoning_effort = "medium"
 # Percent, like TARS's in the film. It goes into the system prompt ({humor}) and picks how TARS says something
 # went wrong: dry at 50 and up, plain below. (Asking TARS to change it only lasts for the conversation.)
@@ -144,8 +145,9 @@ web_search = true
 # Where the household is: questions about the weather, opening hours and the like are about there. Told to Qwen, to
 # OpenAI's model and to its web search (roughly: the city and country, nothing closer). Empty = not said, and OpenAI's
 # model guesses or asks for a city. home_country is a two-letter code (IL, GB, US).
-home_city = "Tel Aviv"
-home_country = "IL"
+# Set both in config.local.toml, e.g. home_city = "Lisbon" and home_country = "PT".
+home_city = ""
+home_country = ""
 # Send links, notes, lists and text files to the web UI ("It's on the TARS page.").
 send = true
 system_prompt = """You are TARS, a former Marine Corps robot now running on a small computer in someone's home. \
@@ -170,7 +172,7 @@ provider = "cartesia"
 model = "sonic-3.6"
 voice = "onyx"
 # As in [stt]: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU).
-deepgram_host = "api.eu.deepgram.com"
+deepgram_host = "api.deepgram.com"
 # A Cartesia voice id (play.cartesia.ai), for provider = "cartesia": James, "very deep, authoritative".
 cartesia_voice = "42b39f37-515f-4eee-8546-73e841679c1d"
 # A Piper voice, for provider = "piper": its name from rhasspy/piper-voices on Hugging Face, downloaded into
@@ -208,10 +210,11 @@ mixed_level_db = 12.0
 # An extraction that kept less than this share of the level failed (a wrong reference): the raw answer stands.
 kept_least = 0.05
 # Who woke it, over a TV: the enrolled voice whose extraction from the wake sounds at least this much like their own
-# reference (speaker similarity). Offline: the owner's 0.44-0.64, a stranger's reference at most 0.34, the TV 0.16.
+# reference (speaker similarity). Offline: a household member's own 0.44-0.64, a stranger's reference at most 0.34,
+# the TV 0.16.
 same_voice = 0.4
 # The second chance answers only a voice that, taken out, sounds at least this much like that person's reference.
-# Live, without it, six of the seven wakes it answered were the TV's (0.08-0.41); the owner's own was 0.63.
+# Live, without it, six of the seven wakes it answered were the TV's (0.08-0.41); the household member's own was 0.63.
 again_same_voice = 0.5
 [learning]
 # Record every wake and near-miss with its audio, and what's said by voice as audio (in voice_data/events/, never
