@@ -1662,3 +1662,13 @@ def test_waking_asks_a_model_at_home_with_the_same_settings_as_a_turn():
     same = ("reasoning_effort", "temperature")
     assert {k: warm[k] for k in same} == {k: turn[k] for k in same} == {"reasoning_effort": "low", "temperature": 0.7}
     assert warm["messages"][0] == turn["messages"][0]
+
+
+def test_planning_is_never_what_the_quick_model_says_it_can_t_do_when_it_can_hand_it_over():
+    from voice_assistant.llm import LOOK_UP, NEEDS_THINKING, PONDER, abilities
+
+    thinking = [(PONDER, "A stronger model does these better.", [NEEDS_THINKING], ["plan three days in Rome"])]
+    said = abilities(["say the time"], thinking, ["make phone calls"])
+    assert f"never what you can't do: {PONDER}." in said and "a party" in NEEDS_THINKING
+    web_only = [(LOOK_UP, "Another model can.", ["the weather"], ["what's the weather?"])]
+    assert "never what you can't do" not in abilities(["say the time"], web_only, ["make phone calls"])

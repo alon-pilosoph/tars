@@ -14,6 +14,8 @@ from .tts import Voice
 SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
 CLAUSE_END = re.compile(r"[,;:](?=\s)")
 MARKDOWN = re.compile(r"[*_#`]+")
+# A small model now and then wraps a line in tags ("<p>Let's see.</p>"); a voice would read them out.
+TAG = re.compile(r"</?[A-Za-z][\w-]*\s*/?>")
 
 _DONE = object()
 
@@ -42,7 +44,7 @@ URL = re.compile(r"\s*\bhttps?://\S+")
 def clean_for_speech(text: str) -> str:
     text = html.unescape(text)  # "&amp;" is read out as "amp" otherwise
     text = URL.sub("", LINK.sub(r"\1", CITATION.sub("", text)))
-    return MARKDOWN.sub("", text).strip()
+    return MARKDOWN.sub("", TAG.sub("", text)).strip()
 
 
 def split_sentences(pieces: Iterable[str], first_clause: int = 0) -> Iterator[str]:

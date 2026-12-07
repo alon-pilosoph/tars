@@ -157,3 +157,9 @@ def test_the_effect_asks_its_voice_when_asked_and_closes_it():
     next(first)
     first.close()
     assert closed == ["first"]
+
+
+def test_tags_a_small_model_wraps_a_line_in_are_never_said():
+    assert clean_for_speech("<p>Let's see.</p>") == "Let's see."
+    assert clean_for_speech("<pause>Done, it's off.") == "Done, it's off."
+    assert clean_for_speech("Is 3<4? Yes, and x > y too.") == "Is 3<4? Yes, and x > y too."
