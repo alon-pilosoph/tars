@@ -306,12 +306,14 @@ def whisper_cached(model: str) -> bool:
 
 
 WHISPER_SIZES = {"tiny.en": "75 MB", "base.en": "145 MB", "small.en": "485 MB", "medium.en": "1.5 GB"}
+PARAKEET_SIZES = {"parakeet-110m": "135 MB", "parakeet-0.6b": "630 MB"}
 
 
 def local_parts(cfg: Config, root: Path, cached: Callable[[str], bool], ask: bool = False) -> Result:
     """What runs at home, and whether its models are here yet or come with the first start (a download that needs the
     network then). With `ask` (--check), a speech-to-text server at home ([stt] local_url) is sent half a second of
     silence, to see that it answers."""
+    from .stt import PARAKEET, PARAKEET_FILES, PARAKEET_FOLDER
     from .tts import PIPER_FOLDER
 
     parts, coming = [], []
@@ -325,11 +327,17 @@ def local_parts(cfg: Config, root: Path, cached: Callable[[str], bool], ask: boo
                 "start the server (whisper.cpp: whisper-server --host 0.0.0.0 --inference-path "
                 "/v1/audio/transcriptions, docs/local.md)",
             )
+    elif cfg.stt.provider == "local" and cfg.stt.local_model in PARAKEET:
+        parts.append(f"Parakeet {cfg.stt.local_model.removeprefix('parakeet-')}")
+        here = all((root / PARAKEET_FOLDER / cfg.stt.local_model / f).exists() for f in PARAKEET_FILES)
+        coming += [f"speech to text's {cfg.stt.local_model} (about {PARAKEET_SIZES[cfg.stt.local_model]})"] * (not here)
     elif cfg.stt.provider == "local":
         parts.append(f"faster-whisper {cfg.stt.local_model}")
         size = WHISPER_SIZES.get(cfg.stt.local_model)
         about = f" (about {size})" if size else ""
         coming += [f"faster-whisper's {cfg.stt.local_model}{about}"] * (not cached(cfg.stt.local_model))
+    if cfg.tts.provider == "local":
+        parts.append(f"a voice at {cfg.tts.local_url} ({cfg.tts.model}, {cfg.tts.voice})")
     if cfg.tts.provider == "piper":
         parts.append(f"Piper {cfg.tts.piper_voice}")
         voice = root / PIPER_FOLDER / f"{cfg.tts.piper_voice}.onnx"
@@ -1201,8 +1209,15 @@ def service_checks(cfg: Config, root: Path, ask_home_model: bool = False) -> Ser
         import importlib.util
 
         hears_here = cfg.stt.provider == "local" and not cfg.stt.local_url
-        wanted = {"faster_whisper": hears_here, "piper_tts": cfg.tts.provider == "piper"}
-        if not any(wanted.values()) and not cfg.stt.local_url:
+        from .stt import PARAKEET
+
+        parakeet = cfg.stt.local_model in PARAKEET
+        wanted = {
+            "faster_whisper": hears_here and not parakeet,
+            "sherpa_onnx": hears_here and parakeet,
+            "piper_tts": cfg.tts.provider == "piper",
+        }
+        if not any(wanted.values()) and not cfg.stt.local_url and cfg.tts.provider != "local":
             return Result("On this machine", SKIP, "not used")
         if missing := [name for name, used in wanted.items() if used and importlib.util.find_spec(name) is None]:
             return Result("On this machine", FAIL, f"{', '.join(missing)} not installed", "uv sync --all-extras")

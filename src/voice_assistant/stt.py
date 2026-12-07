@@ -13,6 +13,8 @@ import queue
 import threading
 from collections.abc import Callable
 from enum import StrEnum
+from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlencode
 
@@ -142,18 +144,37 @@ class OpenAITranscriber:
         return result.text.strip()
 
 
+# [stt] local_model's Parakeet names: sherpa-onnx's int8 exports of NVIDIA's English models (CC-BY-4.0), each one
+# archive among sherpa-onnx's releases. The small one is the one a Pi 4 hears in about half a second.
+PARAKEET = {
+    "parakeet-110m": "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8",
+    "parakeet-0.6b": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+}
+PARAKEET_FOLDER = "models/parakeet"
+PARAKEET_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+PARAKEET_FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+PARAKEET_DOWNLOAD_S = 60.0
+
 # Whisper writes "You" or "Thank you" over a cough, the TV or a hum: a segment it rates likelier silence is dropped.
 NO_SPEECH = 0.6
 
 
 class LocalTranscriber:
-    """faster-whisper on this machine ([stt] provider = "local"): no key and nothing sent anywhere. The recording is
-    written down once you've stopped, like OpenAI's. The model is downloaded the first time, then loaded once per
-    process and shared (`preload`: from the start, in the background, so the first request doesn't wait for it)."""
+    """Speech to text on this machine ([stt] provider = "local"): no key and nothing sent anywhere. NVIDIA's Parakeet
+    (a [stt] local_model in PARAKEET, through sherpa-onnx) or faster-whisper (any other). The recording is written
+    down once you've stopped, like OpenAI's. The model is downloaded the first time (Parakeet's into `folder`), then
+    loaded once per process and shared (`preload`: from the start, in the background, so the first request doesn't
+    wait for it)."""
 
-    def __init__(self, cfg: STTConfig, load: Callable[[str], object] | None = None, preload: bool = True):
+    def __init__(
+        self,
+        cfg: STTConfig,
+        load: Callable[[str], object] | None = None,
+        preload: bool = True,
+        folder: Path = Path(PARAKEET_FOLDER),
+    ):
         self._cfg = cfg
-        self._load = load or _whisper
+        self._load = load or (partial(_parakeet, folder=folder) if cfg.local_model in PARAKEET else _whisper)
         if preload:
             threading.Thread(target=self._quiet_load, daemon=True, name="whisper-load").start()
 
@@ -165,7 +186,7 @@ class LocalTranscriber:
         try:
             self._loaded()
         except Exception as e:  # noqa: BLE001 - said once here; the request that needs it says it again, briefly
-            print(f"(faster-whisper's {self._cfg.local_model} didn't load: {said_briefly(e)})", flush=True)
+            print(f"(speech to text's {self._cfg.local_model} didn't load: {said_briefly(e)})", flush=True)
 
     def _loaded(self):
         return _shared_model(self._cfg.local_model, self._load)
@@ -221,6 +242,91 @@ def _whisper(model: str):
         return WhisperModel(model, device="cpu", compute_type="int8", local_files_only=True)
     except Exception:  # noqa: BLE001 - not here yet, whatever the library calls that: downloaded once, now
         return WhisperModel(model, device="cpu", compute_type="int8")
+
+
+class _Heard:
+    text: str
+    no_speech_prob = 0.0
+
+    def __init__(self, text: str):
+        self.text = text
+
+
+class _Parakeet:
+    """sherpa-onnx's recognizer, answering like faster-whisper's model, so LocalTranscriber treats both alike.
+    Parakeet takes no hints: `expect` goes unused."""
+
+    def __init__(self, recognizer):
+        self._recognizer = recognizer
+        self._lock = threading.Lock()
+
+    def transcribe(self, audio: np.ndarray, **_) -> tuple[list[_Heard], None]:
+        with self._lock:
+            stream = self._recognizer.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, audio)
+            self._recognizer.decode_stream(stream)
+            text = stream.result.text.strip()
+        return ([_Heard(text)] if text else []), None
+
+
+def _parakeet(name: str, folder: Path, http=None) -> _Parakeet:
+    import os
+
+    import sherpa_onnx
+
+    where = parakeet_model(name, folder, http)
+    recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=str(where / "encoder.int8.onnx"),
+        decoder=str(where / "decoder.int8.onnx"),
+        joiner=str(where / "joiner.int8.onnx"),
+        tokens=str(where / "tokens.txt"),
+        num_threads=min(4, os.cpu_count() or 1),
+        model_type="nemo_transducer",
+    )
+    return _Parakeet(recognizer)
+
+
+def parakeet_model(name: str, folder: Path, http=None) -> Path:
+    """The model's folder in `folder`, downloaded and unpacked from sherpa-onnx's releases if it isn't there yet. A
+    download that fails is a ServiceError saying what to do (it happens on first use, not at startup, so it fails that
+    request rather than TARS), never a half-unpacked model."""
+    import tarfile
+    import tempfile
+
+    import httpx
+
+    archive = PARAKEET[name]
+    where = folder / name
+    if all((where / f).exists() for f in PARAKEET_FILES):
+        return where
+    folder.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading speech to text's {name} to {folder}...", flush=True)
+    client = http or httpx.Client(timeout=PARAKEET_DOWNLOAD_S, follow_redirects=True)
+    try:
+        with tempfile.TemporaryDirectory(dir=folder) as scratch:
+            packed = Path(scratch) / f"{archive}.tar.bz2"
+            with client.stream("GET", f"{PARAKEET_RELEASES}/{archive}.tar.bz2") as response:
+                response.raise_for_status()
+                with packed.open("wb") as out:
+                    for block in response.iter_bytes():
+                        out.write(block)
+            with tarfile.open(packed) as tar:
+                tar.extractall(scratch, filter="data")
+            unpacked = Path(scratch) / archive
+            if not all((unpacked / f).exists() for f in PARAKEET_FILES):
+                raise ServiceError(f"{archive}.tar.bz2 from {PARAKEET_RELEASES} isn't the model it should be")
+            where.mkdir(exist_ok=True)
+            for f in PARAKEET_FILES:
+                (unpacked / f).replace(where / f)
+    except (httpx.HTTPError, tarfile.TarError, OSError, EOFError) as e:
+        raise ServiceError(
+            f"Couldn't download speech to text's {name} ({type(e).__name__}): check the network, or unpack "
+            f"{PARAKEET_RELEASES}/{archive}.tar.bz2 and put its {', '.join(PARAKEET_FILES)} in {where}"
+        ) from None
+    finally:
+        if http is None:
+            client.close()
+    return where
 
 
 class DeepgramTranscriber:

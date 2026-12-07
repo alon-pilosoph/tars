@@ -612,13 +612,31 @@ def test_what_runs_at_home_is_ok_once_its_models_are_here(tmp_path):
     from voice_assistant.config import STTConfig, TTSConfig
 
     cfg = load_config(tmp_path / "none.toml")
-    cfg = dataclasses.replace(cfg, stt=STTConfig(provider="local"), tts=TTSConfig(provider="piper"))
+    cfg = dataclasses.replace(
+        cfg, stt=STTConfig(provider="local", local_model="base.en"), tts=TTSConfig(provider="piper")
+    )
     (tmp_path / "models" / "piper").mkdir(parents=True)
     (tmp_path / "models" / "piper" / "en_US-joe-medium.onnx").write_bytes(b"")
     result = check.local_parts(cfg, tmp_path, cached=lambda model: True)
     assert result.status == OK and result.detail == "faster-whisper base.en, Piper en_US-joe-medium"
     later = check.local_parts(cfg, tmp_path, cached=lambda model: False)
     assert later.status == OK and "downloaded on first use: faster-whisper's base.en" in later.detail
+
+
+def test_parakeet_is_here_once_its_folder_has_the_model(tmp_path):
+    from voice_assistant.config import STTConfig, TTSConfig
+    from voice_assistant.stt import PARAKEET_FILES
+
+    cfg = dataclasses.replace(load_config(tmp_path / "none.toml"), stt=STTConfig(provider="local"))
+    coming = check.local_parts(cfg, tmp_path, cached=lambda model: True)
+    assert coming.detail == "Parakeet 110m; downloaded on first use: speech to text's parakeet-110m (about 135 MB)"
+    (where := tmp_path / "models" / "parakeet" / "parakeet-110m").mkdir(parents=True)
+    for f in PARAKEET_FILES:
+        (where / f).write_bytes(b"")
+    assert check.local_parts(cfg, tmp_path, cached=lambda model: False).detail == "Parakeet 110m"
+    mac = TTSConfig(provider="local", local_url="http://mac:8103/v1", model="kokoro", voice="am_michael")
+    detail = check.local_parts(dataclasses.replace(cfg, tts=mac), tmp_path, cached=lambda model: False).detail
+    assert detail == "Parakeet 110m, a voice at http://mac:8103/v1 (kokoro, am_michael)"
 
 
 class LocalServer:
@@ -676,8 +694,10 @@ def test_a_speech_to_text_server_at_home_is_checked_with_half_a_second_of_silenc
     from voice_assistant import wiring
     from voice_assistant.config import STTConfig
 
-    cfg = dataclasses.replace(cfg_(), stt=STTConfig(provider="local", local_url="http://h:8101/v1"))
-    assert check.local_parts(cfg, tmp_path, lambda m: True).detail == "speech to text at http://h:8101/v1 (base.en)"
+    cfg = dataclasses.replace(
+        cfg_(), stt=STTConfig(provider="local", local_url="http://h:8101/v1", local_model="small.en")
+    )
+    assert check.local_parts(cfg, tmp_path, lambda m: True).detail == "speech to text at http://h:8101/v1 (small.en)"
 
     class Down:
         def session(self):

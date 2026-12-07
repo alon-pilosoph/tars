@@ -135,7 +135,7 @@ the rest of the code only sees the setup that runs:
 | Deepgram | OpenAI transcribes once you've stopped (the local rules decide when). Cartesia still speaks; with `[tts] provider = "deepgram"`, OpenAI's voice speaks instead |
 | Cartesia | Deepgram's Flux voice Wes speaks, or OpenAI's without Deepgram |
 | OpenAI | Deepgram hears (Flux) and Cartesia speaks; Qwen answers everything itself, hard questions included, with no web search or speech-to-text backup; it's told it can't look things up, nor set reminders or send without its own tools (`quick_tools`), so asked to, it says so |
-| Any of them | Whatever is set to run on this machine needs no key: faster-whisper hears (`[stt] provider = "local"`, or a speech-to-text server at home with `local_url`), Piper speaks (`[tts] provider = "piper"`), and a model at home answers (`[llm] local_model`, on Ollama or any server that speaks OpenAI's chat completions). With all three, TARS runs with an empty `.env` ([running everything at home](local.md)) |
+| Any of them | Whatever is set to run at home needs no key: Parakeet or faster-whisper hears (`[stt] provider = "local"`, or a speech-to-text server at home with `local_url`), Piper speaks (`[tts] provider = "piper"`, or a speech server at home with `provider = "local"`), and a model at home answers (`[llm] local_model`, on Ollama or any server that speaks OpenAI's chat completions). With all three, TARS runs with an empty `.env` ([running everything at home](local.md)) |
 
 Each change prints one line at startup ("no OPENAI_API_KEY: Qwen answers everything, with no web search, thinking
 model or backup"). TARS stops, naming the keys, only when hearing, thinking or speaking has no service left. `--check`
@@ -289,7 +289,7 @@ copied to an S3 bucket, and a request's audio leaves the machine after a month, 
     Without a Cartesia key but with Deepgram's, Deepgram gets the reply text instead.
   - **None of them**, for a stage that runs at home: with `[stt] provider = "local"` the audio stays on the machine
     (or, with `[stt] local_url`, goes only to that server at home), with `[tts] provider = "piper"` so does the reply
-    text, and with `[llm] local_model` the conversation goes only to
+    text (or, with `"local"`, it goes only to that server at home), and with `[llm] local_model` the conversation goes only to
     the server at `local_url`. With all three and no OpenAI key, a turn leaves the house only if a skill, a feed or an
     errand fetches something for it ([running everything at home](local.md)).
 - **With `[home] commands_on_pi`,** a request that's exactly a house command, as speech to text wrote it, goes to no

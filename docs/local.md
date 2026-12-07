@@ -1,101 +1,142 @@
 # Running everything at home
 
-TARS can run with no API keys at all: it hears with Whisper, speaks with Piper, and thinks with a model on a machine
-in the house. Nothing said to it leaves the home network. Each of the three is its own setting, so any one can run at
-home while the others stay in the cloud.
+TARS can run with no API keys at all: it hears with NVIDIA's Parakeet (or Whisper), speaks with Piper or Kokoro, and
+thinks with a model on a machine in the house. Nothing said to it leaves the home network. Each of the three is its own
+setting, so any one can run at home while the others stay in the cloud.
 
-| Stage | At home | Setting | The trade-off |
-|---|---|---|---|
-| Hearing | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on this machine, or any speech-to-text server at home that speaks OpenAI's API ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s, for one) | `[stt] provider = "local"`, `local_model`, `local_url` | written down once you've stopped, not while you talk; less accurate than Deepgram on real far-field speech ([hearing](#hearing)) |
-| Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) | `[tts] provider = "piper"` | a plainer voice than Cartesia's |
-| Brain | any server that speaks OpenAI's chat completions: [MLX](https://github.com/ml-explore/mlx-lm)'s `mlx_lm.server`, [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, [Ollama](https://ollama.com), LM Studio, vLLM | `[llm] local_model`, `local_url` | no web search or thinking model without OpenAI |
+| Stage | At home | Setting |
+|---|---|---|
+| Hearing | [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) or [faster-whisper](https://github.com/SYSTRAN/faster-whisper) inside TARS, or a speech-to-text server at home that speaks OpenAI's API ([mlx-audio](https://github.com/Blaizzy/mlx-audio)'s, [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s) | `[stt] provider = "local"`, `local_model`, `local_url` |
+| Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) inside TARS, or a speech server at home that speaks OpenAI's API (mlx-audio's [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)) | `[tts] provider = "piper"`, or `"local"` with `local_url` |
+| Brain | any server that speaks OpenAI's chat completions: [MLX](https://github.com/ml-explore/mlx-lm)'s `mlx_lm.server`, [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, [Ollama](https://ollama.com), LM Studio, vLLM | `[llm] local_model`, `local_url` |
 
 The wake word, its double-check, the speech detector and speaker ID always run on the machine, as they do with keys
-([what leaves the machine](architecture.md#what-leaves-the-machine)).
+([what leaves the machine](architecture.md#what-leaves-the-machine)). What you give up: hearing that's less sure of
+far-field speech than Deepgram's ([hearing](#hearing)), a plainer voice than Cartesia's, and, without an OpenAI key,
+web search and the thinking model ([what's different](#whats-different-without-openai)).
 
-**What it needs:** a Mac with Apple silicon, or a PC with a GPU, for the brain. A Raspberry Pi 4 can be the
-microphone, speaker and voice, but is too slow to hear or think ([hearing](#hearing), [where to run the
-brain](#where-to-run-the-brain)).
+## Three ways to set it up
 
-## Two ways to set it up
+Each timed the same way, from the end of speech to TARS's first sound ([how long a turn takes](#how-long-a-turn-takes)):
 
-**Everything on a Mac.** TARS, its hearing (faster-whisper), its voice (Piper) and its brain (MLX) on one Mac: a
-whole turn took 1.7-1.8 s from the end of speech to the first sound ([how long a turn takes](#how-long-a-turn-takes)).
+| Setup | Hearing | Voice | Brain | End of speech to first sound |
+|---|---|---|---|---|
+| **Everything on a Mac** | Parakeet 0.6B, on mlx-audio | Kokoro, on mlx-audio | Qwen3 4B, 8-bit, on MLX | **1.57-1.61 s** |
+| **Everything on a Mac, quickest** | Parakeet 0.6B, inside TARS | Piper, inside TARS | Qwen3 4B, 8-bit, on MLX | **1.29-1.38 s** |
+| **A Pi with a Mac at home** | the Mac's | the Mac's | the Mac's | **1.69-1.71 s** |
+| **A Pi on its own** | Parakeet 110M, on the Pi | Piper, on the Pi | a cloud key (Cerebras's free tier) | **about 3.2-3.7 s** |
+| For comparison: the cloud | Deepgram's Flux | Cartesia | Cerebras | 1.6-2.6 s ([response time](latency.md)) |
 
-**A Pi with a Mac or PC at home.** TARS runs on the Pi, with its microphone, speaker and voice; the brain and the
-hearing run on the other machine, over the home network. From a Pi 4, a 3-second request came back written down from
-a MacBook's whisper.cpp in 0.25-0.33 s, against 5.8 s on the Pi's own CPU.
+**Everything on a Mac** is the best there is at home: Kokoro's voice and the closest local hearing, within the
+cloud's range. It needs a Mac with Apple silicon and about 10 GB of memory free while it runs (the brain peaked at
+6.5 GB; mlx-audio held 3.1 GB). **The quickest** hears and speaks inside TARS, with only the brain to run beside it:
+quicker than the cloud, with Piper's plainer voice and hearing a little less sure ([hearing](#hearing)).
 
-### Steps
+**A Pi with a Mac at home**: TARS, its microphone and speaker on the Pi; the hearing, the voice and the brain on the
+Mac, over the home Wi-Fi. As fast as everything on the Mac: the Pi's own work is the wake word and the recording.
+When the Mac is asleep or away, TARS can't answer; with a cloud key as well, it falls back to the cloud brain.
 
-1. **TARS's machine:** `uv sync --all-extras` brings faster-whisper and Piper (the `local` extra).
-2. **The brain, on the Mac or PC** (memory: [where to run the brain](#where-to-run-the-brain)). On a Mac, MLX:
+**A Pi on its own**: a Pi 4 can hear (Parakeet 110M, about half a second) and speak (Piper, about a second to its first
+audio), but can't think fast enough: a 4B model on its CPU takes tens of seconds. The brain is a cloud key, and the
+time above was measured with the Mac's brain standing in for it (0.6 s to its first sentence, as Cerebras's 0.5 s).
+
+### Everything on a Mac
+
+1. **TARS:** `uv sync --all-extras` (the `local` extra brings Parakeet's sherpa-onnx, faster-whisper and Piper).
+2. **The brain**, in its own Python environment:
 
    ```bash
-   pip install mlx-lm      # its own Python environment
+   pip install mlx-lm
    mlx_lm.server --model mlx-community/Qwen3-4B-Instruct-2507-8bit --port 8090 \
-     --prompt-cache-size 1 --kv-bits 8    # --host 0.0.0.0 for a Pi to reach it
+     --prompt-cache-size 1 --kv-bits 8              # --host 0.0.0.0 for a Pi to reach it
    ```
 
-   Or llama.cpp's server, on any machine with a GPU (`-c 16384 --jinja`, with an 8-bit GGUF of the same model), or
-   Ollama, started with a context long enough for TARS's instructions and tools (about 3,000 tokens, more with the
-   house and skills; its default is 4,096):
+3. **The hearing and the voice**, mlx-audio's server, in its own environment (measured with Python 3.12; Kokoro's
+   English needs misaki and spaCy's small English model):
 
    ```bash
-   OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_KEEP_ALIVE=-1 ollama serve     # OLLAMA_HOST=0.0.0.0 for another machine
-   ollama pull qwen3:4b-instruct-2507-q8_0                           # 4.3 GB; the 8-bit build: see below
+   uv venv ~/mlx-audio --python 3.12 && source ~/mlx-audio/bin/activate
+   uv pip install "mlx-audio[server]" "misaki[en]" \
+     "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+   python -m mlx_audio.server --port 8103          # --host 0.0.0.0 for a Pi to reach it
    ```
 
-3. **For a Pi, the hearing on the Mac or PC:** whisper.cpp's server, with an English model
-   ([whisper.cpp's models](https://huggingface.co/ggerganov/whisper.cpp)):
+   It loads each model on its first request (a few seconds); TARS asks it for a word and to hear half a second of
+   silence as it starts, so both are ready by the first request.
 
-   ```bash
-   brew install whisper-cpp
-   whisper-server -m ggml-small.en.bin --host 0.0.0.0 --port 8101 --inference-path /v1/audio/transcriptions
-   ```
-
-4. **TARS's settings,** in `config.local.toml` next to `config.toml` (yours, never committed):
+4. **TARS's settings**, in `config.local.toml` next to `config.toml` (yours, never committed):
 
    ```toml
    [stt]
    provider = "local"
-   # For a Pi, the server from step 3; leave it out to hear with faster-whisper on this machine.
-   local_url = "http://192.168.1.20:8101/v1"
-   local_model = "small.en"
+   local_url = "http://localhost:8103/v1"
+   local_model = "mlx-community/parakeet-tdt-0.6b-v2"
 
    [tts]
-   provider = "piper"
+   provider = "local"
+   local_url = "http://localhost:8103/v1"
+   model = "mlx-community/Kokoro-82M-bf16"
+   voice = "am_michael"            # Kokoro's voices: af_*, am_*, bf_*, bm_* (American, British; female, male)
+   instructions = ""
 
    [llm]
    local_model = "mlx-community/Qwen3-4B-Instruct-2507-8bit"
-   local_url = "http://192.168.1.20:8090/v1"   # localhost on the Mac itself; Ollama's is :11434/v1
+   local_url = "http://localhost:8090/v1"
    cerebras_model = ""
    ```
+
+   The simpler setup, without step 3: `[stt] local_model = "parakeet-0.6b"` with no `local_url`, and
+   `[tts] provider = "piper"`.
 
 5. **`uv run voice-assistant --check`,** with an empty `.env`. It says what runs at home, whether the models are
    downloaded yet, whether the speech-to-text server answers, how long the brain takes for one word, and one line for
    what's off without OpenAI.
 
-The first start downloads what runs on TARS's own machine (faster-whisper's model, about 145 MB for `base.en`, and the
-voice, about 60 MB), so it needs the network once; after that nothing is fetched.
+### A Pi with a Mac at home
+
+On the Mac, steps 2 and 3 above with `--host 0.0.0.0`. On the Pi, `uv sync --all-extras` and the same
+`config.local.toml` with the Mac's address in place of `localhost` (`http://192.168.1.20:8103/v1` and
+`http://192.168.1.20:8090/v1`, say). Give the Mac a fixed address on the router, and keep it from sleeping while it
+serves (System Settings, Energy).
+
+### A Pi on its own
+
+```toml
+[stt]
+provider = "local"
+local_model = "parakeet-110m"     # the default; downloaded the first time (about 135 MB)
+
+[tts]
+provider = "piper"                # en_US-joe-medium, downloaded the first time (about 60 MB)
+```
+
+and a key for the brain in `.env` (`CEREBRAS_API_KEY`, free; [the keys](../.env.example)).
 
 ## How long a turn takes
 
-`tools/latency_bench.py`, everything at home on a MacBook (M1 Max, 32 GB): the same 8 spoken questions it times the
-cloud on, played at real-time pace, timed from the end of speech to TARS's first sound. Three runs, medians:
+[`tools/latency_bench.py`](../tools/latency_bench.py): the same 8 spoken questions the cloud is timed on, played at
+real-time pace into TARS as a microphone would, with the reply going to a silent speaker that notes when its first
+sound would have played. Medians over each run's 8 turns; the Mac's three setups three runs each, taken in turn so they shared the
+same conditions, the Pi's two or three each:
 
-| Stage | Time |
-|---|---|
-| Waiting to be sure you've finished (the recorder's pause rule) | 0.80 s |
-| faster-whisper `base.en` | 0.27 s |
-| The brain's first sentence (MLX, 8-bit), started during the wait | 0.65-0.78 s |
-| Piper's first audio | 0.14-0.15 s |
-| **From the end of speech to the first sound** | **1.67-1.81 s** (1.20-2.04 s over all turns) |
+| Setup | Waiting to be sure you've finished | Hearing | The brain's first sentence | The voice's first audio | End of speech to first sound |
+|---|---|---|---|---|---|
+| Mac: mlx-audio (Parakeet 0.6B, Kokoro), MLX | 0.80 s | 0.10 s | 0.60-0.68 s | 0.21-0.24 s | **1.57-1.61 s** |
+| Mac: inside TARS (Parakeet 0.6B, Piper), MLX | 0.80 s | 0.13-0.14 s | 0.54-0.55 s | 0.09-0.10 s | **1.29-1.38 s** |
+| Mac: inside TARS (faster-whisper `base.en`, Piper), MLX | 0.80 s | 0.27 s | 0.52-0.57 s | 0.08-0.11 s | **1.44-1.53 s** |
+| Pi, with everything on the Mac | 0.80 s | 0.14 s | 0.66-0.67 s | 0.36-0.37 s | **1.69-1.71 s** |
+| Pi on its own (Parakeet 110M, Piper; the Mac's brain standing in) | 0.80 s | 0.70-0.89 s | 0.63-0.65 s | 1.20-1.61 s | **3.16-3.68 s** |
 
-That's within the cloud setup's range on the same benchmark (1.6-2.6 s, [response time](latency.md)). The longest
-part is the pause: Deepgram's Flux decides you've finished from your words as well, and at home the recorder waits for
-0.8 s of quiet. A request with a tool takes another round of the model: a timer, through the Mac's microphone, took
-4.3 s to its first sound.
+The stages overlap (the brain starts during the wait), so they add up to more than the total. The Mac is a MacBook
+with an M1 Max and 32 GB; the Pi a Pi 4 with 8 GB, on Wi-Fi, with TARS's own service running alongside. The longest
+part at home is the pause: Deepgram's Flux decides you've finished from your words as well, and at home the recorder
+waits for 0.8 s of quiet. A request with a tool takes another round of the model: a timer, through the Mac's
+microphone, took 4.3 s to its first sound.
+
+**Two fixes the Pi needed.** A reply's sentences are all sent to the voice as they're written, which is right for a
+cloud voice, but on a Pi's four cores Piper made them side by side and the first, the one being waited for, took 2.5-3.6 s
+instead of about one. Piper now makes one piece at a time, in order, and starts a reply on its first clause once it has
+four words ("Octopuses have three hearts,"): the Pi on its own went from 5.0-5.2 s to 3.2-3.7 s.
 
 ## Choosing the brain
 
@@ -193,59 +234,117 @@ eight when she's back" written out as text rather than set, and a small model's 
 
 ## Hearing
 
-**On a Pi 4, faster-whisper is too slow.** Whisper reads a whole 30-second window however short the request. On a
-real Pi 4 (8 GB, with TARS running), on a 3-second request:
+[`tools/hearing_bench.py`](../tools/hearing_bench.py) hands the same recordings to each setup the way TARS hands
+over a request once you've stopped, and times it until the words come back: what hearing adds after the end of speech.
+The recordings are 133 real requests (8.9 minutes) from one home, said across the room to a speakerphone, some over
+the TV; they aren't published. They're compared word by word with what Deepgram heard at the time, which makes
+mistakes of its own (a device's name heard as a similar-sounding word), so the last column says how often a setup disagrees with
+Deepgram, not how often it's wrong; lower is closer. Rows in [`hearing.jsonl`](hearing.jsonl):
 
-| On the Pi 4 | 3-second request | 12 synthetic requests, words wrong |
-|---|---|---|
-| faster-whisper `tiny.en` | 3.0 s | 1.4% |
-| faster-whisper `base.en` (the default) | 5.8 s | 1.4% |
-| [Moonshine](https://github.com/moonshine-ai/moonshine) tiny, 8-bit ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | 0.9 s | 4.1% |
-| Moonshine base, 8-bit | 1.3 s | 0.0% |
-| A streaming zipformer (sherpa-onnx), after the end of speech | 0.4 s | 19% |
-
-Moonshine (MIT) is built for short audio and is four to six times faster than faster-whisper there; it isn't wired
-into TARS yet. The [simulated Pi 4](simulator.md) gave faster-whisper about four times too fast, so don't size a Pi by
-it. Sent from the Pi to a MacBook's GPU over the home Wi-Fi instead (`[stt] local_url`), the same request came back in
-0.25 s with whisper.cpp's `small.en`.
-
-**On real speech, local hearing is behind Deepgram.** 40 real requests, recorded by a household's speakerphone across
-the room, compared word by word with what Deepgram's Flux heard (which makes mistakes of its own, so this says how
-often they disagree, not who is right):
-
-| Where | Model | Time (median) | Words that differ from Deepgram |
+| Where | Setup | Time (median, 90th) | Words that differ from Deepgram |
 |---|---|---|---|
-| Pi 4 | faster-whisper `tiny.en`, `base.en` | 3.0 s, 5.8 s | 62%, 46% |
-| Pi 4 | the same, with the household's words as hotwords | | 50%, 45% |
-| Pi 4 | Moonshine tiny, base | 0.6 s, 0.9 s | 64%, 55% |
-| MacBook, from the Pi | whisper.cpp `small.en`, `large-v3-turbo` (GPU) | 0.25 s, 0.68 s | 46%, 42% |
-| MacBook, from the Pi | faster-whisper `small.en`, `medium.en` (CPU) | 0.79 s, 2.16 s | 42%, 42% |
+| Mac | **Parakeet 0.6B v2, mlx-audio's server** (MLX) | 0.05 s, 0.10 s | **36%** |
+| Mac | Parakeet 0.6B v3, parakeet-mlx * | 0.07 s, 0.20 s | 35%, but see below |
+| Mac | Parakeet 0.6B v2, int8, inside TARS (`parakeet-0.6b`) | 0.08 s, 0.30 s | 39% |
+| Mac | faster-whisper `large-v3-turbo`, int8 CPU * | 2.80 s, 3.13 s | 39% |
+| Mac | whisper.cpp `small.en`, server (Metal) | 0.15 s, 0.27 s | 42% |
+| Mac | whisper.cpp `large-v3-turbo` (q5_0), server (Metal) | 0.61 s, 0.68 s | 42% |
+| Mac | Parakeet 110M, int8, inside TARS (`parakeet-110m`) | 0.03 s, 0.11 s | 43% |
+| Mac | faster-whisper `small.en`, inside TARS | 0.63 s, 1.18 s | 44% |
+| Mac | faster-whisper `distil-large-v3` * | 2.86 s, 3.17 s | 46% |
+| Mac | faster-whisper `base.en`, inside TARS | 0.22 s, 0.53 s | 47% |
+| Mac | Moonshine base, int8 (sherpa-onnx) * | 0.05 s, 0.21 s | 53% |
+| Pi 4 | **Parakeet 110M, int8 (`parakeet-110m`)** * | 0.58 s, 2.46 s | **43%** |
+| Pi 4 | Parakeet 0.6B v2, int8 (`parakeet-0.6b`) * | 1.83 s, 7.81 s | 39% |
+| Pi 4 | Moonshine base, int8 * | 0.89 s, 3.94 s | 52% |
+| Pi 4 | faster-whisper `tiny.en` * | 2.92 s, 9.87 s | 56% |
+| Pi 4 | faster-whisper `base.en` * | 5.79 s, 13.5 s | 54% |
+| Pi 4, from the Mac | Parakeet 0.6B v2, mlx-audio's server, over Wi-Fi | 0.14 s (in a whole turn) | as on the Mac |
 
-TARS gives faster-whisper the household's words (people, devices) as hotwords, as it gives Deepgram. As a prompt
-through the server's API they didn't help, so they aren't sent there. Without Deepgram's Flux, the recorder's pause rule
-decides when you've finished ([response time](latency.md)). With `[home] local_first`, Vosk listens for a house
-command first, then the rest is written down as above.
+\* Run through the library itself, the same way (the same recordings, model loaded first, one at a time, timed from
+handing the audio over to the words), for engines TARS doesn't run, and on the Pi, where TARS's tools weren't
+installed; the Pi's rows were run with TARS's own service using the same CPU, as it would in use.
 
-**What else it does:** faster-whisper runs on the CPU in int8, with its own speech filter, so a cough, the TV or a hum
-comes back as nothing rather than a made-up "You". Telegram's voice messages go the same way as spoken requests.
+**What came of it.** Parakeet is both faster and closer than Whisper at every size: on a Pi 4, the 110M model is ten
+times faster than faster-whisper `base.en` and closer to Deepgram (43% against 54%), so it's the default for
+`[stt] provider = "local"`. On a Mac, mlx-audio's Parakeet, at full precision on the GPU, was the closest of all.
+Parakeet v3 was a little closer still but is multilingual: it wrote one short English word as a sentence of
+Portuguese, so the English-only v2 is the one to use. Whisper's larger models weren't worth their time, and Moonshine,
+fast as it is, was the furthest from Deepgram.
+
+**Still behind Deepgram.** Even the best local hearing disagrees with Deepgram on about a third of the words of these
+recordings, and much of that is the room: speech across it, over the TV, cut short. Requests said clearly ("turn off
+the AC", "put the news on") come out the same; what's said far away or over other voices often doesn't. Deepgram's
+mistakes are in the count too, so the true gap is smaller than the table makes it look, but it's there. What else
+there is to try: a correct transcript for these recordings to measure against (the [web UI](web-ui.md)'s Review page
+takes corrections), and taking the TV out of the recording first.
+
+**What else it does.** faster-whisper is given the household's words (people, devices) as hotwords, as Deepgram is;
+Parakeet takes none. Without Deepgram's Flux, the recorder's pause rule decides when you've finished ([response
+time](latency.md)). With `[home] local_first`, Vosk listens for a house command first, then the rest is written down as
+above. Telegram's voice messages go the same way as spoken requests.
 
 ## The voice
 
-**Piper** speaks a sentence at a time: on the M1 Max its first audio in about 85 ms, at about 23 times real time; on a
-quiet Pi 4, 0.87 s, and a whole sentence in 1.2 s. Its voices are brought to 24 kHz like every other voice, so a [body
-in another room](bodies.md) plays them as it plays the rest; each sentence is resampled whole, which costs nothing
-measurable. Any of [Piper's voices](https://huggingface.co/rhasspy/piper-voices) works: set `[tts] piper_voice`, and
-it's downloaded on the next start. The default, joe, is CC0; many others are for non-commercial use only, so check a
-voice's `MODEL_CARD`. Of the freely licensed English male voices, joe was the deepest (about 96 Hz) and the easiest for
+[`tools/voice_bench.py`](../tools/voice_bench.py) asks each voice for the same 12 sentences (typical replies, one to
+twenty words), one at a time, the way TARS does, and times two things for every voice, whether it streams or not:
+until its first audio arrives, and until all of it has. Rows in [`voices.jsonl`](voices.jsonl):
+
+| Where | Voice | First audio (median, slowest) | A whole sentence (median) | Times real time |
+|---|---|---|---|---|
+| Mac | Piper joe, inside TARS | 0.10 s, 0.15 s | 0.11 s | 31 |
+| Mac | **Kokoro, mlx-audio's server** (MLX) | 0.14 s, 0.22 s | 0.14 s | 26 |
+| Mac | Kokoro, kokoro-onnx int8 (CPU) * | 0.69 s, 1.19 s | 0.69 s | 4.5 |
+| Mac | Kokoro, sherpa-onnx (CPU) * | 0.94 s, 1.80 s | 0.94 s | 3.1 |
+| Pi 4 | **Piper joe, inside TARS** | 1.16 s, 2.58 s | 1.41 s | 2.0 |
+| Pi 4 | Piper ryan (low quality), inside TARS | 0.68 s, 1.67 s | 0.89 s | 2.6 |
+| Pi 4 | Kokoro, the Mac's mlx-audio server over Wi-Fi | 0.15 s, 0.22 s | 0.17 s | 23 |
+
+\* Run through the library itself, the same way.
+
+**Kokoro** sounds more natural than Piper, and on a Mac's GPU it costs only a few hundredths of a second more; on a
+Mac's CPU it's five to seven times slower, and on a Pi 4's CPU it ran at a quarter of real time (about 10 s a
+sentence, measured earlier with other sentences), so a Pi on its own speaks with Piper. Through mlx-audio's server, it
+needs nothing in TARS's own environment: TARS speaks to it as it speaks to OpenAI. Its model and voices are
+Apache-2.0; mlx-audio is MIT.
+
+**Piper** joe is CC0. Any of [Piper's voices](https://huggingface.co/rhasspy/piper-voices) works: set `[tts]
+piper_voice`, and it's downloaded on the next start; many are for non-commercial use only, so check a voice's
+`MODEL_CARD`. Of the freely licensed English male voices, joe was the deepest (about 96 Hz) and the easiest for
 faster-whisper to understand (3% of words wrong over six of TARS's lines, against 8-19% for bryce, norman and john).
-`[tts] effect = "tars"` works on it too.
+A low-quality voice is faster on a Pi (ryan, above), but thinner. Piper's voices are brought to 24 kHz like every
+other voice, a sentence at a time, so a [body in another room](bodies.md) plays them as it plays the rest.
+`[tts] effect = "tars"` works on every voice. Piper is GPL-3.0 and an optional extra: TARS's own code stays MIT, and
+an install with Piper in it is also under Piper's terms ([attribution](../ATTRIBUTION.md)).
 
-**Kokoro** (Apache-2.0) ran at 7-8 times real time on the M1 Max, but at a quarter of real time
-on a Pi 4 (10 s a sentence), and its Python package doesn't support Python 3.14 yet, so it isn't an option for TARS
-for now.
+## How these were measured
 
-Piper is GPL-3.0 and an optional extra: TARS's own code stays MIT, and an install with Piper in it is also under Piper's
-terms ([attribution](../ATTRIBUTION.md)).
+Every setup in a table was given the same input and timed between the same two points, so the numbers compare:
+
+- **The same input.** The hearing tables, the same 133 recordings; the voice tables, the same 12 sentences; the turn
+  table, the same 8 spoken questions with the same room tone around them.
+- **The same points.** Hearing: from handing the finished recording over to having its words. The voice: from asking
+  for a sentence to its first audio, and to its last, for every voice, so one that streams and one that doesn't are
+  timed alike. A turn: from the end of speech, found in the audio itself, to the first sound.
+- **Warm, one at a time.** Each setup loads its model with one untimed request first; nothing else of the benchmark's
+  runs alongside. On the Pi, TARS's own service was running, as it would be.
+- **Through TARS where it can.** `tools/hearing_bench.py` and `tools/voice_bench.py` use the same code TARS uses, from
+  whatever `--set` picks, so a row is what TARS would do. Rows marked * were run through the library directly, the
+  same way, for what TARS doesn't run.
+- **The same machines.** A MacBook (M1 Max, 32 GB) and a Raspberry Pi 4 (8 GB), on the same home Wi-Fi.
+
+To run them on your own machine and recordings:
+
+```bash
+uv run python tools/hearing_bench.py --clips path/to/recordings --set stt.provider=local --set stt.local_model=parakeet-110m
+uv run python tools/voice_bench.py --set tts.provider=piper
+uv run python tools/latency_bench.py --set stt.provider=local --set tts.provider=piper \
+  --set llm.local_model=mlx-community/Qwen3-4B-Instruct-2507-8bit --set llm.local_url=http://localhost:8090/v1
+```
+
+`--clips` is a folder of 16 kHz mono WAVs and a `set.json` listing them, each with what was said:
+`[{"file": "1.wav", "text": "turn off the lights"}]`. The cloud's hearing and voices can be run the same way with
+their keys in `.env` (a fraction of a cent a run); they aren't in these tables yet.
 
 ## What's different without OpenAI
 
