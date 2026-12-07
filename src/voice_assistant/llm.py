@@ -383,8 +383,9 @@ NEEDS_SENDING = (
 )
 NEEDS_REMINDING = "setting, cancelling or putting off a timer, a reminder or a message for someone"
 NEEDS_THINKING = (
-    "a question that needs real thinking: planning something, comparing options, or working through several steps "
-    "or a tricky calculation; never small talk, a plain fact, or anything the web answers"
+    "a question that needs real thinking: planning something (a trip, a party, a budget), comparing options, or "
+    "working through several steps or a tricky calculation; never small talk, a plain fact, or anything the web "
+    "answers"
 )
 # A hand-off's first words are already said when OpenAI's model takes over ("Timer set. Let me think about that for
 # a moment."): it carries on from them, rather than starting the reply again.
@@ -458,8 +459,9 @@ def abilities(
         parts.append(
             "Never say you can't do something you can hand over, or that you'll look it up or think it over: hand it "
             "over. Answer everything else yourself."
-            + " The line before a hand-off is the only exception."
-            * (LOOK_UP in [m for m, *_ in hand_offs])
+            + " The line before a hand-off is the only exception." * (LOOK_UP in [m for m, *_ in hand_offs])
+            + f" Planning something, comparing options or working something out is never what you can't do: {PONDER}."
+            * (PONDER in [m for m, *_ in hand_offs])
         )
     if hand_offs and can:
         parts.append(

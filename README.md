@@ -110,8 +110,10 @@ each timed the same way, from the end of speech to TARS's first sound, on the sa
 What it costs: the 4B model gets every one of the capability benchmark's requests right on a Mac (156/156, MLX's
 8-bit build), but there's no web search or thinking model without an OpenAI key; and the best local hearing, of 16
 setups measured on 133 real requests said across a room, still disagrees with Deepgram on about a third of the words.
-The Mac needs Apple silicon and about 10 GB of memory free while it serves. Every option tried, with its numbers and
-the setup steps: [running everything at home](docs/local.md).
+The Mac needs Apple silicon and about 10 GB of memory free while it serves. Or mix them: the brain on a Mac, which is
+most of what a cloud home pays for, with Deepgram's hearing, Cartesia's voice and OpenAI's web search kept, and the
+cloud's brain answering while the Mac sleeps ([local first](docs/local.md#local-first-the-cloud-when-its-needed)).
+Every option tried, with its numbers and the setup steps: [running everything at home](docs/local.md).
 
 ## In numbers
 
