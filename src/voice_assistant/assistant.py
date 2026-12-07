@@ -866,16 +866,18 @@ class Assistant:
         self._reread_reminders()
 
     def _focus_on(self, wake: Wake) -> FocusedSpeech | None:
-        """Hearing only whoever woke it, for this conversation: when [extract] is on, the wake was said over other
-        speech by someone enrolled, and this body records here (a network body's recording isn't ours to steer)."""
-        if not (self._focus_maker and wake.audio is not None and hasattr(self.body, "recorder")):
+        """Hearing only whoever woke it, for this conversation, when [extract] is on and this body records here (a
+        network body's recording isn't ours to steer): with a TV on, tentatively, until their voice comes out of the
+        mix; or after a wake said over other speech by someone enrolled ([extract] focus_when)."""
+        if not (self._focus_maker and hasattr(self.body, "recorder")):
             return None
+        tv_on = self._tv is not None and self._tv.on()
         try:
-            focus = self._focus_maker.for_wake(wake.audio)
+            focus = self._focus_maker.for_conversation(wake.audio, tv_on)
         except Exception as e:  # noqa: BLE001 - heard as always
             print(f"(couldn't set up hearing one voice: {e!r})")
             return None
-        if focus:
+        if focus and focus.heard:
             print("(said over other voices: listening for that voice alone)")
         return focus
 

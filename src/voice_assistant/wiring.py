@@ -262,7 +262,7 @@ def make_trigger(cfg: Config, push_to_talk: bool, root: Path, journal=None):
 def second_chance(cfg: Config, root: Path):
     """The wake's second chance over the TV ([extract], extract.py), or None when it's off or nobody's enrolled."""
     x = cfg.extract
-    if not (x.enabled and x.url):
+    if not (x.enabled and x.url and x.second_chance):
         return None
     from .extract import Extractor, SecondChance
     from .vad import SileroVAD
@@ -280,8 +280,8 @@ def second_chance(cfg: Config, root: Path):
 
 
 def request_focus(cfg: Config, root: Path):
-    """After a wake said over the TV by someone enrolled: their voice alone for the conversation ([extract],
-    extract.RequestFocus), or None."""
+    """With a TV on, or after a wake said over other speech by someone enrolled ([extract] focus_when): their voice
+    alone for the conversation ([extract], extract.RequestFocus), or None."""
     x = cfg.extract
     if not (x.enabled and x.url):
         return None
@@ -308,6 +308,8 @@ def request_focus(cfg: Config, root: Path):
         x.mixed_level_db,
         voices.embed,
         x.same_voice,
+        x.focus_when,
+        SileroVAD(root / cfg.recorder.vad_model),  # the raw audio's, while a focus over the TV is tentative
     )
 
 

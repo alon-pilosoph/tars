@@ -198,11 +198,14 @@ threshold = 0.5
 
 
 [extract]
-# Experimental: a second chance for the wake word over the TV. When the double-check turns a wake down that was said
-# over other speech, each enrolled voice is taken out of the mix by an extraction server and checked again; a guest's
-# "hey TARS" is judged exactly as without it. The server (tools/extract_server.py) needs a GPU or a fast computer: on
-# a Pi 4 one wake takes 23 s. Enroll by putting a few of each person's ordinary requests (16 kHz WAVs) in
-# voice_data/enroll/<name>/.
+# Experimental: hearing one enrolled voice over the TV. An extraction server (tools/extract_server.py) takes that
+# person's voice out of the mix; it needs a GPU or a fast computer (on a Pi 4 one wake takes 23 s). Enroll by putting a
+# few of each person's ordinary requests (16 kHz WAVs) in voice_data/enroll/<name>/. It does two things:
+#  - the request: with a TV on ([home] tvs), the recording listens for the enrolled person's voice in the mix, and
+#    once it's there, their turn ends when they stop (not when the TV does) and only their voice is transcribed.
+#    Anyone else talking is heard as always. docs/wake-word.md#a-second-chance-over-the-tv-experimental
+#  - the wake (second_chance): when the double-check turns a wake down that was said over other speech, each enrolled
+#    voice is taken out of the mix and checked again; a guest's "hey TARS" is judged exactly as without it.
 enabled = false
 url = ""
 timeout_s = 1.5
@@ -220,6 +223,11 @@ same_voice = 0.4
 # The second chance answers only a voice that, taken out, sounds at least this much like that person's reference.
 # Live, without it, six of the seven wakes it answered were the TV's (0.08-0.41); the household member's own was 0.63.
 again_same_voice = 0.5
+# The wake's second chance; false focuses only the request.
+second_chance = true
+# Which conversations listen for one voice: "tv" (a TV in [home] tvs is on, with exactly one person enrolled),
+# "speech" (the wake was said over other speech, by someone it can tell is enrolled), or "either".
+focus_when = "tv"
 [learning]
 # Record every wake and near-miss with its audio, and what's said by voice as audio (in voice_data/events/, never
 # leaves this machine), for the web UI (voice-assistant --web) and for retraining. Off, none of that is kept; the

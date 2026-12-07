@@ -477,6 +477,26 @@ with real TV talking on after them, recordings that ended within 6 s of his last
 of 48 (voice 0 and 5 dB over the TV), about 1.3-1.5 s after it. The server takes about 0.2 s of GPU time per 0.48 s,
 so it keeps up as he talks; if it fails, the recording carries on hearing the raw audio.
 
+**With a TV on, without asking first** (`focus_when = "tv"`, the default). Live, deciding that a wake was said over
+other speech, and by whom, rarely worked and cost the greeting: the speakerphone cuts the TV to silence the moment
+someone close speaks up, so the window before the name looked quiet with a TV talking, and finding whose voice it was
+held "Yes?" back by 2-4.5 s. A TV the house says is on ([home] tvs) settles the first question, and with one person
+enrolled, the second needs no answer: the focus is tentative. Nothing is sent before "Yes?"; the recording hears the
+raw audio as always until the enrolled voice comes out of the mix, and only from then on does their silence end the
+turn and their voice alone get transcribed. Someone else talking (a guest, a household member not enrolled) comes out
+as nothing, so they're heard exactly as without it.
+
+Why it matters: an English-only recognizer handed a short request followed by a TV talking in another language often
+gives back nothing at all, and with a TV in English it adds the TV's lines to the request. Offline, on the owner's
+short commands over a real hour of TV recorded on a living room speakerphone (half the news in another language, half
+an English reality show), with 8 s of TV after each, a recognizer (Parakeet 0.6B) given the whole recording got
+2-21% of them word for word; given only the stretch of the request, 7-43%; with clean audio, 82%. On nine real
+requests said over the TV, the tentative focus's transcript had 14% word errors against 29% for the whole recording
+(the same recognizer), and the two whose recordings had run on with the TV for 8 and 12 s ended about 2 s in, when
+the speaker stopped. A TV alone can come out of the extraction sounding like speech, so a wake with nobody talking may
+end sooner, on a few of the TV's words instead of all of them, which the brain meets as it does the TV's lines
+without the focus.
+
 ## Limitations
 
 - **The owner's soft *t*** is the main reason for the generic setup's missed takes, and stage 1 never fired on most

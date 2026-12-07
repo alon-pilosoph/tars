@@ -17,10 +17,14 @@ from pathlib import Path
 import numpy as np
 
 from .audio import SAMPLE_RATE
+from .config import FOCUS_WHEN
 
 ENROLL_MAX_S = 15.0  # of each person's reference audio: enough for the speaker encoder, small to send
 NAME_S = 1.2  # the end of a wake window that holds "hey TARS"; what's before it is what was around it
 STEP = 512  # the speech detector's step
+# When a conversation hears one voice alone ([extract] focus_when): with a TV on, after a wake said over other speech,
+# or either.
+OVER_TV, OVER_SPEECH, EITHER = FOCUS_WHEN
 
 
 def _rms(x: np.ndarray) -> float:
@@ -161,9 +165,15 @@ class FocusedSpeech:
     last word as in quiet; about 0.2 s of GPU time per step."""
 
     STEP_S, CONTEXT_S = 0.48, 3.0
+    HEARD = 0.5  # how sure the speech detector must be, of a step of their extracted voice, that they're talking
 
-    def __init__(self, extractor: Extractor, reference: np.ndarray, detector):
+    def __init__(self, extractor: Extractor, reference: np.ndarray, detector, raw_detector=None):
+        """`raw_detector`: a tentative focus, for when it isn't known that they're the one talking (a wake with the TV
+        on): until their voice is heard in what comes back, the recording hears the raw audio through this detector,
+        as without a focus, and `pcm()` is None. Someone else talking (a guest, someone not enrolled) is then heard
+        as always rather than taken out with the TV."""
         self._extractor, self._reference, self._detector = extractor, reference, detector
+        self._raw_detector = raw_detector
         self._step, self._context = int(self.STEP_S * SAMPLE_RATE), int(self.CONTEXT_S * SAMPLE_RATE)
         self.reset()
 
@@ -173,12 +183,16 @@ class FocusedSpeech:
         self._pending = 0
         self._last = 0.0
         self.failed = False
+        self.heard = self._raw_detector is None
         self._detector.reset()
+        if self._raw_detector is not None:
+            self._raw_detector.reset()
 
     def __call__(self, block: np.ndarray) -> float:
         self._raw.append(block)
         if self.failed:
-            return self._detector(block)
+            return self._as_raw(block)
+        raw_p = None if self.heard else self._raw_detector(block)
         self._pending += len(block)
         if self._pending >= self._step:
             raw = np.concatenate(self._raw)
@@ -186,31 +200,64 @@ class FocusedSpeech:
             if voice is None:
                 self.failed = True
                 self._detector.reset()
-                return self._detector(block)
+                return self._as_raw(block) if raw_p is None else raw_p
             newest = voice[-self._pending :]
             self._voice.append(newest)
             self._last = max(self._detector(newest[i : i + STEP]) for i in range(0, len(newest) - STEP + 1, STEP))
             self._pending = 0
-        return self._last
+            if not self.heard and self._last >= self.HEARD:
+                self.heard = True
+                print("(their voice heard over the TV: listening to it alone)")
+        return self._last if self.heard else raw_p
+
+    def _as_raw(self, block: np.ndarray) -> float:
+        """The raw audio's speech, once the server has failed: through the raw detector if there is one, else the
+        focused one, which now hears raw audio."""
+        return (self._raw_detector or self._detector)(block)
 
     def pcm(self) -> np.ndarray | None:
-        """What they said, the TV taken out; None if the server failed (then the raw recording is what there is)."""
-        return None if self.failed or not self._voice else np.concatenate(self._voice)
+        """What they said, the TV taken out; None if the server failed or, tentative, their voice was never heard
+        (then the raw recording is what there is)."""
+        return None if self.failed or not self.heard or not self._voice else np.concatenate(self._voice)
 
 
 class RequestFocus:
-    """After a wake by an enrolled person said over other speech: their voice alone, for the whole conversation.
-    `for_wake` decides; the recording then uses the FocusedSpeech it returns as its speech detector, and `transcribe`
-    sends what they said, without the TV, as a finished recording (the streaming service would hear the TV). The
-    brain isn't told: a note that the transcript may hold other voices' words made it find the right request less
-    often (extracted voice, +5/0/-5 dB: 88/81/58% without the note, 79/81/50% with), the transcript is clean enough."""
+    """With a TV on, or after a wake by an enrolled person said over other speech: their voice alone, for the whole
+    conversation. `for_conversation` decides; the recording then uses the FocusedSpeech it returns as its speech
+    detector, and `transcribe` sends what they said, without the TV, as a finished recording (the streaming service
+    would hear the TV). The brain isn't told: a note that the transcript may hold other voices' words made it find
+    the right request less often (extracted voice, +5/0/-5 dB: 88/81/58% without the note, 79/81/50% with), the
+    transcript is clean enough."""
 
     def __init__(self, extractor: Extractor, detector, transcribe: Callable[[bytes], str], share: float,
-                 level_db: float, embed: Callable[[np.ndarray], np.ndarray], same_voice: float):  # fmt: skip
+                 level_db: float, embed: Callable[[np.ndarray], np.ndarray], same_voice: float,
+                 when: str = OVER_SPEECH, raw_detector=None):  # fmt: skip
+        """`when`: which conversations get it (FOCUS_WHEN). `raw_detector`: another speech detector like `detector`,
+        for the raw audio of a tentative focus (for_tv)."""
         self._extractor, self._detector, self._transcribe = extractor, detector, transcribe
         self._share, self._level_db = share, level_db
         self._embed, self._same_voice = embed, same_voice
+        self._when, self._raw_detector = when, raw_detector
         self._prints: dict[str, np.ndarray] | None = None
+
+    def for_conversation(self, audio: np.ndarray | None, tv_on: bool) -> FocusedSpeech | None:
+        """The focus for a conversation from a wake: a tentative one with a TV on (for_tv), else one for a wake said
+        over other speech by someone enrolled (for_wake), as `when` allows."""
+        if tv_on and self._when in (OVER_TV, EITHER) and (focus := self.for_tv()):
+            return focus
+        return self.for_wake(audio) if self._when in (OVER_SPEECH, EITHER) else None
+
+    def for_tv(self) -> FocusedSpeech | None:
+        """With a TV on, a tentative focus on the one enrolled person: nothing is sent before "Yes?" (finding out
+        who woke it took seconds live, with "Yes?" waiting), and the recording hears the raw audio as always until
+        their voice comes out of the mix. The test for other speech before the wake isn't asked either: the
+        speakerphone cuts the TV to silence when someone close speaks up, so live it rarely saw the TV that was on.
+        None with nobody, or more than one person, enrolled: whose voice to listen for isn't known then."""
+        if len(self._extractor.voices) != 1 or self._raw_detector is None:
+            return None
+        name, reference = next(iter(self._extractor.voices.items()))
+        print(f"(a TV is on: listening for {name}'s voice over it)")
+        return FocusedSpeech(self._extractor, reference, self._detector, self._raw_detector)
 
     def _voiceprints(self) -> dict[str, np.ndarray]:
         if self._prints is None:
