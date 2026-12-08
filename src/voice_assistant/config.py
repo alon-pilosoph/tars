@@ -242,7 +242,7 @@ HOME_SENSORS = ("sensor", "binary_sensor", "device_tracker")
 ANDROID_TV = "androidtv"
 # A Home Assistant camera, shown or watched rather than switched ([[home.devices]] kind = "camera", entity = camera.*).
 CAMERA = "camera"
-# A 64x64 LED panel TARS draws pictures for with OpenAI's image model ([[home.devices]] kind = "display").
+# A 64x64 LED panel TARS draws pictures for with an image model ([[home.devices]] kind = "display").
 DISPLAY = "display"
 SPOTIFY = "spotify"  # [[home.devices]] kind: Spotify, played on a Spotify device in the house (docs/home.md#spotify)
 # How long a camera's "watch" live link stays good for, in seconds, when [[home.devices]] watch_seconds isn't set.
@@ -959,7 +959,9 @@ def _home_problems(home: HomeConfig) -> list[str]:
             for key in ("style", "model", "quality"):
                 if key in d and not (isinstance(d[key], str) and d[key].strip()):
                     problems.append(f"{where} ({DISPLAY}): {key} is the image model's, as a name")
-            extra = [k for k in d if k not in ("name", "kind", "service", "style", "model", "quality")]
+            if "host" in d and not (isinstance(d["host"], str) and d["host"].strip()):
+                problems.append(f"{where} ({DISPLAY}): host is the panel's address, like tars-panel.local")
+            extra = [k for k in d if k not in ("name", "kind", "service", "style", "model", "quality", "host")]
             problems += [f"{where} ({DISPLAY}) has no setting {k}" for k in extra]
         elif kind == SPOTIFY:
             if not (isinstance(d.get("play_on"), str) and d["play_on"].strip()):

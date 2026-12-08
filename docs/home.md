@@ -282,8 +282,30 @@ is scaled up whole; finer art is shrunk and snapped back to its own colours; any
 Art that's 64x64 already (Retro Diffusion's) is taken as it is, and anything see-through is an LED that's off.
 
 Either way, dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the
-panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The panel
-itself isn't driven yet: the last frame is kept in `display/last.png` for when it is.
+panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The last
+frame is kept in `display/last.png`.
+
+The panel itself, with `host` set to its address: an Adafruit MatrixPortal S3 plugged onto the back of a 64x64 HUB75
+panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each picture goes to it as well as to the
+page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
+panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
+the firmware's `secrets.h`). Brightness is the board's Up and Down buttons, nine steps from off, kept across restarts
+and capped so one USB-C supply runs it all.
+
+Putting it together:
+
+- **The E jumper.** A 64x64 panel needs the fifth address line: on the back of the MatrixPortal, bridge the middle
+  pad of the "8 / 16" jumper to 8 with a blob of solder (16 for panels that take E on pin 16; the panel's datasheet
+  says).
+- **Flash it first, on its own**, by USB from a computer: copy `src/secrets.example.h` to `src/secrets.h` and fill it
+  in, then `pio run -e usb -t upload` in `firmware/led-panel`. Later updates go over Wi-Fi (`pio run -e ota -t
+  upload`). Off the panel, a computer's USB port isn't asked for the panel's current.
+- **The board hangs past the panel's edge.** It plugs onto the panel's input connector (the one the arrows point away
+  from) with its body sticking out beyond the panel, Up and Down buttons at the edge. Lying over the panel instead
+  turns it round: every pin lands on the wrong signal, and the panel stays dark.
+- **Power.** One of the panel lead's 4-pin plugs into the panel's power socket; its red fork under the board's 5V
+  screw, black under GND. Then a USB-C charger that gives 5 V at 3 A, into the board. On power-up the panel shows a
+  test card (colour bars, ramps, a white frame) and a dot bottom right that turns green once it's on Wi-Fi.
 
 ### House commands on the Pi
 

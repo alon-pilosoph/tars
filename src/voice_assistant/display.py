@@ -1,7 +1,8 @@
 """A 64x64 LED panel by the house's TARS ([[home.devices]] kind = "display", docs/home.md#a-display): asked to draw
 something, TARS has an image model paint it as pixel art, puts that art on the panel's 64x64 grid, and sends a picture
-of how the panel shows it to the asker's TARS page and chat. The frame is kept (display/last.png) for the panel
-itself, which nothing drives yet.
+of how the panel shows it to the asker's TARS page and chat. With the panel's address (host), the frame also goes to
+the panel itself: an Adafruit MatrixPortal S3 on our own firmware (firmware/led-panel), over the house's Wi-Fi. The
+last frame is kept (display/last.png).
 
 Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
 the few words asked for (its own prompt expansion, left on). OpenAI's image model is the fallback, without a Retro
@@ -14,7 +15,10 @@ The preview follows the panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565
 brightness window), where drawing values below about 8 light nothing: dark colours are lifted so they still show."""
 
 import base64
+import hashlib
+import hmac
 import io
+import socket
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +38,9 @@ MODEL = "gpt-image-2.6-sunburst"  # it kept to the asked grid where chatgpt-imag
 QUALITY = "medium"
 TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
 FRAME_FILE = Path("display") / "last.png"
+PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KEY
+PANEL_PORT = 8790
+PANEL_TIMEOUT_S = 5
 FLOOR = 34  # the dimmest a coloured cell is drawn: below about 8 the panel lights nothing, and the curve eats more
 MIN_GRID = 0.7  # how well a grid must rebuild the image for it to count as pixel art
 # How much worse than the best grid the asked-for 64x64 may rebuild the image and still be read. A model paints a few
@@ -335,27 +342,60 @@ class OpenAIImages:
         return base64.b64decode(data)
 
 
+# The panel itself
+
+
+class Panel:
+    """The MatrixPortal's firmware: it says "tars-panel 1 <nonce>", is answered with an HMAC of the nonce under the
+    shared key, then takes "frame" and 64x64 RGB bytes and says "shown"."""
+
+    def __init__(self, host: str, key: str, port: int = PANEL_PORT, timeout: float = PANEL_TIMEOUT_S):
+        self.host, self._key, self.port, self.timeout = host, key.encode(), port, timeout
+
+    def show(self, frame: np.ndarray) -> None:
+        """Raises HomeError, saying why, when the panel doesn't show it."""
+        try:
+            with socket.create_connection((self.host, self.port), timeout=self.timeout) as s, s.makefile("rwb") as f:
+                hello = f.readline().split()
+                if len(hello) != 3 or hello[0] != b"tars-panel":
+                    raise HomeError(f"{self.host} isn't the panel")
+                f.write(b"auth " + hmac.new(self._key, hello[2], hashlib.sha256).hexdigest().encode() + b"\n")
+                f.flush()
+                if f.readline().strip() != b"ok":
+                    raise HomeError("the panel didn't take TARS's key: check DISPLAY_PANEL_KEY")
+                f.write(b"frame\n" + np.ascontiguousarray(frame, dtype=np.uint8).tobytes())
+                f.flush()
+                said = f.readline().decode(errors="replace").strip()
+        except OSError as e:
+            raise HomeError(f"the panel at {self.host} didn't answer ({e.strerror or e})") from None
+        if said != "shown":
+            raise HomeError(f"the panel said {said or 'nothing'}")
+
+
 # The device
 
 
 class Display(Device):
     actions = (STATUS, DRAW)
 
-    def __init__(self, name: str, painter, root: Path):
+    def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
         super().__init__(name)
-        self.painter, self._root = painter, root
+        self.painter, self._root, self.panel = painter, root, panel
 
     def what(self) -> str:
         return (
             f"the {self.name}, a 64x64 LED panel: draw (goal: what to draw, in their own few words; the image model "
-            "fills in the details) paints it as pixel art and sends a picture of the panel to the TARS page and "
-            f"chat; {self.painter.what} each"
+            "fills in the details) paints it as pixel art, "
+            + ("shows it on the panel, " if self.panel else "")
+            + f"and sends a picture of the panel to the TARS page and chat; {self.painter.what} each"
         )
 
     def status(self) -> str:
         frame = self._root / FRAME_FILE
         last = "has a picture ready" if frame.exists() else "hasn't drawn anything yet"
-        return f"{self.name}: {last}; the panel itself isn't connected yet, so pictures go to the TARS page and chat"
+        if self.panel:
+            return f"{self.name}: {last}; pictures go to the panel at {self.panel.host}, and to the TARS page and chat"
+        return f"{self.name}: {last}; no panel set (host), so pictures go to the TARS page and chat only"
 
     def slow(self, action: str, args: dict) -> bool:
         return action == DRAW
@@ -374,24 +414,37 @@ class Display(Device):
         atomic_write(self._root / FRAME_FILE, png(frame))
         name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
         request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
-        return f"sent: a picture of {goal} as the panel shows it is on the TARS page and in the chat"
+        sent = f"a picture of {goal} as the panel shows it is on the TARS page and in the chat"
+        if not self.panel:
+            return "sent: " + sent
+        try:
+            self.panel.show(frame)
+        except HomeError as e:
+            return f"not confirmed: the panel didn't show it ({e}); {sent}"
+        return f"done: the panel shows {goal}, and {sent}"
 
 
 def make(name: str, spec: dict, context) -> Display:
     """A [[home.devices]] entry with kind = "display". Retro Diffusion paints when .env has its key (or service says
-    so), else OpenAI's image model."""
+    so), else OpenAI's image model. With host, the panel there shows each picture."""
     from .config import OPENAI_KEY
 
     try:
         import PIL  # noqa: F401 - only whether it's there
     except ImportError:
         raise ValueError("it needs Pillow: uv sync") from None
+    panel = None
+    if spec.get("host"):
+        key = context.secret(PANEL_KEY)
+        if not key:
+            raise ValueError(f"it has a panel at {spec['host']}, and there's no {PANEL_KEY} in .env")
+        panel = Panel(spec["host"], key)
     service = spec.get("service") or (RETRO if context.secret(RETRO_KEY) else OPENAI)
     if service == RETRO:
         key = context.secret(RETRO_KEY)
         if not key:
             raise ValueError(f"it draws with Retro Diffusion, and there's no {RETRO_KEY} in .env")
-        return Display(name, RetroDiffusion(key, spec.get("style") or RETRO_STYLE), context.root)
+        return Display(name, RetroDiffusion(key, spec.get("style") or RETRO_STYLE), context.root, panel)
     from openai import OpenAI
 
     key = context.secret(OPENAI_KEY)
@@ -399,4 +452,4 @@ def make(name: str, spec: dict, context) -> Display:
         raise ValueError(f"it draws with an image model: put {RETRO_KEY} (or {OPENAI_KEY}) in .env")
     client = OpenAI(api_key=key, timeout=TIMEOUT_S, max_retries=1)
     painter = OpenAIImages(client, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
-    return Display(name, painter, context.root)
+    return Display(name, painter, context.root, panel)

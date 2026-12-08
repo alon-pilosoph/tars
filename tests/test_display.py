@@ -15,7 +15,7 @@ from PIL import Image
 from voice_assistant import display, usage
 from voice_assistant.config import HomeConfig, _home_problems
 from voice_assistant.conversations import FILE, SentItem
-from voice_assistant.display import FRAME_FILE, SIZE, Display, OpenAIImages, RetroDiffusion, fit, preview
+from voice_assistant.display import FRAME_FILE, SIZE, Display, OpenAIImages, Panel, RetroDiffusion, fit, preview
 from voice_assistant.home import HomeError, Request, home_tool
 
 RNG = np.random.default_rng(7)
@@ -244,3 +244,71 @@ def test_a_retro_diffusion_picture_is_priced_per_picture():
 def test_who_paints_is_one_of_the_two():
     assert problems({"name": "d", "kind": "display", "service": "retrodiffusion", "style": "rd_core__painterly"}) == []
     assert any("service is" in p for p in problems({"name": "d", "kind": "display", "service": "midjourney"}))
+
+
+class FakePanel:
+    """The firmware's side of the talk, on a socket pair: hello, key check, one frame."""
+
+    def __init__(self, key: str = "panel-key", answer: bytes = b"shown"):
+        import socket
+        import threading
+
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.key, self.answer, self.got = key.encode(), answer, None
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        import hashlib
+        import hmac
+
+        conn, _ = self.server.accept()
+        with conn, conn.makefile("rwb") as f:
+            f.write(b"tars-panel 1 abc123\n")
+            f.flush()
+            said = f.readline().strip()
+            if said != b"auth " + hmac.new(self.key, b"abc123", hashlib.sha256).hexdigest().encode():
+                f.write(b"failed auth\n")
+                f.flush()
+                return
+            f.write(b"ok\n")
+            f.flush()
+            assert f.readline().strip() == b"frame"
+            self.got = f.read(64 * 64 * 3)
+            f.write(self.answer + b"\n")
+            f.flush()
+
+
+def test_draw_puts_the_frame_on_the_panel(tmp_path):
+    fake = FakePanel()
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, Panel("127.0.0.1", "panel-key", fake.port))
+    turn = Collected()
+    answer = d.call("draw", {"goal": "a red fox"}, turn.request)
+    assert answer.startswith("done: the panel shows a red fox")
+    assert np.frombuffer(fake.got, np.uint8).reshape(64, 64, 3).tolist() == ART.tolist()
+    assert len(turn.items) == 1  # and the picture still goes to the page and chat
+    assert "127.0.0.1" in d.status()
+
+
+def test_a_wrong_key_is_said_and_the_picture_still_sent(tmp_path):
+    fake = FakePanel(key="the-panels-own")
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, Panel("127.0.0.1", "another", fake.port))
+    turn = Collected()
+    answer = d.call("draw", {"goal": "a cat"}, turn.request)
+    assert answer.startswith("not confirmed: the panel didn't show it") and "DISPLAY_PANEL_KEY" in answer
+    assert len(turn.items) == 1
+
+
+def test_a_panel_that_is_off_is_said(tmp_path):
+    import socket
+
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]  # closed again before the call: nothing listens there
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, Panel("127.0.0.1", "k", port, timeout=1))
+    answer = d.call("draw", {"goal": "a cat"}, Collected().request)
+    assert answer.startswith("not confirmed: the panel didn't show it (the panel at 127.0.0.1 didn't answer")
+
+
+def test_a_display_host_is_an_address():
+    assert problems({"name": "d", "kind": "display", "host": "tars-panel.local"}) == []
+    assert any("host is the panel's address" in p for p in problems({"name": "d", "kind": "display", "host": ""}))
