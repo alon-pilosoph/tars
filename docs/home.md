@@ -295,8 +295,8 @@ after a picture puts the panel out, in the background, while TARS says its goodb
 Every picture is kept in `display/history`: a PNG each, and `history.jsonl` with what was asked, the prompt sent for
 it, who painted it and when. The display's status lists them, newest first, so "show me the fox again" (**show**)
 puts the one asked for back on the panel without painting it again or paying for it; without the panel it goes to the
-chat instead. Brightness is the board's Up and Down buttons, nine steps from off, kept across restarts
-and capped so one USB-C supply runs it all.
+chat instead. Brightness is the board's Up and Down buttons, nine steps from off, capped so one USB-C
+supply runs it all. The last lit step is kept across restarts; off is for now, and the next picture lights it again.
 
 Putting it together:
 
@@ -310,8 +310,9 @@ Putting it together:
   from) with its body sticking out beyond the panel, Up and Down buttons at the edge. Lying over the panel instead
   turns it round: every pin lands on the wrong signal, and the panel stays dark.
 - **Power.** One of the panel lead's 4-pin plugs into the panel's power socket; its red fork under the board's 5V
-  screw, black under GND. Then a USB-C charger that gives 5 V at 3 A, into the board. On power-up the panel shows a
-  test card (colour bars, ramps, a white frame) and a dot bottom right that turns green once it's on Wi-Fi.
+  screw, black under GND. Then a USB-C charger that gives 5 V at 3 A, into the board. The panel starts dark,
+  after a power cut too. Hold Up while plugging it in for a test card instead (colour bars, ramps, a white frame) and
+  a dot bottom right that turns green once it's on Wi-Fi.
 
 ### House commands on the Pi
 

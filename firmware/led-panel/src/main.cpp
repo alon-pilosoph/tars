@@ -1,6 +1,7 @@
 // TARS's LED panel: a 64x64 HUB75 panel (1/32 scan, E line on pin 8) driven by an Adafruit MatrixPortal S3 plugged
-// onto it. It draws nothing of its own: TARS sends whole frames and it shows them. On power-up it shows a test card
-// (colour bars, a grey ramp, a white frame round the edge) so the wiring can be checked before any Wi-Fi.
+// onto it. It draws nothing of its own: TARS sends whole frames and it shows them. It starts dark, after a power cut
+// too. Held Up while it powers up, it shows a test card instead (colour bars, ramps, a white frame round the edge, and
+// a dot bottom right, red until it's on Wi-Fi, then green), so the wiring can be checked before any Wi-Fi.
 //
 // TARS connects on TCP port 8790 and proves it has the key: the panel says "tars-panel 1 <nonce>", TARS answers
 // "auth <HMAC-SHA256(key, nonce) in hex>" and gets "ok". Then, a line each:
@@ -8,7 +9,8 @@
 //   clear        all off: "cleared"
 //
 // Brightness is the board's Up and Down buttons (at the panel's edge), a step a press, held to keep going; the
-// lowest step is off. It's kept across restarts. The top step is capped so one USB-C supply (5 V, 3 A) powers board
+// lowest step is off. The last lit step is kept across restarts, and a picture from TARS while it's off lights it at
+// that step again: off is for now, not for the next picture. The top step is capped so one USB-C supply (5 V, 3 A) powers board
 // and panel: full white at full brightness draws more than that.
 #include <Arduino.h>
 #include <ArduinoOTA.h>
@@ -108,6 +110,10 @@ static void show_frame() {
     }
   panel->flipDMABuffer();
   shown_any = true;
+  if (level == 0) {  // turned off with the buttons: a new picture is asked for to be seen
+    level = constrain((int)saved.getUChar("level", START_LEVEL), 1, NLEVELS - 1);
+    panel->setBrightness8(LEVELS[level]);
+  }
   answer("shown");
 }
 
@@ -149,7 +155,7 @@ static void buttons() {
   level = constrain(level + (up ? 1 : -1), 0, NLEVELS - 1);
   if (level == was) return;
   panel->setBrightness8(LEVELS[level]);
-  saved.putUChar("level", level);
+  if (level > 0) saved.putUChar("level", level);
 }
 
 void setup() {
@@ -163,12 +169,21 @@ void setup() {
   panel = new MatrixPanel_I2S_DMA(cfg);
   if (!panel->begin()) Serial.println("panel: begin failed (memory?)");
   saved.begin("panel");
-  level = constrain((int)saved.getUChar("level", START_LEVEL), 0, NLEVELS - 1);
+  level = constrain((int)saved.getUChar("level", START_LEVEL), 1, NLEVELS - 1);
   panel->setBrightness8(LEVELS[level]);
   pinMode(UP, INPUT_PULLUP);
   pinMode(DOWN, INPUT_PULLUP);
-  test_card();
-  test_card();  // into the other buffer too
+  if (digitalRead(UP) == LOW) {  // held at power-up: the test card
+    test_card();
+    test_card();  // into the other buffer too
+    while (digitalRead(UP) == LOW) delay(10);  // let go first: holding it isn't a press for brighter
+  } else {
+    shown_any = true;  // nothing to show, and no Wi-Fi dot either
+    for (int b = 0; b < 2; b++) {
+      panel->clearScreen();
+      panel->flipDMABuffer();
+    }
+  }
 
   WiFi.setHostname(NAME);
   WiFi.setAutoReconnect(true);
