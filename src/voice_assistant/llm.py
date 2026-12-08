@@ -357,6 +357,14 @@ LOOK_UP = "<look-up>"
 # What it replies when a question needs real thinking; the thinking model answers it. Not "<think>": Qwen 3 models
 # write their own reasoning between <think> tags.
 PONDER = "<ponder>"
+# The quick model sets reminders, but can't do things later itself (the skills tool is OpenAI's): asked to work the
+# house at five, it would set a reminder to be read out at five and say it's done. A reminder from it whose asker said
+# nothing of being reminded is refused, and the turn handed over.
+ASKED_TO_BE_REMINDED = re.compile(r"\b(remind|forget|remember)", re.IGNORECASE)
+DO_IT_LATER = (
+    "error: they didn't ask to be reminded: what they asked is for TARS to do later, which this tool can't do. "
+    "Nothing was set; the turn is handed over."
+)
 # How Qwen starts a tool call when it writes one out as text instead of making it, now and then in a long reply. Its
 # words go to the voice as they come, so the reply is cut off there, unsaid, and OpenAI takes the turn.
 TOOL_CALL_TEXT = ("<toolcall>", "<tool_call>", "<function=")
@@ -817,6 +825,8 @@ class _Writing:
         self.repeated = False  # it made one that failed twice again
         self.held_for_web = False  # a tool held something back because it read the web (Request.held_for_web)
         self.redone = False  # written again without the web, after a change was held back for it (REDO_WITHOUT_WEB)
+        self.quick = False  # the quick model is answering: its tool calls go through QuickChat._call_tool
+        self.hand_over = False  # a tool call of the quick model's needs OpenAI's tools: it stops, and hands over
 
 
 class OpenAIChat:
@@ -1335,6 +1345,8 @@ class QuickChat(OpenAIChat):
         owned = [t for t, own in ((self._reminding, own_remind), (SENDING, own_send), (self._house, own_home)) if own]
         # Handed over to OpenAI's model when there is one; without it, what Qwen has no tool for it can't do at all.
         handed = [t for t in self._toolbox.toolsets if t not in owned and client is not None]
+        # Doing something later is OpenAI's (the skills tool): a reminder that's really that is handed over to it.
+        self._later_handed = own_remind and skills is not None and client is not None
         hands_sending = cfg.send and not own_send and client is not None
         look_up = [NEEDS_THE_WEB] * cfg.web_search + [need for t in handed for need in t.needs]
         examples = ["how much is a flight to Rome?"] + ["add batteries to my to-do list"] * hands_sending
@@ -1362,6 +1374,12 @@ class QuickChat(OpenAIChat):
         effort = cfg.quick_reasoning_effort or cfg.reasoning_effort
         self._quick_extra = {"reasoning_effort": effort} if effort else {}
 
+    def _call_tool(self, call, no_links: str, writing: _Writing) -> str:
+        if writing.quick and self._later_handed and call.name == "remind" and _not_a_reminder(call, writing.request):
+            writing.hand_over = True
+            return DO_IT_LATER
+        return super()._call_tool(call, no_links, writing)
+
     def _stream_reply(self, context: list, writing: _Writing) -> Iterator[str]:
         if self._client is not None and any(has_parts(item) for item in context):
             # Something to see or read is still in front of the conversation, and Qwen can't see it: OpenAI answers.
@@ -1372,6 +1390,7 @@ class QuickChat(OpenAIChat):
         ready = [service for service in self._quick if self._clock() >= service.back_at]
         if not ready and self._client is None:
             ready = list(self._quick)
+        writing.quick = True
         while ready:
             service, opened, failed = self._first_to_answer(ready, context, writing)
             for gone, e in failed:
@@ -1419,6 +1438,7 @@ class QuickChat(OpenAIChat):
                 print(f"({service.name} said nothing)")
                 writing.quick_service = None
             break
+        writing.quick = False
         # Only when it did nothing itself: "On it." is the whole reply once it has started the TV on a film. A reply
         # that ends on a promise ("..., is that it? Give me one second.") would otherwise leave them waiting.
         if not handed_off and ends_on_promise(answer) and LOOK_UP in self._markers and not writing.quick_calls:
@@ -1627,6 +1647,9 @@ class QuickChat(OpenAIChat):
                         {"type": "function_call", "call_id": c["id"], "name": c["name"], "arguments": c["arguments"]},
                         {"type": "function_call_output", "call_id": c["id"], "output": output},
                     ]
+            if writing.hand_over:
+                yield LOOK_UP
+                return
 
     def warm(self) -> None:
         for service in self._quick:
@@ -1748,6 +1771,9 @@ class ResponsesQuickChat(QuickChat):
                     items += done
                     if not output.startswith("error"):
                         writing.quick_calls += done
+            if writing.hand_over:
+                yield LOOK_UP
+                return
 
 
 class ClaudeQuickChat(QuickChat):
@@ -1845,10 +1871,30 @@ class ClaudeQuickChat(QuickChat):
                         {"type": "function_call", "call_id": use.id, "name": use.name, "arguments": arguments},
                         {"type": "function_call_output", "call_id": use.id, "output": output},
                     ]
+            if writing.hand_over:
+                yield LOOK_UP
+                return
             messages.append({"role": "user", "content": results})
 
     def warm(self) -> None:
         OpenAIChat.warm(self)  # Claude has no request cheap enough to be worth it
+
+
+def _not_a_reminder(call, request: Request) -> bool:
+    """Whether the quick model's remind `call` sets a reminder nobody asked for: the words heard say nothing of being
+    reminded ("turn the AC on at five"), so what they asked is for TARS to do itself, later. A timer or a message is
+    what it says; a turn with no words heard (a skill's own) is left alone."""
+    try:
+        args = json.loads(call.arguments or "{}")
+    except json.JSONDecodeError:
+        return False
+    heard = request.heard.strip()
+    return (
+        isinstance(args, dict)
+        and args.get("kind") == "reminder"
+        and bool(heard)
+        and not ASKED_TO_BE_REMINDED.search(heard)
+    )
 
 
 def _chat_tool(tool: dict) -> dict:
