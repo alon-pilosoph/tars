@@ -100,3 +100,66 @@ def test_a_line_made_ahead_plays_as_it_is_and_the_rest_go_to_the_voice():
     lines = {"Let's see.": made}
     reply = StreamedReply(iter(["Let's see. The news."]), voice, lambda sentence: None, lines.get)
     assert list(reply) == [b"kept", b"live"] and asked == ["The news."]
+
+
+def test_a_slow_voice_starts_on_the_reply_s_first_clause_once_it_has_enough_words():
+    pieces = ["Canberra is the capital of Australia,", " not Sydney, which surprises people.", " Next, a fact, here."]
+    assert list(split_sentences(pieces, first_clause=4)) == [
+        "Canberra is the capital of Australia,",
+        "not Sydney, which surprises people.",
+        "Next, a fact, here.",
+    ]
+    assert list(split_sentences(["Sure, I set it.", " Done, all of it, now."], first_clause=4)) == [
+        "Sure, I set it.",
+        "Done, all of it, now.",
+    ]
+    assert list(split_sentences(["It costs 1,000 dollars or so today."], first_clause=4)) == [
+        "It costs 1,000 dollars or so today."
+    ]
+    assert list(split_sentences(pieces)) == [
+        "Canberra is the capital of Australia, not Sydney, which surprises people.",
+        "Next, a fact, here.",
+    ]
+
+
+def test_piper_and_its_effect_say_they_start_on_a_clause():
+    from voice_assistant.effects import VoiceWithEffect
+    from voice_assistant.tts import PiperSpeech
+
+    assert PiperSpeech.first_clause == 4
+    piper = type("Piper", (), {"sample_rate": 24000, "first_clause": 4})()
+    assert VoiceWithEffect(piper, "tars").first_clause == 4
+
+
+def test_the_effect_asks_its_voice_when_asked_and_closes_it():
+    from voice_assistant.effects import VoiceWithEffect
+
+    asked, closed = [], []
+
+    class Voice:
+        sample_rate = 24000
+
+        def stream(self, text):
+            asked.append(text)
+
+            def audio():
+                try:
+                    yield b"\x00\x00" * 240
+                    yield b"\x00\x00" * 240
+                finally:
+                    closed.append(text)
+
+            return audio()
+
+    voice = VoiceWithEffect(Voice(), "tars")
+    first = voice.stream("first")
+    assert asked == ["first"]  # before a chunk is taken
+    next(first)
+    first.close()
+    assert closed == ["first"]
+
+
+def test_tags_a_small_model_wraps_a_line_in_are_never_said():
+    assert clean_for_speech("<p>Let's see.</p>") == "Let's see."
+    assert clean_for_speech("<pause>Done, it's off.") == "Done, it's off."
+    assert clean_for_speech("Is 3<4? Yes, and x > y too.") == "Is 3<4? Yes, and x > y too."

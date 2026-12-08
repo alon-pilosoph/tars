@@ -108,7 +108,8 @@ def test_storage_is_written_to_and_low_space_is_flagged(tmp_path):
 def test_voiceprints_web_ui_and_services(tmp_path):
     assert check.voiceprints([]).status == WARN and check.voiceprints(["alon"]).detail == "alon"
     assert check.web(lambda url: 200).status == OK
-    assert check.web(raising(ConnectionRefusedError())).status == WARN
+    assert check.web(raising(ConnectionRefusedError()), installed=True).status == WARN  # its service isn't answering
+    assert check.web(raising(ConnectionRefusedError()), installed=False).status == SKIP  # nobody's started it here
     assert check.web(lambda url: 401).status == OK  # it asks for a session: it's running
     assert check.systemd("voice-assistant", lambda u: None).status == SKIP
     assert check.systemd("voice-assistant", lambda u: "failed").status == WARN
@@ -264,10 +265,12 @@ def test_the_service_checks_skip_what_has_no_key(tmp_path):
     checks = check.service_checks(cfg, tmp_path).listed()
     names = [
         "OpenAI",
+        "Local model",
         "Groq",
         "Cerebras",
         "Deepgram",
         "Cartesia",
+        "On this machine",
         "Telegram",
         "Telegram reminders",
         "Home Assistant",
@@ -575,3 +578,135 @@ def test_a_silent_check_makes_the_voice_without_playing_it():
     assert [r.name for r in results] == ["Voice"] and played == []
     loud = check.voice(lambda text: iter([b"audio"]), played.append)
     assert [r.name for r in loud] == ["Voice", "Speaker"] and played == [[b"audio"]]
+
+
+def test_with_everything_at_home_and_no_keys_only_the_local_parts_are_checked(tmp_path):
+    (tmp_path / ".env").write_text("")
+    (tmp_path / "config.toml").write_text(
+        '[stt]\nprovider = "local"\n[tts]\nprovider = "piper"\n[llm]\nlocal_model = "qwen3:8b"\n'
+        'local_url = "http://127.0.0.1:9/v1"\ncerebras_model = ""'
+    )
+    services = check.service_checks(load_config(tmp_path / "config.toml"), tmp_path)
+    results = {name: c() for name, c in services.keyed}
+    assert {name for name, r in results.items() if r.status == SKIP} == {
+        "OpenAI",
+        "Groq",
+        "Cerebras",
+        "Deepgram",
+        "Cartesia",
+    }
+    here = results["On this machine"]  # nothing downloaded into this folder yet
+    assert (
+        here.status == OK and "downloaded on first use" in here.detail and "the voice en_US-joe-medium" in here.detail
+    )
+    local = results["Local model"]  # nothing listens there
+    assert local.status == FAIL and "http://127.0.0.1:9/v1" in local.detail and "ollama pull qwen3:8b" in local.fix
+
+
+def test_a_local_server_without_the_model_says_which_to_pull():
+    result = check.local_server_error("http://h:11434/v1", "qwen3:4b-instruct", ValueError("no model 'x' here"))
+    assert result.status == FAIL and result.fix.startswith("ollama pull qwen3:4b-instruct")
+
+
+def test_what_runs_at_home_is_ok_once_its_models_are_here(tmp_path):
+    from voice_assistant.config import STTConfig, TTSConfig
+
+    cfg = load_config(tmp_path / "none.toml")
+    cfg = dataclasses.replace(
+        cfg, stt=STTConfig(provider="local", local_model="base.en"), tts=TTSConfig(provider="piper")
+    )
+    (tmp_path / "models" / "piper").mkdir(parents=True)
+    (tmp_path / "models" / "piper" / "en_US-joe-medium.onnx").write_bytes(b"")
+    result = check.local_parts(cfg, tmp_path, cached=lambda model: True)
+    assert result.status == OK and result.detail == "faster-whisper base.en, Piper en_US-joe-medium"
+    later = check.local_parts(cfg, tmp_path, cached=lambda model: False)
+    assert later.status == OK and "downloaded on first use: faster-whisper's base.en" in later.detail
+
+
+def test_parakeet_is_here_once_its_folder_has_the_model(tmp_path):
+    from voice_assistant.config import STTConfig, TTSConfig
+    from voice_assistant.stt import PARAKEET_FILES
+
+    cfg = dataclasses.replace(load_config(tmp_path / "none.toml"), stt=STTConfig(provider="local"))
+    coming = check.local_parts(cfg, tmp_path, cached=lambda model: True)
+    assert coming.detail == "Parakeet 110m; downloaded on first use: speech to text's parakeet-110m (about 135 MB)"
+    (where := tmp_path / "models" / "parakeet" / "parakeet-110m").mkdir(parents=True)
+    for f in PARAKEET_FILES:
+        (where / f).write_bytes(b"")
+    assert check.local_parts(cfg, tmp_path, cached=lambda model: False).detail == "Parakeet 110m"
+    mac = TTSConfig(provider="local", local_url="http://mac:8103/v1", model="kokoro", voice="am_michael")
+    detail = check.local_parts(dataclasses.replace(cfg, tts=mac), tmp_path, cached=lambda model: False).detail
+    assert detail == "Parakeet 110m, a voice at http://mac:8103/v1 (kokoro, am_michael)"
+
+
+class LocalServer:
+    def __init__(self, ids, seconds=0.0):
+        self.ids, self.seconds, self.asked = ids, seconds, []
+        self.models = type("Models", (), {"list": lambda _: [type("M", (), {"id": i}) for i in self.ids]})()
+        self.chat = type("Chat", (), {"completions": type("C", (), {"create": self._answer})()})()
+
+    def with_options(self, **_):
+        return self
+
+    def _answer(self, **request):
+        self.asked.append(request)
+        time.sleep(self.seconds)
+
+
+def test_a_local_server_that_doesn_t_list_the_model_is_a_warning_naming_what_it_has():
+    server = LocalServer(["qwen3-4b.gguf"])
+    result = check.local_server(server, "http://h:8080/v1", "qwen3:4b-instruct")
+    assert result.status == WARN and "lists qwen3-4b.gguf" in result.detail and server.asked == []
+
+
+@pytest.mark.parametrize("seconds, status", [(0.0, OK), (0.05, WARN)])
+def test_the_model_at_home_is_asked_for_one_word_and_too_slow_for_a_voice_is_said(monkeypatch, seconds, status):
+    monkeypatch.setattr(check, "SLOW_FOR_A_VOICE_S", 0.03)
+    server = LocalServer(["qwen3:4b-instruct"], seconds)
+    result = check.local_server(server, "http://h:11434/v1", "qwen3:4b-instruct", ask=True)
+    assert result.status == status and server.asked[0]["max_tokens"] == 1
+    assert ("where-to-run-it" in result.fix) is (status == WARN)
+
+
+def test_a_web_ui_nobody_set_up_here_isn_t_a_thing_to_look_at_and_neither_is_its_sign_in():
+    cfg = cfg_()
+    (alone,) = check.web(raising(ConnectionRefusedError()), 8080, cfg, installed=False)
+    assert alone.status == SKIP and "voice-assistant --web" in alone.detail
+    there, signing = check.web(raising(ConnectionRefusedError()), 8080, cfg, installed=True)
+    assert there.status == WARN and signing.name == "Web UI sign-in"
+
+
+def test_the_status_page_only_looks_at_the_list_and_never_asks_the_model_at_home():
+    server = LocalServer(["qwen3:4b-instruct"])
+    result = check.local_server(server, "http://h:11434/v1", "qwen3:4b-instruct")
+    assert result.status == OK and server.asked == []
+
+
+def test_a_model_listed_but_not_answering_in_time_is_a_warning_not_nothing_there():
+    server = LocalServer(["qwen3:4b-instruct"])
+    server._answer = lambda **request: (_ for _ in ()).throw(TimeoutError("Request timed out."))
+    server.chat.completions.create = server._answer
+    result = check.local_server(server, "http://h:11434/v1", "qwen3:4b-instruct", ask=True)
+    assert result.status == WARN and "lists qwen3:4b-instruct" in result.detail
+
+
+def test_a_speech_to_text_server_at_home_is_checked_with_half_a_second_of_silence(tmp_path, monkeypatch):
+    from voice_assistant import wiring
+    from voice_assistant.config import STTConfig
+
+    cfg = dataclasses.replace(
+        cfg_(), stt=STTConfig(provider="local", local_url="http://h:8101/v1", local_model="small.en")
+    )
+    assert check.local_parts(cfg, tmp_path, lambda m: True).detail == "speech to text at http://h:8101/v1 (small.en)"
+
+    class Down:
+        def session(self):
+            raise ConnectionRefusedError("connection refused")
+
+    monkeypatch.setattr(wiring, "home_transcriber", lambda cfg: Down())
+    down = check.local_parts(cfg, tmp_path, lambda m: True, ask=True)
+    assert (
+        down.status == FAIL
+        and "nothing transcribing at http://h:8101/v1" in down.detail
+        and "whisper-server" in down.fix
+    )

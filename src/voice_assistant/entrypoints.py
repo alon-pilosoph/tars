@@ -63,10 +63,12 @@ from .wiring import (
     start_auto_locks,
     start_buttons,
     start_heartbeat,
+    start_ideas,
     start_look_back,
     start_metering,
     start_presence,
     tell_maintainers,
+    tv_watch,
     voice_errands,
 )
 
@@ -152,12 +154,20 @@ def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
 
 
 def record_session(
-    cfg: Config, root: Path, kind: str, person: str, port: int, cloud: bool = False, device: str = ""
+    cfg: Config,
+    root: Path,
+    kind: str,
+    person: str,
+    port: int,
+    cloud: bool = False,
+    device: str = "",
+    weak_spots: bool = False,
 ) -> None:
     """--record-session: a recording session for `person` (recording.py), its link printed and sent to their
     Telegram chat if they have one. `cloud` (--cloud): a house session whose takes may also be sent to Deepgram when
     they're measured, as its page and the message say. `device` (--device): a wake test recorded on the device the
-    link is opened on, by that name, instead of TARS's speakerphone."""
+    link is opened on, by that name, instead of TARS's speakerphone. `weak_spots` (--weak-spots): a wake test of only
+    across the room and over other people, 30 of each."""
     import random
 
     from .recording import ABOUT, HOUSE, WAKE, Sessions, house_script, minutes, voice_script, wake_script
@@ -170,7 +180,7 @@ def record_session(
     if kind == HOUSE:
         prompts = house_script(house_actions(cfg, root, log), random.Random())
     else:
-        prompts = wake_script(on_device=bool(device)) if kind == WAKE else voice_script()
+        prompts = wake_script(bool(device), weak_spots) if kind == WAKE else voice_script()
     token = Sessions(log.store).create(kind, person, prompts, cloud, device)
     link = web_link(cfg, port)
     url = f"{link}/?session={token}"
@@ -369,6 +379,7 @@ def telegram(cfg: Config, root: Path) -> None:
     start_metering(cfg, events)
     if not cfg.audio.enabled:  # a chat-only home: no voice process to look back on conversations
         start_look_back(cfg, root, household)
+        start_ideas(cfg, root, household)
     presence = household.presence
     tools = None
     if household.reminders is not None:
@@ -693,8 +704,10 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     from .assistant import Announcements, Assistant
     from .bodylink import PHONE
     from .calls import PHONE_RULES
+    from .home import spoken_name
     from .journal import Journal
     from .rooms import MAIN, Rooms
+    from .stt import HouseholdWords
     from .wiring import make_calls
 
     household = Household(cfg, root)
@@ -702,6 +715,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     start_heartbeat(events, "assistant", root)
     start_metering(cfg, events)
     start_look_back(cfg, root, household)
+    start_ideas(cfg, root, household)
     speaker_id = household.speaker_id
     presence = household.presence
     reminders = make_reminders(cfg, household, push_to_talk)
@@ -729,6 +743,13 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
         transcriber = local_first(cfg, root, commands)
     elif cfg.home.local_first:
         print("(house commands: none, with no devices in the house; local_first is off, the cloud hears every request)")
+
+    def household_words() -> list[str]:
+        devices = [spoken_name(d) for d in home.devices.values()] if home else []
+        return ["TARS", *(speaker_id.names() if speaker_id else []), *devices]
+
+    if transcriber is not None:
+        transcriber = HouseholdWords(transcriber, household_words)
     rooms_on = cfg.bodies.enabled
     here = cfg.bodies.room if rooms_on else MAIN  # this machine's microphone's room
     journal = Journal(events, room=here if rooms_on else None)
@@ -742,7 +763,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     elsewhere = make_chat_when_out(cfg, presence, reminders)
     new_brain = brains(cfg, root, **tools)
 
-    def assistant_on(body, room: str, room_journal: Journal, room_brain, page=None) -> Assistant:
+    def assistant_on(body, room: str, room_journal: Journal, room_brain, page=None, tv=None) -> Assistant:
         return Assistant(
             body,
             transcriber,
@@ -764,15 +785,12 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
             web=page is not None,
             person=page.person if page is not None else None,
             focus=request_focus(cfg, root),
+            tv=tv,
         )
 
     def in_room(body, room: str, page) -> Assistant:
         room_brain = new_brain(PHONE_RULES if page and page.kind == PHONE else "")
         return assistant_on(body, room, Journal(events, room=room), room_brain, page)
-
-    def household_words() -> list[str]:
-        devices = [d.display for d in home.devices.values()] if home else []
-        return ["TARS", *(speaker_id.names() if speaker_id else []), *devices]
 
     def wake_loop(assistant: Assistant, idle_message: str) -> None:
         assistant.run_forever(
@@ -796,7 +814,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     if network:  # no microphone of its own: the rooms are all there is
         threading.Event().wait()
     with local_body(cfg, root, voice.sample_rate, push_to_talk, journal) as (body, idle_message):
-        assistant = assistant_on(body, here, journal, brain)
+        assistant = assistant_on(body, here, journal, brain, tv=tv_watch(cfg, home))
         set_muted = body.set_muted = start_buttons(cfg, volume, assistant, root)
         if not push_to_talk:
             from .control import Server

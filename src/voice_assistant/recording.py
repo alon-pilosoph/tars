@@ -183,11 +183,24 @@ ROOM_SAY = "Just the room, for a minute"
 ROOM_HOW = "With the TV on, and nobody saying \u201chey TARS\u201d"
 
 
-def wake_script(on_device: bool) -> list[Prompt]:
+WEAK_SPOT_TAKES = 30  # each: enough that one take is about 3 points, not 8-12 as in the full test
+WEAK_SPOT_LOOKALIKES = 8
+
+
+def wake_script(on_device: bool, weak_spots: bool = False) -> list[Prompt]:
     """ "Hey TARS" as it's really said, in an order that needs the TV on once and other people only at the end:
     close, run into a request, lookalikes it mustn't wake to, from afar, softly, over the TV and over other people.
     On a device (not TARS's speakerphone), also a few minutes of the room with the TV on, for how often a model wakes
-    to nothing."""
+    to nothing. `weak_spots`: only the conditions wake models do worst in, enough of each to tell models apart: from
+    across the room, then over other people talking, each with lookalikes said the same way."""
+    if weak_spots:
+        steps = [
+            *[("w", "Hey TARS", FAR, WAKE_PHRASE)] * WEAK_SPOT_TAKES,
+            *[("l", words, f"{FAR}. {LOOKALIKE_HOW}", "") for words in LOOKALIKES[:WEAK_SPOT_LOOKALIKES]],
+            *[("w", "Hey TARS", TALKING, WAKE_PHRASE)] * WEAK_SPOT_TAKES,
+            *[("l", words, f"{TALKING}. {LOOKALIKE_HOW}", "") for words in LOOKALIKES[:WEAK_SPOT_LOOKALIKES]],
+        ]
+        return _numbered(steps, on_device)
     steps = [
         *[("w", "Hey TARS", "", WAKE_PHRASE)] * 6,
         *[("r", words, IN_ONE_BREATH, WAKE_PHRASE) for words in WAKE_REQUESTS],
@@ -198,13 +211,18 @@ def wake_script(on_device: bool) -> list[Prompt]:
         *[("b", ROOM_SAY, ROOM_HOW, "")] * (ROOM_TAKES if on_device else 0),
         *[("w", "Hey TARS", TALKING, WAKE_PHRASE)] * 4,
     ]
+    return _numbered(steps, on_device)
+
+
+def _numbered(steps: list[tuple[str, str, str, str]], on_device: bool) -> list[Prompt]:
     counts: dict[str, int] = {}
     prompts = []
     for prefix, say, how, means in steps:
         counts[prefix] = counts.get(prefix, 0) + 1
         seconds = ROOM_SECONDS if prefix == "b" else 0.0
-        countdown = WALK_AWAY_S if on_device and how == FAR else 0.0
-        quiet = how in (FAR, SOFTLY)
+        far = how.startswith(FAR)
+        countdown = WALK_AWAY_S if on_device and far else 0.0
+        quiet = far or how == SOFTLY
         prompts.append(Prompt(f"{prefix}{counts[prefix]}", say, how, quiet, means, seconds, countdown))
     return prompts
 

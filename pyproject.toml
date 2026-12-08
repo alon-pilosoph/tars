@@ -43,6 +43,13 @@ voice = [
     "vosk==0.3.44",  # the newest with an Apple Silicon build (0.3.45 is Linux and Windows only)
     "onnxruntime>=1.20",
 ]
+# Everything on this machine, no keys ([stt] provider = "local", [tts] provider = "piper", [llm] local_model): speech
+# to text with faster-whisper, Piper's voices; the brain is any OpenAI-compatible server, such as Ollama.
+local = [
+    "faster-whisper>=1.2",
+    "piper-tts>=1.9",
+    "sherpa-onnx>=2.0",
+]
 claude = [
     "anthropic>=1",
 ]

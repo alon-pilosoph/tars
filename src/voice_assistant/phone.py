@@ -1,14 +1,15 @@
 """A phone call as a body: `python -m voice_assistant.phone`, on the brain's own machine. calls.py holds its
 conversation.
 
-Twilio calls this small web server when the number rings, and it answers only a caller it's told to, who then enters a
-PIN. The call's audio comes over a WebSocket (Twilio's Media Streams: 8 kHz mu-law, both ways), and goes to TARS over
-the body link, let in by a one-time ticket as the Talk page is. So a call is never "at home": nothing said on it
-unlocks a door, and nothing TARS says by itself goes to it.
+Twilio calls this small web server when the number rings, and it answers only a caller it's told to. The call's audio
+comes over a WebSocket (Twilio's Media Streams: 8 kHz mu-law, both ways) at once: the PIN is asked for in TARS's own
+voice and heard here, by Deepgram's Flux, or keyed, and only then does the audio go to TARS, over the body link, let in
+by a one-time ticket as the Talk page is. So a call is
+never "at home": nothing said on it unlocks a door, and nothing TARS says by itself goes to it.
 
 Settings are in .env: TWILIO_AUTH_TOKEN, TARS_PHONE_URL (this server's public https:// address), TARS_PHONE_ALLOWED
-(the caller's number, +E.164; commas between several), TARS_PHONE_PIN (6 digits or more), TARS_PHONE_PERSON (who the
-PIN's holder is; empty: told by voice). Only /voice, /pin and /audio are served, on 127.0.0.1: a tunnel reaches it.
+(the caller's number, +E.164; commas between several), TARS_PHONE_PIN (4 digits or more), TARS_PHONE_PERSON (who the
+PIN's holder is; empty: told by voice). Only /voice and /audio are served, on 127.0.0.1: a tunnel reaches it.
 """
 
 import asyncio
@@ -16,15 +17,19 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import io
 import json
 import queue
+import re
 import secrets
 import threading
 import time
+import wave
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import parse_qsl, urlsplit
 from xml.sax.saxutils import quoteattr
 
@@ -32,13 +37,17 @@ import numpy as np
 
 from .audio import BLOCK_SAMPLES, Resampler
 from .bodylink import PHONE, PROTOCOL
+from .files import atomic_write
 
 PHONE_RATE = 8000
 UNHEARD_BLOCKS = 125  # 10 s of the caller, kept until TARS is there
 FRAME_BYTES = 160  # 20 ms of mu-law
-TOKEN_S = 30.0  # how long the audio stream has to open after the PIN
-PIN_TRIES = 5  # wrong PINs before every call is refused, for LOCKED_S
-LOCKED_S = 3600.0
+TOKEN_S = 30.0  # how long the audio stream has to open once the call is answered
+PIN_WAIT_S = 10.0  # how long the PIN is waited for after it's asked
+MORE_S = 3.0  # how long more digits are waited for after fewer than the PIN has
+PIN_TRIES = 5  # wrong PINs before every call is refused, until the PIN's holder unlocks calls
+PIN_DIGITS = 4  # at least
+ASKS = 3  # times one call is asked for its PIN
 MAX_CALL_S = 1860.0  # a little past calls.MAX_CALL_S, which says goodbye first
 START_S = 5.0  # how long a new audio stream has to say which call it is
 MAX_BODY = 16 * 1024
@@ -63,6 +72,33 @@ def mulaw_encode(pcm: np.ndarray) -> bytes:
 
 # Who may call
 
+# What's asked, in TARS's voice (main makes it); without it, Twilio's voice asks first, and a tone asks again.
+ASKING = {"pin": "What's the PIN?", "again": "Once more?"}
+ONES = {"zero": 0, "oh": 0, "o": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+        "eight": 8, "nine": 9}  # fmt: skip
+TEENS = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+         "seventeen": 17, "eighteen": 18, "nineteen": 19}  # fmt: skip
+TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+
+
+def heard_pin(said: str) -> str:
+    """The digits in a PIN said aloud, as Twilio's speech recognition wrote them: "1 1 0 4", "11:04", "one one oh four"
+    or "eleven oh four", as a time is said ("twenty one" is 21). Any other word is no digit."""
+    out, tens = [], None
+    for w in re.findall(r"[a-z]+|\d", said.lower().replace("-", " ")):
+        if tens is not None and w in ONES and ONES[w] and w not in ("o", "oh"):
+            out[-1] = str(tens + ONES[w])  # "twenty one"
+            tens = None
+            continue
+        tens = TENS.get(w)
+        if w.isdigit():
+            out.append(w)
+        elif w in ONES:
+            out.append(str(ONES[w]))
+        elif w in TEENS or w in TENS:
+            out.append(str(TEENS.get(w) or TENS[w]))
+    return "".join(out)
+
 
 def signature(token: str, url: str, params: list[tuple[str, str]]) -> str:
     """Twilio's X-Twilio-Signature for a form posted to `url`."""
@@ -71,28 +107,51 @@ def signature(token: str, url: str, params: list[tuple[str, str]]) -> str:
 
 
 class Gate:
-    """Who's let through: the PIN, locked after too many wrong ones, and a token for the audio stream that's good
-    once, shortly, and for its own call only."""
+    """Who's let through: the PIN, and a token for the audio stream that's good once, shortly, and for its own call
+    only. PIN_TRIES wrong PINs in a row lock every call out until unlock(): a short PIN gets that many guesses, not that
+    many an hour. With `kept` (a file), the wrong ones so far and the lock outlast a restart."""
 
-    def __init__(self, pin: str, clock: Callable[[], float] = time.monotonic):
-        self._pin, self._clock = pin, clock
-        self._wrong, self._locked_until = 0, 0.0
+    def __init__(self, pin: str, clock: Callable[[], float] = time.monotonic, kept: Path | None = None):
+        self._pin, self._clock, self._kept = pin, clock, kept
+        self.wrong, self.locked = 0, False
         self._tokens: dict[str, tuple[str, float]] = {}
+        if kept and kept.exists():
+            try:
+                state = json.loads(kept.read_text())
+                self.wrong, self.locked = int(state["wrong"]), bool(state["locked"])
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                self.locked = True  # unreadable: locked, rather than open
+                print(f"(phone: couldn't read {kept} ({e!r}): calls are locked until unlocked)", flush=True)
 
-    @property
-    def locked(self) -> bool:
-        return self._clock() < self._locked_until
+    def unlock(self) -> None:
+        self.wrong, self.locked = 0, False
+        self._keep()
+
+    def _keep(self) -> None:
+        if self._kept:
+            self._kept.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(self._kept, json.dumps({"wrong": self.wrong, "locked": self.locked}))
+
+    def check(self, pin: str) -> bool:
+        """Whether `pin` is the PIN; never while locked. A wrong one is counted towards the lock."""
+        if self.locked:
+            return False
+        if not hmac.compare_digest(pin.encode(), self._pin.encode()):
+            self.wrong += 1
+            self.locked = self.wrong >= PIN_TRIES
+            self._keep()
+            return False
+        if self.wrong:
+            self.wrong = 0
+            self._keep()
+        return True
 
     def token(self, pin: str, call: str) -> str | None:
         """A token for `call`'s audio, for the right PIN; None for a wrong one, or while locked."""
-        if self.locked:
-            return None
-        if not hmac.compare_digest(pin.encode(), self._pin.encode()):
-            self._wrong += 1
-            if self._wrong >= PIN_TRIES:
-                self._wrong, self._locked_until = 0, self._clock() + LOCKED_S
-            return None
-        self._wrong = 0
+        return self.ticket(call) if self.check(pin) else None
+
+    def ticket(self, call: str) -> str:
+        """A token for `call`'s audio: good once, for TOKEN_S."""
         token = secrets.token_urlsafe(24)
         self._tokens[token] = (call, self._clock() + TOKEN_S)
         return token
@@ -127,8 +186,8 @@ class Settings:
         pin = need("TARS_PHONE_PIN")
         if urlsplit(url).scheme != "https":
             raise wrong("TARS_PHONE_URL must be https://")
-        if not (pin.isascii() and pin.isdigit() and len(pin) >= 6):
-            raise wrong("TARS_PHONE_PIN must be 6 digits or more")
+        if not (pin.isascii() and pin.isdigit() and len(pin) >= PIN_DIGITS):
+            raise wrong(f"TARS_PHONE_PIN must be {PIN_DIGITS} digits or more")
         allowed = frozenset(n.strip() for n in need("TARS_PHONE_ALLOWED").split(",") if n.strip())
         person = (env.get("TARS_PHONE_PERSON") or "").strip() or None
         return cls(need("TWILIO_AUTH_TOKEN"), url, allowed, pin, person)
@@ -142,8 +201,8 @@ class Call:
     (joined). TARS puts marks in what it says: what's before one has played once Twilio gives it back. `stop` clears
     what Twilio still holds, and Twilio then gives back the marks it dropped.
 
-    It starts with the right PIN, before Twilio's audio is here: what TARS says by then waits for the stream
-    (`attach`), and what the caller says before TARS is there waits for it, so neither's first words are lost."""
+    It starts with the right PIN: what TARS says before the stream is attached waits for it, and what the caller says
+    before TARS is there waits for TARS, so neither's first words are lost."""
 
     def __init__(self, stream: str = "", to_twilio: Callable[[dict], None] | None = None):
         self.stream, self._to_twilio = stream, to_twilio
@@ -319,13 +378,48 @@ def link_to_brain(call: Call, url: str, ticket: Callable[[], str], over: threadi
 # The server
 
 
-def make_app(settings: Settings, brain_url: str, ticket: Callable[[], str], gate: Gate | None = None):
+def frames(wav_file: bytes) -> list[str]:
+    """A WAV file (16-bit mono) as Twilio's media payloads: 20 ms of 8 kHz mu-law each, base64."""
+    with wave.open(io.BytesIO(wav_file)) as w:
+        rate, pcm = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    coded = mulaw_encode(Resampler(rate, PHONE_RATE)(pcm) if rate != PHONE_RATE else pcm)
+    return [base64.b64encode(coded[i : i + FRAME_BYTES]).decode() for i in range(0, len(coded), FRAME_BYTES)]
+
+
+def tone() -> bytes:
+    """A short tone, as a WAV file: asking again without TARS's voice."""
+    t = np.arange(int(0.25 * PHONE_RATE)) / PHONE_RATE
+    return wav((np.sin(2 * np.pi * 660 * t) * 6000).astype(np.int16).tobytes(), PHONE_RATE)
+
+
+class Ears(Protocol):
+    def feed(self, pcm: bytes) -> None: ...
+
+    def close(self) -> None: ...
+
+
+def make_app(
+    settings: Settings,
+    brain_url: str,
+    ticket: Callable[[], str],
+    gate: Gate | None = None,
+    asking: dict[str, bytes] | None = None,
+    tell: Callable[[str], None] | None = None,
+    ask_to_unlock: Callable[[], None] | None = None,
+    listen: Callable[[Callable[[str, str, float], None]], Ears] | None = None,
+):
+    """`asking`: ASKING's lines in TARS's voice, as WAV files, by name. `tell(text)`: tells the PIN's holder of each
+    wrong PIN; `ask_to_unlock()`: asks them to unlock calls, once they're locked. `listen(event)`: hears the caller
+    (16 kHz 16-bit audio fed to it) and tells each turn as `event(kind, transcript, sure)`, as stt.FluxCall does;
+    without it, the PIN is keyed."""
     from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     gate = gate or Gate(settings.pin)
     busy = asyncio.Lock()
-    starting: dict[str, tuple[Call, threading.Event]] = {}  # by call: let in, its audio not here yet
+    answered: dict[str, str] = {}  # by call: the number, answered and its audio not here yet
+    said_in_tars_voice = {what: frames(line) for what, line in (asking or {}).items()}
+    lines = {"again": frames(tone()), **said_in_tars_voice}
 
     def xml(inside: str) -> Response:
         return Response(f'<?xml version="1.0" encoding="UTF-8"?><Response>{inside}</Response>', media_type="text/xml")
@@ -350,35 +444,96 @@ def make_app(settings: Settings, brain_url: str, ticket: Callable[[], str], gate
 
     @app.post("/voice")
     async def voice(request: Request):
-        if await form(request, "/voice") is None or gate.locked:
+        """An allowed caller's audio comes here at once, for the PIN (ask_pin): TARS isn't there until it's right."""
+        said = await form(request, "/voice")
+        if said is None or gate.locked or busy.locked():
             return xml('<Reject reason="rejected"/>')
-        action = quoteattr(settings.url + "/pin")
-        return xml(f'<Gather input="dtmf" action={action} method="POST" finishOnKey="#" timeout="10"><Say>Pin?</Say>'
-                   "</Gather><Hangup/>")  # fmt: skip
-
-    @app.post("/pin")
-    async def pin(request: Request):
-        said = await form(request, "/pin")
-        token = gate.token(said.get("Digits", ""), said.get("CallSid", "")) if said else None
-        if token is None or busy.locked():
-            return xml("<Hangup/>")
-        start(said["CallSid"])
+        sid = said.get("CallSid", "")
+        token = gate.ticket(sid)
+        answered[sid] = said.get("From", "?")
+        asyncio.get_running_loop().call_later(TOKEN_S, answered.pop, sid, None)
+        first = "" if "pin" in lines else f"<Say>{ASKING['pin']}</Say>"
         audio = quoteattr("wss" + settings.url.removeprefix("https") + "/audio")
         parameter = f'<Parameter name="token" value={quoteattr(token)}/>'
-        return xml(f"<Connect><Stream url={audio}>{parameter}</Stream></Connect>")
+        return xml(f"{first}<Connect><Stream url={audio}>{parameter}</Stream></Connect>")
 
-    def start(sid: str) -> None:
-        """TARS joins the call now, not once its audio is here."""
-        call, over = Call(), threading.Event()
-        starting[sid] = (call, over)
+    def told_of_wrong(number: str) -> None:
+        """A wrong PIN, told to its holder; the last before the lock, with a way to unlock."""
+        try:
+            if gate.locked:
+                if tell:
+                    tell(f"A wrong PIN on a call from {number}: that's {PIN_TRIES} in a row, so calls are locked.")
+                if ask_to_unlock:
+                    ask_to_unlock()
+            elif tell:
+                left = PIN_TRIES - gate.wrong
+                tell(f"A wrong PIN on a call from {number}. {left} more and calls are locked until you unlock them.")
+        except Exception as e:  # noqa: BLE001 - only the news of it
+            print(f"(phone: couldn't tell of a wrong PIN: {e!r})", flush=True)
 
-        def unused() -> None:
-            if starting.get(sid, (None,))[0] is call:
-                del starting[sid]
-                over.set()
+    async def ask_pin(ws: WebSocket, stream: str, number: str) -> bool:
+        """Asks for the PIN on the call's own audio, and hears it said (`listen`) or keyed. Digits come from a turn or
+        from keys, and a turn without any (the asking, back from a car's speakers) is nothing. Fewer than the PIN has
+        wait MORE_S for the rest; more, or none in time, are asked again and not counted, as a misheard PIN says nothing
+        of the PIN. A wrong one is counted, and asked again. ASKS asks a call."""
+        loop, heard = asyncio.get_running_loop(), asyncio.Queue()
 
-        asyncio.get_running_loop().call_later(TOKEN_S, unused)
-        threading.Thread(target=link_to_brain, args=(call, brain_url, ticket, over), daemon=True, name="call").start()
+        def event(kind: str, text: str, sure: float) -> None:
+            if kind == "EndOfTurn" and (digits := heard_pin(text)):
+                with contextlib.suppress(RuntimeError):  # the server is stopping
+                    loop.call_soon_threadsafe(heard.put_nowait, digits)
+
+        ears = listen(event) if listen else None
+        up = Resampler(PHONE_RATE, 16000)
+
+        async def reading() -> None:
+            while True:
+                said = json.loads(await ws.receive_text())
+                kind = said.get("event")
+                if kind == "media" and ears:
+                    ears.feed(up(mulaw_decode(base64.b64decode(said["media"]["payload"], validate=True))).tobytes())
+                elif kind == "dtmf" and (key := str(said["dtmf"]["digit"])).isdigit():
+                    heard.put_nowait(key)
+                elif kind == "stop":
+                    heard.put_nowait(None)
+                    return
+
+        async def say(what: str) -> float:
+            """Says it, and how long it lasts."""
+            await ws.send_text(json.dumps({"event": "clear", "streamSid": stream}))
+            for payload in lines.get(what, ()):
+                await ws.send_text(json.dumps({"event": "media", "streamSid": stream, "media": {"payload": payload}}))
+            return len(lines.get(what, ())) * FRAME_BYTES / PHONE_RATE
+
+        reader = asyncio.create_task(reading())
+        try:
+            for ask in range(ASKS):
+                wait, digits = await say("pin" if ask == 0 else "again") + PIN_WAIT_S, ""
+                while len(digits) < len(settings.pin):
+                    try:
+                        more = await asyncio.wait_for(heard.get(), wait)
+                    except TimeoutError:
+                        break
+                    if more is None:
+                        return False
+                    digits += more
+                    wait = MORE_S
+                if len(digits) != len(settings.pin):
+                    continue
+                if await asyncio.to_thread(gate.check, digits):
+                    await ws.send_text(json.dumps({"event": "clear", "streamSid": stream}))
+                    return True
+                await asyncio.to_thread(told_of_wrong, number)
+                if gate.locked:
+                    return False
+            return False
+        except WebSocketDisconnect, TimeoutError, ValueError, KeyError, TypeError:
+            return False
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            if ears:
+                ears.close()
 
     @app.websocket("/audio")
     async def audio(ws: WebSocket):
@@ -390,7 +545,8 @@ def make_app(settings: Settings, brain_url: str, ticket: Callable[[], str], gate
             begun = first["start"]
             sid, stream = str(begun["callSid"]), str(begun["streamSid"])
             good = gate.redeem(str(begun.get("customParameters", {}).get("token", "")), sid)
-            good = good and sid in starting
+            number = answered.pop(sid, None)
+            good = good and number is not None
         except TimeoutError, ValueError, KeyError, TypeError, AttributeError, WebSocketDisconnect:
             good = False
         if not good or busy.locked():
@@ -398,7 +554,14 @@ def make_app(settings: Settings, brain_url: str, ticket: Callable[[], str], gate
                 await ws.close()
             return
         async with busy:
-            await carry(ws, stream, *starting.pop(sid))
+            if await ask_pin(ws, stream, number):
+                call, over = Call(stream), threading.Event()
+                threading.Thread(target=link_to_brain, args=(call, brain_url, ticket, over), daemon=True,
+                                 name="call").start()  # fmt: skip
+                await carry(ws, stream, call, over)
+            else:
+                with contextlib.suppress(RuntimeError):
+                    await ws.close()
 
     async def carry(ws: WebSocket, stream: str, call: Call, over: threading.Event) -> None:
         loop, out = asyncio.get_running_loop(), asyncio.Queue()
@@ -444,6 +607,35 @@ def make_app(settings: Settings, brain_url: str, ticket: Callable[[], str], gate
     return app
 
 
+def wav(pcm: bytes, rate: int) -> bytes:
+    """16-bit mono PCM as a WAV file."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+def in_tars_voice(make_voice: Callable[[], object], folder: Path, kind: str) -> dict[str, bytes]:
+    """ASKING's lines in TARS's voice, as WAV files: made once for each voice (`kind` names it) and kept in `folder`.
+    A line that can't be made now is left to Twilio's voice, and tried again at the next start."""
+    made: dict[str, bytes] = {}
+    voice = None
+    for what, line in ASKING.items():
+        path = folder / f"{what}-{hashlib.sha256(f'{kind}|{line}'.encode()).hexdigest()[:16]}.wav"
+        try:
+            if not path.exists():
+                voice = voice or make_voice()
+                folder.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(wav(b"".join(voice.stream(line)), voice.sample_rate))
+            made[what] = path.read_bytes()
+        except Exception as e:  # noqa: BLE001 - said; Twilio's voice asks instead
+            print(f"(phone: couldn't say {line!r} in TARS's voice: {e!r})", flush=True)
+    return made
+
+
 def main() -> None:
     import argparse
 
@@ -453,8 +645,9 @@ def main() -> None:
     from dotenv import dotenv_values
 
     from .bodykeys import Tickets
-    from .config import load_config
-    from .wiring import make_event_log
+    from .config import DEEPGRAM_KEY, load_config, with_keys
+    from .stt import FluxCall
+    from .wiring import api_key, env_keys, make_event_log, make_voice, phone_telegram
 
     parser = argparse.ArgumentParser(prog="python -m voice_assistant.phone")
     parser.add_argument("--port", type=int, default=8790)
@@ -464,8 +657,45 @@ def main() -> None:
     cfg = load_config(root / "config.toml")
     if not cfg.bodies.enabled:
         raise wrong("a phone call is a body: it needs [bodies] enabled")
-    tickets = Tickets(make_event_log(cfg, root).store)
-    app = make_app(settings, f"ws://127.0.0.1:{cfg.bodies.port}", lambda: tickets.issue(settings.person))
+    events = make_event_log(cfg, root)
+    tickets = Tickets(events.store)
+    gate = Gate(settings.pin, kept=root / "voice_data" / "phone" / "lock.json")
+    tell, ask = phone_telegram(cfg, root, events.store.folder, settings.person)
+    if not tell:
+        print("(phone: no Telegram chat for TARS_PHONE_PERSON: wrong PINs aren't told, and a lock stays until "
+              "voice_data/phone/lock.json is deleted)", flush=True)  # fmt: skip
+
+    def ask_to_unlock() -> None:
+        def unlock() -> str:
+            gate.unlock()
+            return "Calls are unlocked."
+
+        if ask:
+            ask("Calls to TARS are locked after wrong PINs. Unlock them?", unlock)
+
+    if gate.locked:
+        ask_to_unlock()  # again: what was waiting went with the last run
+    env, t = root / ".env", cfg.tts
+    kind = f"{t.provider}|{t.model}|{t.voice}|{t.cartesia_voice}|{t.instructions}|{t.effect}"
+    kind += f"|{t.piper_voice}" * (t.provider == "piper")  # and only then: the other voices' lines stay as they are
+    kind += f"|{t.local_url}" * (t.provider == "local")
+
+    def voice():
+        return make_voice(with_keys(cfg, env_keys(env))[0], env)
+
+    asking = in_tars_voice(voice, root / "voice_data" / "phone", kind)
+    brain = f"ws://127.0.0.1:{cfg.bodies.port}"
+    deepgram = api_key(env, DEEPGRAM_KEY) if DEEPGRAM_KEY in env_keys(env) else None
+    if not deepgram:
+        print("(phone: no Deepgram key: the PIN can only be keyed)", flush=True)
+
+    def listen(event):
+        return FluxCall(deepgram, cfg.stt, event)
+
+    def issue() -> str:
+        return tickets.issue(settings.person)
+
+    app = make_app(settings, brain, issue, gate, asking, tell, ask_to_unlock, listen if deepgram else None)
     uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=64 * 1024, access_log=False)
 
 

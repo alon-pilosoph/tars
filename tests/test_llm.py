@@ -15,6 +15,7 @@ from voice_assistant import llm
 from voice_assistant.config import LLMConfig
 from voice_assistant.conversations import SentItem
 from voice_assistant.events import EventLog
+from voice_assistant.home import Request
 from voice_assistant.llm import (
     GOT_IT,
     LOOK_UP,
@@ -30,6 +31,8 @@ from voice_assistant.llm import (
     split_skip,
 )
 from voice_assistant.reminders import MESSAGE, TIMER, WEB, NewReminder, Reminders, ReminderTools
+from voice_assistant.skills import NEEDS_SKILLS
+from voice_assistant.toolbox import Toolset
 
 from .conftest import FakeStream, ToolCallStream, fake_openai_chat, gone, raising
 
@@ -885,7 +888,7 @@ def test_a_reminder_due_now_is_still_set_when_the_turn_is_kept_a_while_later(tmp
     assert len(tools.reminders.active()) == 1
 
 
-def quick_with_tools(tmp_path, calls, then="Pasta timer, twelve minutes.", **cfg):
+def quick_with_tools(tmp_path, calls, then="Pasta timer, twelve minutes.", skills=None, **cfg):
     """A brain whose Qwen has its own tools: it makes `calls` first, then says `then` once it has their results."""
     openai, tools = fake_openai_chat(lambda m: "From OpenAI."), reminder_tools(tmp_path)
     cerebras = fake_cerebras(lambda m: then)
@@ -899,8 +902,45 @@ def quick_with_tools(tmp_path, calls, then="Pasta timer, twelve minutes.", **cfg
 
     cerebras.chat.completions.create = create
     config = LLMConfig(quick_tools=True, **cfg)
-    brain = QuickChat(openai, config, [QuickService("Cerebras", cerebras, "qwen")], reminders=tools)
+    brain = QuickChat(openai, config, [QuickService("Cerebras", cerebras, "qwen")], reminders=tools, skills=skills)
     return brain, openai, cerebras, tools
+
+
+class LaterSkills:
+    """The skills, as the brain sees them: no tools of the quick model's own, so doing things later is handed over."""
+
+    def toolset(self):
+        return Toolset(needs=[NEEDS_SKILLS])
+
+    def note(self, speaker):
+        return ""
+
+
+AC_AT_FIVE = {**REMIND, "kind": "reminder", "text": "Turn the AC on", "in_minutes": None, "day": "tomorrow",
+              "time": "05:00", "wait_for_ack": False}  # fmt: skip
+
+
+def test_a_reminder_to_work_the_house_that_nobody_asked_for_is_refused_and_handed_over(tmp_path):
+    # "Turn the AC on at five" became a reminder read out at five, and "Done." TARS is to do it, not to remind.
+    brain, openai, cerebras, tools = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], skills=LaterSkills())
+    heard = Request(heard="turn the AC on at five tomorrow morning")
+    reply = "".join(brain.stream_reply("turn the AC on at five tomorrow morning", heard))
+    assert reply.endswith("From OpenAI.") and brain.answered_by == llm.LOOKED_UP
+    assert len(cerebras.requests) == 1 and len(openai.requests) == 1  # no second round to say "Done." in
+    assert brain.changes == [] and tools.reminders.active() == []
+
+
+def test_a_reminder_asked_for_is_set_by_the_quick_model_even_with_the_skills_handed_over(tmp_path):
+    brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], "Set.", skills=LaterSkills())
+    heard = Request(heard="remind me to turn the AC on at five tomorrow")
+    assert "".join(brain.stream_reply("remind me to turn the AC on at five tomorrow", heard)) == "Set."
+    assert openai.requests == [] and len(brain.changes) == 1
+
+
+def test_without_the_skills_a_reminder_from_the_quick_model_is_never_refused(tmp_path):
+    brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], "Set.")
+    assert "".join(brain.stream_reply("turn the AC on at five", Request(heard="turn the AC on at five"))) == "Set."
+    assert openai.requests == [] and len(brain.changes) == 1
 
 
 def test_with_its_own_tools_qwen_sets_a_reminder_and_openai_is_never_asked(tmp_path):
@@ -1183,6 +1223,38 @@ def test_a_line_said_without_its_full_stop_still_goes_to_openai(line):
     assert brain.answered_by == llm.LOOKED_UP and len(openai.requests) == 1
 
 
+def test_a_reply_that_ends_on_a_promise_goes_to_openai():
+    """The quick model said "Hebrew ones, is that it? Give me one second." with no tool call, and nothing followed."""
+    brain, openai, _ = cerebras_brain(lambda m: "Hebrew ones, is that it? Give me one second.")
+    said = "".join(brain.stream_reply("can you put some songs in Hebrew on"))
+    assert said == "Hebrew ones, is that it? Give me one second. From OpenAI."
+    assert brain.answered_by == llm.LOOKED_UP and len(openai.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "text, promise",
+    [
+        ("Give me one second.", True),
+        ("Sure thing! Hang on...", True),
+        ("Okay, one moment", True),
+        ("Got it. I'm looking into it.", True),
+        ("It's 21 degrees. Let me check", True),
+        ("It's 21 degrees.", False),
+        ("Give me one second to say it's sunny.", False),
+        ("Which one, the first or the second?", False),
+        ("", False),
+    ],
+)
+def test_what_ends_on_a_promise(text, promise):
+    assert llm.ends_on_promise(text) is promise
+
+
+def test_a_promise_after_the_quick_models_own_tools_is_its_whole_reply(tmp_path):
+    brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", REMIND)], then="Done. One moment.")
+    assert "".join(brain.stream_reply("pasta timer")) == "Done. One moment."
+    assert openai.requests == []
+
+
 def test_a_line_before_a_ponder_hand_off_is_the_only_one_said():
     brain, _, _ = cerebras_brain(lambda m: f"Let me check. {llm.PONDER}")
     said = "".join(brain.stream_reply("should I refinance?"))
@@ -1447,3 +1519,196 @@ def test_a_brain_carries_over_anothers_conversation_but_not_the_question_it_is_o
     assert [m["content"] for m in second._history] == ["hello", "hi"]
     second.remember_said("more")
     assert [m["content"] for m in first._history] == ["hello", "hi", "something slow"]
+
+
+def test_with_no_web_search_the_brain_is_told_never_to_make_up_what_changes():
+    from voice_assistant import llm
+    from voice_assistant.config import LLMConfig
+    from voice_assistant.llm import OpenAIChat
+
+    from .conftest import fake_openai_chat
+
+    for web, told in ((False, True), (True, False)):
+        client = fake_openai_chat(lambda m: "Fine.")
+        "".join(OpenAIChat(client, LLMConfig(web_search=web)).stream_reply("what's the weather?"))
+        assert (llm.NO_LIVE_FACTS in client.requests[0]["instructions"]) is told
+
+
+def test_a_model_at_home_with_nobody_to_hand_over_to_is_told_it_can_t_look_things_up():
+    from voice_assistant.llm import NO_LIVE_FACTS
+
+    local = fake_cerebras(lambda m: "I can't look that up.")
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "qwen3:4b-instruct")])
+    "".join(brain.stream_reply("what's the weather?"))
+    told = local.requests[0]["messages"][0]["content"]
+    assert NO_LIVE_FACTS in told and "tars tool" not in told
+    brain, _, cerebras = cerebras_brain(lambda m: "Fine.")  # with OpenAI behind it, the web is handed over instead
+    "".join(brain.stream_reply("hi"))
+    assert NO_LIVE_FACTS not in cerebras.requests[0]["messages"][0]["content"]
+
+
+def test_a_server_at_home_with_too_small_a_context_says_how_to_set_it(capsys):
+    from voice_assistant import llm
+
+    class TooSmall(Exception):
+        pass
+
+    def refuse(messages):
+        raise TooSmall("request (5017 tokens) exceeds the available context size (4096 tokens), try increasing it")
+
+    local = fake_cerebras(refuse)
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    with pytest.raises(llm.QuickFailed):
+        "".join(brain.stream_reply("hi"))
+    assert "OLLAMA_CONTEXT_LENGTH=16384" in capsys.readouterr().out
+    assert local.requests[0]["max_tokens"] == local.requests[0]["max_completion_tokens"]  # Ollama reads only that
+
+
+def test_waking_warms_a_server_at_home_with_the_real_instructions_once_a_minute():
+    clock = [1000.0]
+    local = fake_cerebras(lambda m: "")
+    brain = QuickChat(
+        None,
+        LLMConfig(web_search=False),
+        [QuickService("Local model", local, "q", at_home=True)],
+        clock=lambda: clock[0],
+    )
+    brain.warm()
+    brain.warm()  # a second wake soon after: still warm
+    clock[0] += 61
+    brain.warm()
+    assert len(local.requests) == 2 and local.requests[0]["max_tokens"] == 1
+    assert local.requests[0]["messages"][0]["content"].startswith(brain._quick_instructions)
+
+
+@pytest.mark.parametrize(
+    "pieces, said",
+    [
+        (
+            ["i'm tars, a former marine ", "robot. now i run on a ", "small computer. i don't ", "do small talk."],
+            "I'm TARS, a former marine robot. Now I run on a small computer. I don't do small talk.",
+        ),
+        (["the capital of France is ", "paris  \nit's in europe"], "The capital of France is paris  \nIt's in europe"),
+        (["iPhones are ", "phones. ", "iPads too."], "iPhones are phones. iPads too."),  # already cased: left alone
+        (["paris."], "Paris."),
+        (["bins out at 6 p.m. tomorrow, ", "i.e. after dinner."], "Bins out at 6 p.m. tomorrow, i.e. after dinner."),
+        (list("no.   spaces here."), "No.   Spaces here."),  # a piece that's only spaces
+        (["it's on tars.example.com, says tars."], "It's on tars.example.com, says TARS."),
+        (["the U.S. is big. ", "well... no. e.g. at dinner."], "The U.S. is big. Well... no. E.g. at dinner."),
+        (
+            ["timer set for 6:30 pm. ", "it's done when i say so, e.g. at ", "dinner."],
+            "Timer set for 6:30 pm. It's done when I say so, e.g. at dinner.",
+        ),
+    ],
+)
+def test_a_reply_written_all_in_lowercase_gets_its_sentences_back(pieces, said):
+    from voice_assistant.llm import _cased
+
+    assert "".join(_cased(pieces)) == said
+
+
+def test_only_a_model_at_home_has_its_case_put_right():
+    local = fake_cerebras(lambda m: "i'm tars. the capital of france is paris, as far as i know.")
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    assert "".join(brain.stream_reply("who are you?")) == "I'm TARS. The capital of france is paris, as far as I know."
+    brain, _, _ = cerebras_brain(lambda m: "i'm tars.")
+    assert "".join(brain.stream_reply("who are you?")) == "i'm tars."  # a cloud model's reply is its own
+
+
+def test_a_model_at_home_is_asked_for_its_likeliest_words_and_a_cloud_one_isn_t():
+    local = fake_cerebras(lambda m: "Fine.")
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    "".join(brain.stream_reply("hi"))
+    brain.warm()
+    assert [r["temperature"] for r in local.requests] == [0.7, 0.7]
+    own = fake_cerebras(lambda m: "Fine.")
+    lets = QuickChat(None, LLMConfig(local_temperature=-1), [QuickService("Local model", own, "q", at_home=True)])
+    "".join(lets.stream_reply("hi"))
+    assert "temperature" not in own.requests[0]
+    brain, _, cerebras = cerebras_brain(lambda m: "Fine.")
+    "".join(brain.stream_reply("hi"))
+    assert "temperature" not in cerebras.requests[0]
+
+
+def test_a_model_at_home_that_starts_repeating_itself_is_stopped_and_what_it_said_before_is_kept(capsys):
+    from .conftest import FakeStream
+
+    loop = "Why do robots never panic? Nerves of steel. " + "J O H N, I S T, T A R S, A L O N, " * 40
+    stream = FakeStream("")
+    stream.pieces = [loop[i : i + 4] for i in range(0, len(loop), 4)]  # a few characters at a time, as a model streams
+    local = fake_cerebras(lambda m: stream)
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    said = "".join(brain.stream_reply("tell me a joke"))
+    assert said.startswith("Why do robots never panic? Nerves of steel.") and len(said) < 170
+    assert "repeating itself" in capsys.readouterr().out
+
+
+def test_a_long_real_answer_from_home_is_said_whole():
+    answer = (
+        "Saturn is the sixth planet from the sun. It's known for its bright rings of ice, rock and dust. Its "
+        "atmosphere is mostly hydrogen and helium. It spins fast, so it's flattened at the poles. It has at least "
+        "82 moons, and Titan, the largest, has lakes of methane. A day there lasts about ten and a half hours, and "
+        "a year about twenty nine of ours. It's light enough that it would float in a big enough bath."
+    )
+    local = fake_cerebras(lambda m: answer)
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    assert "".join(brain.stream_reply("tell me about saturn")) == answer
+
+
+def test_a_model_at_home_gets_the_same_start_every_time_and_what_changes_at_the_end():
+    local = fake_cerebras(lambda m: "Fine.")
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    "".join(brain.stream_reply("first question"))
+    "".join(brain.stream_reply("second question"))
+    first, second = (r["messages"] for r in local.requests)
+    assert first[0] == second[0] == {"role": "system", "content": brain._quick_instructions}
+    assert [m["content"] for m in second[1:-1] if m["role"] == "user"] == ["first question", "second question"]
+    assert second[-1]["role"] == "system" and second[-1]["content"].startswith("It's")
+    cloud, _, cerebras = cerebras_brain(lambda m: "Fine.")
+    "".join(cloud.stream_reply("hi"))
+    assert cerebras.requests[0]["messages"][-1]["content"] == "hi"  # a cloud model's request is as it always was
+
+
+def test_a_loop_is_cut_at_the_end_of_a_word():
+    from voice_assistant.llm import _until_it_loops
+
+    loop = "Here it is. " + "turn off the lights, " * 10
+    said = "".join(_until_it_loops([loop[i : i + 3] for i in range(0, len(loop), 3)], "x"))
+    assert said.startswith("Here it is.") and said.endswith(" ") and "turn off the lights" in said
+
+
+def test_a_request_with_a_picture_in_it_keeps_its_parts():
+    local = fake_cerebras(lambda m: "Fine.")
+    brain = QuickChat(None, LLMConfig(web_search=False), [QuickService("Local model", local, "q", at_home=True)])
+    messages = [
+        {"role": "system", "content": f"{brain._quick_instructions}\n\nIt's noon."},
+        {"role": "user", "content": "before"},
+        {"role": "user", "content": [{"type": "input_text", "text": "what's this?"}]},
+    ]
+    laid_out = brain._stable_first(messages)
+    assert laid_out[1:3] == messages[1:3] and laid_out[-1] == {"role": "system", "content": "It's noon."}
+
+
+def test_waking_asks_a_model_at_home_with_the_same_settings_as_a_turn():
+    local = fake_cerebras(lambda m: "Fine.")
+    brain = QuickChat(
+        None,
+        LLMConfig(web_search=False, quick_reasoning_effort="low"),
+        [QuickService("Local model", local, "q", at_home=True)],
+    )
+    brain.warm()
+    "".join(brain.stream_reply("hi"))
+    warm, turn = local.requests
+    same = ("reasoning_effort", "temperature")
+    assert {k: warm[k] for k in same} == {k: turn[k] for k in same} == {"reasoning_effort": "low", "temperature": 0.7}
+    assert warm["messages"][0] == turn["messages"][0]
+
+
+def test_planning_is_never_what_the_quick_model_says_it_can_t_do_when_it_can_hand_it_over():
+    from voice_assistant.llm import LOOK_UP, NEEDS_THINKING, PONDER, abilities
+
+    thinking = [(PONDER, "A stronger model does these better.", [NEEDS_THINKING], ["plan three days in Rome"])]
+    said = abilities(["say the time"], thinking, ["make phone calls"])
+    assert f"never what you can't do: {PONDER}." in said and "a party" in NEEDS_THINKING
+    web_only = [(LOOK_UP, "Another model can.", ["the weather"], ["what's the weather?"])]
+    assert "never what you can't do" not in abilities(["say the time"], web_only, ["make phone calls"])

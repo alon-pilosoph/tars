@@ -51,6 +51,9 @@ if TYPE_CHECKING:
 OPENAI_TIMEOUT_S = 15.0
 BROWSER_TIMEOUT_S = 120.0  # a browser turn at high effort over a long errand's pages
 QUICK_TIMEOUT_S = 4.0  # the quick brain's replies take well under a second
+# A model at home loads on its first request after an idle spell: seconds, more on a CPU.
+LOCAL_TIMEOUT_S = 60.0
+UNLOCK_WAIT_S = 30 * 86400.0  # how long a Telegram button to unlock calls (phone.py) stays good
 PHRASES = "voice_data/phrases"  # the short lines TARS makes ahead, kept across restarts
 MUTED_FILE = "voice_data/muted"  # there while TARS is muted, so a restart keeps it muted
 
@@ -93,14 +96,47 @@ def make_browser_client(env_path: Path):
     return OpenAI(api_key=api_key(env_path, OPENAI_KEY), timeout=BROWSER_TIMEOUT_S, max_retries=3)
 
 
-def make_quick_client(env_path: Path, provider: QuickProvider):
+HOME_STT_TIMEOUT_S = 10.0
+
+
+def home_transcriber(cfg: Config, spoken: bool = True):
+    """[stt] local_url's server at home, as a transcriber; None without one. `spoken`: a request said aloud, waited for
+    briefly; a voice message, a few minutes of audio, longer."""
+    if not cfg.stt.local_url:
+        return None
+    from openai import OpenAI, Timeout
+
+    from .stt import FILE_TIMEOUT_S, OpenAITranscriber
+
+    wait = HOME_STT_TIMEOUT_S if spoken else FILE_TIMEOUT_S
+    client = OpenAI(base_url=cfg.stt.local_url, api_key="local", timeout=Timeout(wait, connect=2.0), max_retries=0)
+    transcriber = OpenAITranscriber(client, cfg.stt, at_home=True)
+    if spoken:  # such a server loads its model on the first request: half a second of silence, from the start
+        threading.Thread(
+            target=_quietly, args=(transcriber, cfg.stt.local_url), daemon=True, name="hearing-load"
+        ).start()
+    return transcriber
+
+
+def _quietly(transcriber, url: str) -> None:
+    session = transcriber.session()
+    session.feed(bytes(16000))
+    try:
+        session.transcript()
+    except Exception as e:  # noqa: BLE001 - said once here; a request that needs it says it again
+        print(f"(speech to text at {url} didn't answer: {e})", flush=True)
+
+
+def make_quick_client(env_path: Path, provider: QuickProvider, url: str = ""):
+    """`url`: the server's, for a provider without its own ([llm] local_url)."""
     from openai import OpenAI, Timeout
 
     # No retries and a short wait: when one is slow or says "too many requests", the next one answers instead.
     return OpenAI(
-        base_url=provider.url,
-        api_key=api_key(env_path, provider.key_name),
-        timeout=Timeout(QUICK_TIMEOUT_S, connect=2.0),
+        base_url=provider.url or url,
+        # A local server takes any key: OpenAI's client only insists there is one.
+        api_key=api_key(env_path, provider.key_name) if provider.key_name else "local",
+        timeout=Timeout(QUICK_TIMEOUT_S if provider.key_name else LOCAL_TIMEOUT_S, connect=2.0),
         max_retries=0,
     )
 
@@ -109,7 +145,13 @@ def quick_services(llm: LLMConfig, env_path: Path) -> list[QuickService]:
     from .llm import QuickService
 
     return [
-        QuickService(provider.name, make_quick_client(env_path, provider), model, provider.max_tokens)
+        QuickService(
+            provider.name,
+            make_quick_client(env_path, provider, llm.local_url),
+            model,
+            provider.max_tokens,
+            at_home=not provider.key_name,
+        )
         for provider in QUICK_PROVIDERS
         if (model := getattr(llm, provider.setting))
     ]
@@ -208,6 +250,7 @@ def make_trigger(cfg: Config, push_to_talk: bool, root: Path, journal=None):
                 journal=journal,
                 second_chance=second_chance(cfg, root),
                 sure=cfg.wake.sure,
+                ask=cfg.wake.ask,
             )
         else:
             trigger = wake_word_trigger(cfg.wake.model, cfg.wake.threshold)
@@ -219,7 +262,7 @@ def make_trigger(cfg: Config, push_to_talk: bool, root: Path, journal=None):
 def second_chance(cfg: Config, root: Path):
     """The wake's second chance over the TV ([extract], extract.py), or None when it's off or nobody's enrolled."""
     x = cfg.extract
-    if not (x.enabled and x.url):
+    if not (x.enabled and x.url and x.second_chance):
         return None
     from .extract import Extractor, SecondChance
     from .vad import SileroVAD
@@ -229,12 +272,16 @@ def second_chance(cfg: Config, root: Path):
         print(f"([extract] is on, but nobody's enrolled in {x.enroll}: no second chance)")
         return None
     print(f"(a second chance over the TV for {', '.join(extractor.voices)})")
-    return SecondChance(extractor, SileroVAD(root / cfg.recorder.vad_model), x.mixed_share, x.mixed_level_db)
+    from .speaker import SpeakerID
+
+    voices = SpeakerID(root / cfg.speaker.model, root / cfg.speaker.voiceprints, cfg.speaker.threshold)
+    vad = SileroVAD(root / cfg.recorder.vad_model)
+    return SecondChance(extractor, vad, x.mixed_share, x.mixed_level_db, voices.embed, x.again_same_voice)
 
 
 def request_focus(cfg: Config, root: Path):
-    """After a wake said over the TV by someone enrolled: their voice alone for the conversation ([extract],
-    extract.RequestFocus), or None."""
+    """With a TV on, or after a wake said over other speech by someone enrolled ([extract] focus_when): their voice
+    alone for the conversation ([extract], extract.RequestFocus), or None."""
     x = cfg.extract
     if not (x.enabled and x.url):
         return None
@@ -261,6 +308,8 @@ def request_focus(cfg: Config, root: Path):
         x.mixed_level_db,
         voices.embed,
         x.same_voice,
+        x.focus_when,
+        SileroVAD(root / cfg.recorder.vad_model),  # the raw audio's, while a focus over the TV is tentative
     )
 
 
@@ -622,6 +671,7 @@ def follow_door_sensors(cfg: Config, root: Path, doors) -> None:
         if state in ("on", "off"):
             doors.sensed(sensors[entity], state == "on")
 
+    doors.sensors = set(sensors.values())  # a lock letting someone in, and its sensor silent: doors.check_sensors
     # moves_only: Home Assistant restarting, or the sensor heard again after a while, isn't the door moving.
     run = functools.partial(follow, cfg.home.url, token, list(sensors), changed, moves_only=True)
     threading.Thread(target=run, daemon=True, name="door-sensors").start()
@@ -710,6 +760,22 @@ def make_home(
     if built.tools and built.tools.ha:
         print("(home: and all of Home Assistant, with the home_assistant tool)")
     return built.tools
+
+
+def tv_watch(cfg: Config, home):
+    """The TVs in earshot of this machine's microphone ([home] tvs), watched in the background, or None."""
+    names = [n.strip().lower() for n in cfg.home.tvs]
+    if not (names and home):
+        return None
+    missing = [n for n in names if n not in home.devices]
+    if missing:
+        print(f"(home: tvs names {', '.join(missing)}, not in the house; see docs/home.md#tvs)")
+    from .tvwatch import TvWatch
+
+    watch = TvWatch(lambda: [home.devices[n] for n in names if n in home.devices], cfg.home.pause_tvs).start()
+    print(f"(home: watching the {', '.join(n for n in names if n not in missing)}: a wake over them is greeted at once"
+          + (", and they're paused while we talk)" if cfg.home.pause_tvs else ")"))  # fmt: skip
+    return watch
 
 
 def auto_locks(cfg: Config, root: Path) -> list[tuple[dict, object, object, object]]:
@@ -988,6 +1054,30 @@ def make_approvals(cfg: Config, root: Path, folder: Path):
     return Approvals(folder, lambda person: chats.get((person or "").strip().lower()), post)
 
 
+def phone_telegram(cfg: Config, root: Path, folder: Path, person: str | None):
+    """For phone.py: (tell(text), ask(what, do)) in `person`'s Telegram chat, the second with Approve and Cancel (as
+    approvals.py asks, its taps coming back through the Telegram service); (None, None) without a chat for them."""
+    from .approvals import Approvals
+    from .config import TELEGRAM_KEY
+    from .telegram import Bot
+
+    token = dotenv_values(root / ".env").get(TELEGRAM_KEY)
+    chats = {name.strip().lower(): chat for name, chat in cfg.telegram.people.items()}
+    chat = chats.get((person or "").strip().lower())
+    if not (cfg.telegram.enabled and token and chat):
+        return None, None
+    bot = Bot(token)
+
+    def post(to: int, text: str, buttons: list[tuple[str, str]]) -> None:
+        if buttons:
+            bot.send_buttons(to, text, buttons, preview=False)
+        else:
+            bot.send(to, text)
+
+    approvals = Approvals(folder, lambda _: chat, post, wait_s=UNLOCK_WAIT_S, clear=False)
+    return (lambda text: bot.send(chat, text)), (lambda what, do: approvals.ask(person, "", what, do))
+
+
 def make_calls(
     cfg: Config, root: Path, folder: Path, new_brain=None, keyterms: Callable[[], list[str]] = list
 ) -> Callable | None:
@@ -1034,29 +1124,25 @@ def make_pipeline(
     with `feeds` (feeds.py), it reads and manages the RSS feeds people follow; with `skills` (skills.py), it's taught
     skills and preferences, and knows them; with `myself` (myself.py), it knows itself; with `pages` (pages.py), it
     reads the page a link goes to; with `memory` (memory.py), it knows each person and the household."""
-    from .effects import apply_effect
     from .stt import (
+        PARAKEET_FOLDER,
         DeepgramTranscriber,
         FallbackTranscriber,
         FluxTranscriber,
+        LocalTranscriber,
         OpenAITranscriber,
     )
-    from .tts import CartesiaSpeech, DeepgramSpeech, OpenAISpeech
 
     env = root / ".env"
     keys = env_keys(env)
     cfg, _ = with_keys(cfg, keys)
     client = make_openai_client(env) if OPENAI_KEY in keys else None
     brain = brains(cfg, root, typed, reminders, home, browser, feeds, skills, myself, pages, memory)()
-    if cfg.tts.provider == "deepgram":
-        speech = DeepgramSpeech(api_key(env, DEEPGRAM_KEY), cfg.tts)
-    elif cfg.tts.provider == "cartesia":
-        speech = CartesiaSpeech(api_key(env, CARTESIA_KEY), cfg.tts)
-    else:
-        speech = OpenAISpeech(client, cfg.tts)
-    voice = apply_effect(speech, cfg.tts.effect)
+    voice = make_voice(cfg, env, client, root)
     if typed:
         return None, brain, voice
+    if cfg.stt.provider == "local":
+        return home_transcriber(cfg) or LocalTranscriber(cfg.stt, folder=root / PARAKEET_FOLDER), brain, voice
     if cfg.stt.provider == "openai":
         return OpenAITranscriber(client, cfg.stt), brain, voice
     key = api_key(env, DEEPGRAM_KEY)
@@ -1070,6 +1156,27 @@ def make_pipeline(
     return FallbackTranscriber(streaming, backup), brain, voice
 
 
+def make_voice(cfg: Config, env: Path, client=None, root: Path | None = None):
+    """TARS's voice, as config.toml picks it (already cut down to the keys in `env`), with its effect. `client`:
+    OpenAI's, for its voices; `root`: where models/piper/ is, for Piper's (`env`'s folder if not given)."""
+    from .effects import apply_effect
+    from .tts import PIPER_FOLDER, CartesiaSpeech, DeepgramSpeech, OpenAISpeech, PiperSpeech
+
+    if cfg.tts.provider == "piper":
+        speech = PiperSpeech(cfg.tts, (root or env.parent) / PIPER_FOLDER)
+    elif cfg.tts.provider == "local":
+        from openai import OpenAI
+
+        speech = OpenAISpeech(OpenAI(base_url=cfg.tts.local_url, api_key="local"), cfg.tts, at_home=True)
+    elif cfg.tts.provider == "deepgram":
+        speech = DeepgramSpeech(api_key(env, DEEPGRAM_KEY), cfg.tts)
+    elif cfg.tts.provider == "cartesia":
+        speech = CartesiaSpeech(api_key(env, CARTESIA_KEY), cfg.tts)
+    else:
+        speech = OpenAISpeech(client or make_openai_client(env), cfg.tts)
+    return apply_effect(speech, cfg.tts.effect)
+
+
 def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = False) -> Transcriber:
     """Speech to text for a whole recording (a voice message), with the services make_pipeline picks for the voice at
     home: Deepgram's endpoint for whole recordings, with OpenAI's `client` as the backup, or whichever of the two
@@ -1079,12 +1186,18 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
 
     from .stt import (
         FILE_TIMEOUT_S,
+        PARAKEET_FOLDER,
         SPOKEN_FILE_TIMEOUT_S,
         DeepgramFileTranscriber,
         FallbackTranscriber,
+        LocalTranscriber,
         OpenAITranscriber,
     )
 
+    if cfg.stt.provider == "local":
+        return home_transcriber(cfg, spoken) or LocalTranscriber(
+            cfg.stt, preload=spoken, folder=env.parent / PARAKEET_FOLDER
+        )
     if client is not None:
         # A voice message is a few minutes of audio, not one request; spoken, someone is waiting, so no retry.
         spoken_wait = {"timeout": OPENAI_TIMEOUT_S, "max_retries": 0}
@@ -1110,7 +1223,7 @@ def make_myself(cfg: Config, root: Path, events, wishes=None):
 
 
 def make_wishes(cfg: Config, root: Path, events):
-    """Wishes that come true (wishes.py), with [wishes] on; None otherwise."""
+    """The wish granter (wishes.py), with [wishes] on; None otherwise."""
     if not cfg.wishes.enabled:
         return None
     from .reminders import MESSAGE, TELEGRAM, VOICE, NewReminder, Reminders
@@ -1142,13 +1255,46 @@ def start_look_back(cfg: Config, root: Path, household) -> None:
         return
     env = root / ".env"
     if OPENAI_KEY not in env_keys(env):
-        print(f"(memory: no {OPENAI_KEY}, so TARS doesn't look back on conversations; what's kept is still used)")
+        print(
+            f"(memory: without {OPENAI_KEY}, TARS doesn't learn from past conversations; what it already knows is "
+            "still used)"
+        )
         return
     from .reflect import LookBack, openai_asker
 
     ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort)
     store = household.events.store
     LookBack(store, household.memory, ask, cfg.memory.look_back_minutes * 60).start()
+
+
+def start_ideas(cfg: Config, root: Path, household) -> None:
+    """TARS's own ideas (ideas.py), once a night on a thread of its own, with [wishes] ideas on and an OpenAI key; the
+    same process as the look back. Offered with a Build it button when the wish granter is on, plainly when not."""
+    if not cfg.wishes.ideas:
+        return
+    env = root / ".env"
+    if OPENAI_KEY not in env_keys(env):
+        print(f"(ideas: no {OPENAI_KEY}, so TARS doesn't look back on its day for ideas)")
+        return
+    from .ideas import SCHEMA, Ideas, docs_index
+    from .reflect import openai_asker
+
+    ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "ideas")
+    wishes = household.wishes
+    readme = root / "README.md"
+
+    def names() -> list[str]:
+        return [*cfg.telegram.people, *cfg.presence.people, *cfg.household.maintainers]
+
+    Ideas(
+        household.events.store,
+        ask,
+        wishes.offer if wishes else None,
+        lambda text: tell_maintainers(cfg, root, text),
+        names,
+        docs_index(readme.read_text()) if readme.exists() else "",
+        cfg.wishes.ideas_a_night,
+    ).start()
 
 
 def own_mic(cfg: Config) -> str:
@@ -1468,7 +1614,12 @@ def tell_maintainers(cfg: Config, root: Path, text: str, buttons: list[tuple[str
 
 def phrase_folder(cfg: Config, root: Path) -> Path:
     """Where the short lines' audio is kept: one folder per [tts] setup, so a new voice makes them again."""
-    setup = json.dumps(dataclasses.asdict(cfg.tts), sort_keys=True)
+    tts = dataclasses.asdict(cfg.tts)
+    if cfg.tts.provider != "piper":  # a setting the voice doesn't use: lines already made for it stay where they are
+        del tts["piper_voice"]
+    if cfg.tts.provider != "local":
+        del tts["local_url"]
+    setup = json.dumps(tts, sort_keys=True)
     return root / PHRASES / hashlib.sha256(setup.encode()).hexdigest()[:12]
 
 

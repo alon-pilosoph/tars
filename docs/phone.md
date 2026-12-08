@@ -39,8 +39,18 @@ how many answers were interrupted, resumed, ignored, started early, or finished 
 ## Who may call
 
 1. Twilio's signature on every request, and only numbers in `TARS_PHONE_ALLOWED`. A caller's number can be faked, so:
-2. a PIN of at least 6 digits. Five wrong ones refuse every call for an hour.
-3. The audio needs a token from the right PIN: good once, for 30 s, for that call.
+2. a PIN of at least 4 digits, said aloud or keyed (keys need no `#`), so it works from a car. The call's audio
+   comes to `phone.py` at once, and TARS's voice asks for the PIN on it; Flux hears it there, digit by digit or as a
+   time is said ("eleven oh four" is 1104), in a turn or two, and TARS joins the call only once it's right, about a
+   second after it's said. Nothing said before then reaches TARS. A turn with no digits (the asking, back from a
+   car's speakers) is nothing; more digits than the PIN has, or none in 10 s, are asked again (a tone, without
+   TARS's voice) and aren't counted; a wrong one is. Three asks a call. Without a Deepgram key, it's keyed only.
+   Each wrong PIN is told in the caller's Telegram chat (`TARS_PHONE_PERSON`'s), and five in a row lock every call
+   out until they tap Approve on "Unlock them?" there: a short PIN gets five guesses, not five an hour. The lock and
+   the count are kept in `voice_data/phone/lock.json`, through restarts; with no chat, deleting it unlocks.
+   The asking is made in TARS's voice when `voice-assistant-phone` starts, once for each voice (kept in
+   `voice_data/phone/`); without it, Twilio's voice asks.
+3. The audio needs a token from an allowed caller's call: good once, for 30 s, for that call.
 
 A call enters as [the Talk page](bodies.md#the-web-page) does, by a one-time ticket. It's never at home: nothing said on
 one unlocks a door, and reminders aren't said on it. Calls aren't

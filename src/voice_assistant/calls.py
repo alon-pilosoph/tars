@@ -44,7 +44,9 @@ from .stt import FluxCall
 PHONE_RULES = (
     "You're on a phone call, and they may be driving. Talk the way people do on the phone: one or two short "
     "sentences, then let them speak. No lists, nothing to look at; send anything long or visual and say you sent it. "
-    "Every message on the call is meant for you. Ask before anything hard to undo.\n"
+    "Every message on the call is meant for you. Ask before anything hard to undo. The call ends when they say bye or "
+    "ask you to hang up. Their words are heard over a phone line, often from a car, and can come out wrong: when "
+    "something they said makes no sense, say what you heard and ask, instead of answering it as it is.\n"
     "Some things aren't done on a call alone (changing TARS or Home Assistant, automations, a message or reminder for "
     "someone else): they go to the caller's Telegram chat, and are done once they tap Approve. Then say it's waiting "
     "for their tap, never that it's done or sent.\n"
@@ -56,6 +58,9 @@ PHONE_RULES = (
 INTERRUPTED, UNHEARD = "[Interrupted you]", "[Interrupted you before you answered]"
 CUT = "…"  # where a reply was cut off, in the conversation
 GOODBYE = "Talk later."
+# Said after their name when TARS picks up, one at random, so answering the phone sounds like a person and not a
+# recording.
+ASKS = ("What's up?", "How's it going?", "What can I do for you?", "How can I help?", "What's going on?")
 LOST = "I can't hear you properly. Call me back in a minute."
 STILL_ON_IT = "Still on it."
 FOUND = "About what you asked before."
@@ -85,7 +90,10 @@ GO_ON = re.compile(r"(?:mm+|mm ?hm+|m+hm+|uh ?huh|hm+|uh|um|yeah|yep|yes|ok|okay
 STOPS = frozenset(["stop", "wait", "no", "hold", "tars", "actually", "enough", "quiet", "pause", "sorry"])
 CANCELS = frozenset(["stop", "wait", "no", "cancel", "never", "forget", "actually", "don't"])
 BYE = re.compile(r"\b(?:bye|goodbye|see you|that'?s (?:all|it)|we'?re done|i'?m done)\b")
-HANG_UP = re.compile(r"(?:(?:ok|okay|please|you can|tars) )*hang up(?: (?:now|please|tars|the phone))*")
+HANG_UP = re.compile(
+    r"(?:(?:ok|okay|so|please|just|tars|you can|(?:can|could|would|will) you|go ahead and) )*"
+    r"hang up(?: (?:now|please|tars|the phone|on me))*"
+)
 
 
 def words(text: str) -> list[str]:
@@ -227,7 +235,7 @@ class CallConversation:
         threading.Thread(target=self._pump, daemon=True, name="call-audio").start()
         threading.Thread(target=self.a.brain.warm, daemon=True, name="brain-warm").start()
         self.a.voice.warm()
-        hello = f"Hey {shown(self.person)}." if self.person else "Hey."
+        hello = (f"Hey {shown(self.person)}. " if self.person else "Hey. ") + random.choice(ASKS)
         self._say(hello)
         if not usage.capped():
             self.a.prepare_phrases()
@@ -558,6 +566,8 @@ class CallConversation:
         stays in the conversation as far as it was heard, with what it sent and set."""
         brain = turn.brain
         brain.interrupt()
+        if not (turn.went and turn.heard and turn.heard == turn.spoken):
+            brain.cut_short()  # written, maybe, but never all heard
         sent, changes = list(brain.sent), list(brain.changes)
         by, service = brain.answered_by, brain.quick_service
         answer.written.drop()
@@ -718,6 +728,7 @@ class CallConversation:
             turn.heard = turn.spoken
         else:
             turn.heard = " ".join(w for w, end in turn.words if end * 2 * self._rate <= upto)
+            turn.brain.cut_short()  # what it told (the news) wasn't all heard
         turn.cut = True
         turn.stop.set()
         if turn.playing and not self.link.gone.is_set():

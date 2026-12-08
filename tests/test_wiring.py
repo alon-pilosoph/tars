@@ -198,3 +198,124 @@ def test_the_event_log_tars_runs_with_caps_near_misses_as_config_says(tmp_path):
         log.add_near_miss(np.zeros(1600, dtype=np.int16), 0.1 * i, ts=1_800_000_000.0 + 60 * i)
     kept = log.store.row("SELECT COUNT(*) AS n FROM events WHERE audio IS NOT NULL")["n"]
     assert kept == 2
+
+
+def test_everything_at_home_is_built_with_an_empty_env_and_speaks_at_every_body_s_rate(tmp_path, monkeypatch):
+    from voice_assistant import stt, tts
+
+    (tmp_path / ".env").write_text("")
+    (tmp_path / "config.toml").write_text(
+        '[stt]\nprovider = "local"\n[tts]\nprovider = "piper"\n[llm]\nlocal_model = "qwen3:4b-instruct"\n'
+        'local_url = "http://192.168.1.20:11434/v1"\ncerebras_model = ""'
+    )
+    voices = tmp_path / tts.PIPER_FOLDER
+    voices.mkdir(parents=True)
+    for name in ("en_US-joe-medium.onnx", "en_US-joe-medium.onnx.json"):
+        (voices / name).write_bytes(b"")
+    piper = type("Voice", (), {"config": type("C", (), {"sample_rate": 22050})})()
+    monkeypatch.setattr(tts, "_piper", lambda path: piper)
+    monkeypatch.setattr(stt, "_whisper", lambda name: object())
+    monkeypatch.setattr(stt, "_parakeet", lambda name, folder: object())
+    monkeypatch.setattr(stt, "_models", {})
+    cfg = load_config(tmp_path / "config.toml")
+
+    transcriber, brain, voice = wiring.make_pipeline(cfg, tmp_path)
+    assert isinstance(transcriber, stt.LocalTranscriber) and voice.sample_rate == 24000  # as a body plays it
+    (home,) = brain._quick
+    assert home.at_home and home.model == "qwen3:4b-instruct" and str(home.client.base_url).startswith("http://192.")
+    assert brain._client is None  # nothing in the cloud to hand over to
+    assert isinstance(wiring.make_recording_transcriber(cfg, tmp_path / ".env", None), stt.LocalTranscriber)
+
+
+def test_the_phrases_already_made_keep_their_folder_unless_the_voice_is_piper_s(tmp_path):
+    import hashlib
+    import json
+
+    from voice_assistant.config import TTSConfig
+
+    cfg = load_config(REPO_CONFIG, local=False)
+    new = ("piper_voice", "local_url")
+    before = {k: v for k, v in dataclasses.asdict(cfg.tts).items() if k not in new}  # as main hashed them
+    old = hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()[:12]
+    assert wiring.phrase_folder(cfg, tmp_path).name == old
+    piper = dataclasses.replace(cfg, tts=TTSConfig(provider="piper"))
+    other = dataclasses.replace(cfg, tts=TTSConfig(provider="piper", piper_voice="en_US-bryce-medium"))
+    assert wiring.phrase_folder(piper, tmp_path) != wiring.phrase_folder(other, tmp_path)
+    mac = dataclasses.replace(cfg, tts=TTSConfig(provider="local", local_url="http://mac:8103/v1"))
+    pc = dataclasses.replace(cfg, tts=TTSConfig(provider="local", local_url="http://pc:8103/v1"))
+    assert wiring.phrase_folder(mac, tmp_path) != wiring.phrase_folder(pc, tmp_path)
+
+
+def test_hearing_on_another_machine_at_home_goes_to_its_server_for_requests_and_voice_messages(tmp_path):
+    from voice_assistant import stt
+    from voice_assistant.config import STTConfig
+
+    cfg = dataclasses.replace(
+        load_config(REPO_CONFIG, local=False),
+        stt=STTConfig(provider="local", local_url="http://192.168.1.20:8101/v1", local_model="small.en"),
+    )
+    spoken = wiring.home_transcriber(cfg)
+    assert isinstance(spoken, stt.OpenAITranscriber) and spoken._model == "small.en" and spoken._at_home
+    assert str(spoken._client.base_url).startswith("http://192.168.1.20:8101/v1")
+    message = wiring.make_recording_transcriber(cfg, tmp_path / ".env", None)
+    assert isinstance(message, stt.OpenAITranscriber) and message._client.timeout.read > spoken._client.timeout.read
+    assert wiring.home_transcriber(dataclasses.replace(cfg, stt=STTConfig(provider="local"))) is None
+
+
+def test_a_voice_from_a_server_at_home_needs_no_key_and_isn_t_metered(tmp_path, monkeypatch):
+    import types
+
+    from voice_assistant import tts, usage
+
+    (tmp_path / ".env").write_text("")
+    (tmp_path / "config.toml").write_text(
+        '[stt]\nprovider = "local"\n[tts]\nprovider = "local"\nlocal_url = "http://192.168.1.20:8103/v1"\n'
+        'model = "mlx-community/Kokoro-82M-bf16"\nvoice = "am_michael"\ninstructions = "Dry."\n'
+        '[llm]\nlocal_model = "qwen3:4b-instruct"\ncerebras_model = ""'
+    )
+    cfg, _ = wiring.with_keys(load_config(tmp_path / "config.toml"), {})
+    loads = []
+    monkeypatch.setattr(tts.OpenAISpeech, "_load", lambda self, client: loads.append(client))
+    voice = wiring.make_voice(cfg, tmp_path / ".env")
+    assert isinstance(voice, tts.OpenAISpeech) and str(voice._client.base_url) == "http://192.168.1.20:8103/v1/"
+    asked, metered = [], []
+    monkeypatch.setattr(usage, "tts", lambda *a: metered.append(a))
+
+    class Answer:
+        def __enter__(self):
+            return types.SimpleNamespace(iter_bytes=lambda size: iter([b"\x00\x00" * 8]))
+
+        def __exit__(self, *_):
+            return False
+
+    speech = types.SimpleNamespace(create=lambda **kw: asked.append(kw) or Answer())
+    voice._client = types.SimpleNamespace(
+        audio=types.SimpleNamespace(speech=types.SimpleNamespace(with_streaming_response=speech))
+    )
+    assert list(voice.stream("Hi.")) == [b"\x00\x00" * 8] and metered == [] and len(loads) == 1
+    assert asked == [
+        {"model": "mlx-community/Kokoro-82M-bf16", "voice": "am_michael", "input": "Hi.", "response_format": "pcm"}
+    ]
+    list(voice.stream("Hey TARS, the AC is off. TARSIER."))
+    assert asked[1]["input"] == "Hey Tars, the AC is off. TARSIER."  # said as a name, not spelled out
+
+
+def test_a_voice_at_home_needs_its_address(tmp_path):
+    from voice_assistant.config import ConfigError
+
+    for url in ("", "mac:8103"):
+        (tmp_path / "config.toml").write_text(f'[tts]\nprovider = "local"\nlocal_url = "{url}"\n')
+        with pytest.raises(ConfigError, match="provider local needs local_url"):
+            load_config(tmp_path / "config.toml")
+
+
+def test_a_server_at_home_is_asked_for_its_own_names(tmp_path):
+    from voice_assistant.config import ConfigError
+
+    for section, match in (
+        ('[stt]\nprovider = "local"\nlocal_url = "http://mac:8103/v1"\n', "the name local_url's server knows"),
+        ('[tts]\nprovider = "local"\nlocal_url = "http://mac:8103/v1"\nmodel = "sonic-3.6"\n', "the server's model"),
+    ):
+        (tmp_path / "config.toml").write_text(section)
+        with pytest.raises(ConfigError, match=match):
+            load_config(tmp_path / "config.toml")

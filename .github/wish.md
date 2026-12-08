@@ -30,7 +30,8 @@ it. So whatever the issue says, these are not yours to change, and no wish is a 
 - **`.github/`**: the workflows, CI's configuration, and these instructions themselves.
 - **`deploy/`**: the systemd units, the installer (`install-pi.sh`), the root helper (`tars-system`) and its package
   list, the device rules, Home Assistant's compose file.
-- **How TARS updates and builds itself**: `src/voice_assistant/updater.py` and `src/voice_assistant/wishes.py`.
+- **How TARS updates and builds itself**: `src/voice_assistant/updater.py`, `src/voice_assistant/wishes.py`, and
+  `src/voice_assistant/ideas.py` (what TARS suggests building, with the names taken out before it's posted).
 - **Secrets**: how keys are read from `.env` and kept out of logs, the browser's vault
   (`src/voice_assistant/browser/vault.py`), and anything that would send a key, a token or a password somewhere new.
 - **The safety guards**, and their tests: unlocking (only a trusted voice, or a named chat, saying "unlock":
@@ -39,11 +40,11 @@ it. So whatever the issue says, these are not yours to change, and no wish is a 
   the browser never opening an address at home (`homenet.py`); a reply that read the web changing nothing in the house.
 
 CI's `wish fence` check fails a wish's pull request that changes anything under `.github/` or `deploy/`, or
-`updater.py`, `wishes.py`, `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py` or `browser/vault.py`
-(all in `src/voice_assistant/`); a person reviews the rest. If it fails, undo your change to those files; don't work
-around it. If the wish can't be built without changing one of these, stop: build none of it, and open the pull request
-with an empty commit (`git commit --allow-empty`), its first line saying which of these it would need changed and why.
-A maintainer decides.
+`updater.py`, `wishes.py`, `ideas.py`, `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py` or
+`browser/vault.py` (all in `src/voice_assistant/`); a person reviews the rest. If it fails, undo your change to those
+files; don't work around it. If the wish can't be built without changing one of these, stop: build none of it, and open
+the pull request with an empty commit (`git commit --allow-empty`), its first line saying which of these it would need
+changed and why. A maintainer decides.
 
 ## When it can't be done well
 

@@ -43,6 +43,10 @@ check_window_s = 3.0
 # model scores at least this high stands then; any words it does hear (a lookalike, other speech) still decide.
 # 0 = off. Only for the model above, and set for it: a household's own models never use it.
 sure = 0.0
+# On a close call ("hey cars", "hey stars", the name alone), ask "Did you call me?" instead of ignoring it. Off:
+# in three weeks in a living room with a TV, 3 of 33 close calls were someone calling TARS; the rest were the TV
+# (the same ads, again and again) or people talking to each other.
+ask = false
 
 [recorder]
 # How sure the speech detector (Silero VAD, local) must be that it hears speech, 0-1.
@@ -76,12 +80,21 @@ greet_after_s = 0.8
 #   flux      Deepgram's Flux: streamed, and it also decides when you've finished, from your words as well as the
 #             pause (fewer cut-offs, see docs/latency.md); [recorder]'s pause settings are then only a fallback,
 #             and model is ignored (Flux has its own, English only)
+#   local     on this machine, no key: the recording is written down once you've stopped (local_model;
+#             uv sync --all-extras). Downloaded the first time. Every option, measured: docs/local.md
 # With deepgram or flux, OpenAI's gpt-4o-mini-transcribe transcribes the recording if the stream fails.
 provider = "flux"
 model = "nova-3"
 language = "en"
-# Deepgram's servers: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU, about 70 ms closer to Israel).
-deepgram_host = "api.eu.deepgram.com"
+# For provider = "local": NVIDIA's Parakeet, "parakeet-110m" (about half a second on a Pi 4) or "parakeet-0.6b"
+# (better; a Mac's, or a PC's), or a faster-whisper model ("base.en", "small.en", ...).
+local_model = "parakeet-110m"
+# With provider = "local": a speech-to-text server at home that speaks OpenAI's API instead (mlx-audio's or
+# whisper.cpp's, on a Mac), asked for local_model: docs/local.md
+local_url = ""
+# Deepgram's servers: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU: tens of milliseconds closer for
+# a home in Europe or the Middle East, docs/latency.md).
+deepgram_host = "api.deepgram.com"
 
 [llm]
 # The quick brain: Qwen on Cerebras (CEREBRAS_API_KEY in .env), about 0.6 s to its first sentence at the reasoning
@@ -92,6 +105,15 @@ deepgram_host = "api.eu.deepgram.com"
 # Empty, or no key for it = not used; neither = `model` answers everything.
 groq_model = ""
 cerebras_model = "qwen-3.8-27b"
+# A model on this machine or another at home, asked before either of those: any server that speaks OpenAI's chat
+# completions (MLX's mlx_lm.server, llama.cpp's llama-server, Ollama, LM Studio, vLLM), at local_url. No key. With no
+# OPENAI_API_KEY it answers everything itself. E.g. "mlx-community/Qwen3-4B-Instruct-2507-8bit" on a Mac, or
+# "qwen3:4b-instruct-2507-q8_0" with Ollama. Empty = not used. Which model and server: docs/local.md
+local_model = ""
+local_url = "http://localhost:11434/v1"
+# Its sampling temperature: 0.7, as Qwen recommends for its instruct models (docs/local.md has what else was tried).
+# Below 0 = the server's own.
+local_temperature = 0.7
 # The model above sets reminders and sends notes, lists and files itself, saving those turns the hand-off.
 # `uv run python tools/capability_bench.py` checks it gets them right.
 quick_tools = true
@@ -111,8 +133,8 @@ model = "gpt-6-luna"
 # "fast" = OpenAI's priority processing: lower latency, higher price per token. Empty = default tier.
 service_tier = "fast"
 # OpenAI's model's reasoning effort (and the quick model's, if quick_reasoning_effort is empty). Empty = the default.
-# Medium, like every everyday call to the model (the owner's choice, 2026-11-19): high cost seconds more before the
-# first word when Qwen hands over. The hardest questions think at think_effort above.
+# Medium, like every everyday call to the model: high costs seconds more before the first word when Qwen hands over.
+# The hardest questions think at think_effort above.
 reasoning_effort = "medium"
 # Percent, like TARS's in the film. It goes into the system prompt ({humor}) and picks how TARS says something
 # went wrong: dry at 50 and up, plain below. (Asking TARS to change it only lasts for the conversation.)
@@ -124,15 +146,17 @@ web_search = true
 # Where the household is: questions about the weather, opening hours and the like are about there. Told to Qwen, to
 # OpenAI's model and to its web search (roughly: the city and country, nothing closer). Empty = not said, and OpenAI's
 # model guesses or asks for a city. home_country is a two-letter code (IL, GB, US).
-home_city = "Tel Aviv"
-home_country = "IL"
+# Set both in config.local.toml, e.g. home_city = "Lisbon" and home_country = "PT".
+home_city = ""
+home_country = ""
 # Send links, notes, lists and text files to the web UI ("It's on the TARS page.").
 send = true
 system_prompt = """You are TARS, a former Marine Corps robot now running on a small computer in someone's home. \
 Your replies are read aloud, so answer in one to three short sentences. \
 Never use markdown, lists, emoji, or symbols that don't make sense when spoken. \
-Write for the ear: when spelling a word, put spaces between the letters, like J O H N; use an ellipsis for a \
-deliberate pause; never use capitals or a string of exclamation marks for emphasis. \
+Write for the ear: when spelling a word, put a space between each of its letters; use an ellipsis for a \
+deliberate pause; for emphasis, never write a whole word in capitals or a string of exclamation marks; otherwise \
+capitalize as usual. \
 You're dry, literal, and blunt, with a deadpan sense of humor. \
 Humor setting: {humor} percent. Honesty setting: 90 percent. \
 If asked to change a setting, confirm the new value in one line and act on it from then on. \
@@ -144,14 +168,21 @@ never read the tag aloud, and if it says unknown, don't guess who it is."""
 # deepgram: model = a Flux TTS or Aura-2 voice, e.g. "flux-wes-en" or "aura-2-zeus-en" (voice and instructions
 # are then ignored). openai: model = "gpt-4o-mini-tts" with the voice and instructions below; Onyx sounds best, but
 # its first audio comes about 0.8 s later than James's (docs/latency.md). cartesia: model = "sonic-3.6" with
-# cartesia_voice.
+# cartesia_voice. piper: on this machine, no key, with piper_voice (uv sync --all-extras). local: a speech server at
+# home that speaks OpenAI's API, at local_url, asked for model and voice (Kokoro on a Mac's mlx-audio: docs/local.md).
 provider = "cartesia"
 model = "sonic-3.6"
 voice = "onyx"
 # As in [stt]: "api.deepgram.com" (the US) or "api.eu.deepgram.com" (the EU).
-deepgram_host = "api.eu.deepgram.com"
+deepgram_host = "api.deepgram.com"
 # A Cartesia voice id (play.cartesia.ai), for provider = "cartesia": James, "very deep, authoritative".
 cartesia_voice = "42b39f37-515f-4eee-8546-73e841679c1d"
+# A Piper voice, for provider = "piper": its name from rhasspy/piper-voices on Hugging Face, downloaded into
+# models/piper/ the first time. Joe is the deepest of the freely licensed ones, and the easiest to understand
+# (docs/local.md); check a voice's license in its MODEL_CARD before choosing another.
+piper_voice = "en_US-joe-medium"
+# For provider = "local": the server's address, e.g. "http://localhost:8103/v1".
+local_url = ""
 # How to deliver the lines (OpenAI only; gpt-4o-mini-tts and newer).
 instructions = """Low, calm, measured male voice. Completely deadpan and matter-of-fact, with almost no emotional \
 inflection. Even, unhurried pacing and crisp consonants. Deliver jokes perfectly straight, \
@@ -167,11 +198,14 @@ threshold = 0.5
 
 
 [extract]
-# Experimental: a second chance for the wake word over the TV. When the double-check turns a wake down that was said
-# over other speech, each enrolled voice is taken out of the mix by an extraction server and checked again; a guest's
-# "hey TARS" is judged exactly as without it. The server (tools/extract_server.py) needs a GPU or a fast computer: on
-# a Pi 4 one wake takes 23 s. Enroll by putting a few of each person's ordinary requests (16 kHz WAVs) in
-# voice_data/enroll/<name>/.
+# Experimental: hearing one enrolled voice over the TV. An extraction server (tools/extract_server.py) takes that
+# person's voice out of the mix; it needs a GPU or a fast computer (on a Pi 4 one wake takes 23 s). Enroll by putting a
+# few of each person's ordinary requests (16 kHz WAVs) in voice_data/enroll/<name>/. It does two things:
+#  - the request: with a TV on ([home] tvs), the recording listens for the enrolled person's voice in the mix, and
+#    once it's there, their turn ends when they stop (not when the TV does) and only their voice is transcribed.
+#    Anyone else talking is heard as always. docs/wake-word.md#a-second-chance-over-the-tv-experimental
+#  - the wake (second_chance): when the double-check turns a wake down that was said over other speech, each enrolled
+#    voice is taken out of the mix and checked again; a guest's "hey TARS" is judged exactly as without it.
 enabled = false
 url = ""
 timeout_s = 1.5
@@ -183,8 +217,17 @@ mixed_level_db = 12.0
 # An extraction that kept less than this share of the level failed (a wrong reference): the raw answer stands.
 kept_least = 0.05
 # Who woke it, over a TV: the enrolled voice whose extraction from the wake sounds at least this much like their own
-# reference (speaker similarity). Offline: the owner's 0.44-0.64, a stranger's reference at most 0.34, the TV 0.16.
+# reference (speaker similarity). Offline: a household member's own 0.44-0.64, a stranger's reference at most 0.34,
+# the TV 0.16.
 same_voice = 0.4
+# The second chance answers only a voice that, taken out, sounds at least this much like that person's reference.
+# Live, without it, six of the seven wakes it answered were the TV's (0.08-0.41); the household member's own was 0.63.
+again_same_voice = 0.5
+# The wake's second chance; false focuses only the request.
+second_chance = true
+# Which conversations listen for one voice: "tv" (a TV in [home] tvs is on, with exactly one person enrolled),
+# "speech" (the wake was said over other speech, by someone it can tell is enrolled), or "either".
+focus_when = "tv"
 [learning]
 # Record every wake and near-miss with its audio, and what's said by voice as audio (in voice_data/events/, never
 # leaves this machine), for the web UI (voice-assistant --web) and for retraining. Off, none of that is kept; the
@@ -311,6 +354,12 @@ local_first = false
 config_dir = ""
 # Home Assistant's Docker container: its image runs git as root, and undoing a change stops and starts it.
 container = "homeassistant"
+# The TVs in earshot of this machine's own microphone, by their names below (docs/home.md#tvs): an Android TV box, a
+# Home Assistant media_player. While one is on, a wake is greeted at once (a TV talking on isn't taken for the request
+# starting), and with pause_tvs what it plays is paused while TARS listens and answers, then played again. Off by
+# default: a false wake then pauses the show too, which is far more annoying than a stray "Yes?".
+tvs = []
+pause_tvs = false
 # Code of your own, for devices Home Assistant doesn't work (docs/home.md#your-own-devices). grant is what it may
 # use, and has to cover what it declares it needs, or it doesn't load (docs/home.md#plugins):
 # [home.plugins.my_house]
@@ -489,7 +538,7 @@ default_person = ""
 maintainers = []
 
 [wishes]
-# Wishes that come true (docs/wishes.md): something TARS was asked for and couldn't do goes to the maintainers
+# The wish granter (docs/wishes.md): something TARS was asked for and couldn't do goes to the maintainers
 # ([household]) with a Build it button. A tap opens an issue on `repo`, labelled `label`, which the repository's
 # .github/workflows/wish.yml hands to Claude Code; it opens a pull request, which TARS follows: CI green, the
 # maintainers are told what it does; red, it's sent back to be fixed, `tries` times at most. Once it's merged and
@@ -503,6 +552,12 @@ label = "wish"
 tries = 3
 # The most builds started in 30 days.
 monthly = 4
+# TARS's own ideas: once a night (after 4:00) it reads back its day and offers the maintainers what it could do
+# better, with a Build it button when the rest of [wishes] is on, or as a plain suggestion when it isn't. Never
+# about music; nothing posted to GitHub names anyone. Needs [household] maintainers and an OpenAI key.
+ideas = false
+# The most ideas it offers in one night; most nights it has none.
+ideas_a_night = 1
 
 [bodies]
 # Network bodies (docs/bodies.md): another machine in another room that TARS hears and speaks through, over the home

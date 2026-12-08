@@ -353,6 +353,25 @@ class Entity(Device):
         self._refreshed: float | None = None
         self._refreshing = threading.Lock()
         self._hass, self._clock, self._sleep = hass, clock, sleep
+        self._hushed = False  # a media_player hush paused
+
+    def sounding(self) -> bool | None:
+        """A media_player's: on unless Home Assistant says it's off (tvwatch.py); None for anything else."""
+        if self.domain != "media_player":
+            return None
+        state = self._hass.state(self.entity).get("state")
+        return None if state in (None, "unavailable", "unknown") else state not in ("off", "standby")
+
+    def hush(self) -> bool:
+        self._hushed = self.domain == "media_player" and self._hass.state(self.entity).get("state") == "playing"
+        if self._hushed:
+            self._hass.call_service("media_player.media_pause", {"entity_id": self.entity})
+        return self._hushed
+
+    def unhush(self) -> None:
+        hushed, self._hushed = self._hushed, False
+        if hushed and self._hass.state(self.entity).get("state") == "paused":
+            self._hass.call_service("media_player.media_play", {"entity_id": self.entity})
 
     def past(self, start: float, end: float) -> list[tuple[float, str]]:
         """Its status as it was after each change from start to end, from Home Assistant's history of its entities,

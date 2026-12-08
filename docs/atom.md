@@ -88,7 +88,7 @@ network. A diagnostic build only.
 
 ## Measured
 
-| | |
+| Measured | Result |
 |---|---|
 | Recorded "hey TARS" takes played at it | 4 of 4 woke it; the scores matched the Pi's model on the same takes |
 | Owner, live, at the trial's lenient setting (0.15, averaged) | 5 of 5, and a false wake in normal talk, before the brain's double-check |

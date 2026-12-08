@@ -51,6 +51,9 @@ PLAYING_WAIT_S = 6.0  # Spotify saying it's playing what it was asked to
 # before it can play, and may let the first one pass.
 TRIES, WOKEN_TRIES = 2, 3
 POLL_S = 1.0
+# Spotify said a TV's just-opened app was playing while it was silent, its position standing still: playing is only
+# believed once the position moves. Read again this soon, as music that plays moves on at once.
+MOVING_POLL_S = 0.5
 KINDS = ("playlist", "album", "artist", "track")  # with no mode, an exact name is taken in this order
 SONG, ARTIST, ALBUM, PLAYLIST, GENRE, MOOD, LIKED, MORE, CHOICE = (
     "song",
@@ -278,15 +281,22 @@ class Spotify(Device):
         )
 
     def _playing_on(self, device_id: str) -> bool:
-        """Whether Spotify says it's playing on the device, within PLAYING_WAIT_S."""
+        """Whether Spotify says it's playing on the device, and its position moves on, within PLAYING_WAIT_S. Without a
+        position to go by, Spotify's word is taken."""
         deadline = self._clock() + PLAYING_WAIT_S
+        first = None  # the position when Spotify first said it's playing
         while True:
             now = self._api("GET", "/me/player") or {}
             if now.get("is_playing") and (now.get("device") or {}).get("id") == device_id:
-                return True
+                at = now.get("progress_ms")
+                if at is None or (first is not None and at != first):  # a new song starting moves it back
+                    return True
+                first = at if first is None else first
             if self._clock() >= deadline:
+                if first is not None:
+                    print(f"(spotify: says it's playing, but it stayed at {first / 1000:.1f}s)", flush=True)
                 return False
-            self._sleep(POLL_S)
+            self._sleep(MOVING_POLL_S if first is not None else POLL_S)
 
     def _search(self, query: str, kind: str, limit: int = 10) -> list[dict]:
         answer = self._api("GET", "/search?" + urlencode({"q": query, "type": kind, "limit": limit}))

@@ -5,10 +5,11 @@ locally on a Raspberry Pi on every 80 ms of audio, and it must not wake on the T
 lenient microWakeWord streaming model, then a Vosk double-check with a small learned layer that turns down the
 lookalikes. Both were trained without any household recordings, on synthetic speech from more than 2,000 voices, 342
 real speakers reached through voice conversion and real lookalike words cut from audiobooks, and evaluated end to
-end on voices and recordings they never trained on, in 8 listening conditions. The shipped pair answers 97% of
-held-out synthetic voices in quiet, 97% of the owner's takes in quiet (a voice it never heard) and 73% of 486 cloned
-real speakers across all 8 conditions, lets 0–10% of lookalikes through, and gave one false answer in an hour of TV
-and none in an hour of audiobooks.
+end on voices and recordings they never trained on, in 8 listening conditions. The shipped pair answers 99% of
+held-out synthetic voices in quiet and 93% of the owner's takes in quiet (a voice it never heard), lets 0–14% of
+lookalikes through, and gave no false answer in an hour of TV or an hour of audiobooks
+([results](#the-shipped-generic-pair)). The pair before it answered 73% of 486 cloned real speakers across all 8
+conditions; those weren't on disk to measure the shipped pair on.
 
 This page covers the problem, the design, how the models were built and measured, the results, the design decisions
 and their evidence, the limitations, and the interrupt phrase "TARS stop" under development. The commands are in
@@ -34,7 +35,7 @@ flowchart LR
     s1 -- "0.12 ≤ score < 0.2, then quiet" --> near["Logged as a near-miss"]
     win --> s2["Stage 2: the double-check<br/>Vosk + a learned layer"]
     s2 -- "hey TARS" --> answer["Answer: listen"]
-    s2 -- "'hey' + an unlikely word<br/>(hey cars, hey Mars…),<br/>or the name alone" --> ask["Ask: 'Did you call me?'"]
+    s2 -- "'hey' + an unlikely word<br/>(hey cars, hey Mars…),<br/>or the name alone" --> ask["Ignore, or with ask on:<br/>'Did you call me?'"]
     s2 -- "something else" --> ignore["Ignore, keep listening"]
 ```
 
@@ -53,7 +54,11 @@ to the last 3 seconds with a grammar limited to "hey tars", "hey darts" (the sof
 - **answer** when it's confident the phrase was "hey TARS";
 - **ask** "Did you call me?" when it heard "hey" plus a word nobody says to a speaker ("hey cars"), so a mumbled
   "hey TARS" still gets a chance (a "no", or silence, is logged as not for TARS), and when it heard the name alone,
-  its "hey" lost or never said;
+  its "hey" lost or never said. Only with `[wake] ask = true`: it's off by default, because in three weeks in a
+  living room with a TV, 3 of 33 close calls were someone calling TARS, and the other 30 were the TV (the same ads
+  more than once) or people talking to each other. Neither stage's score, nor whether other speech was under the
+  name, told the three apart. Off, a close call is ignored like any other lookalike, and whoever meant it says
+  "hey TARS" again;
 - **ignore** anything else, including plausible phrases like "hey there" or "hey Jarvis".
 
 **Said in one breath.** Stage 1 fires a little after the name ends, so in "hey TARS, what's new" said without a pause,
@@ -134,7 +139,7 @@ trained anything ([the shipped generic pair](#the-shipped-generic-pair); the ste
 - **Harder negatives**, weighted 40 against the positives: cuts of real read speech, and a first model's own false
   wakes on the training audio (hard-negative mining).
 - **Snapshot averaging.** microWakeWord keeps the checkpoint its own validation likes best, and on real recordings
-  that choice is a lottery: retrains of one recipe caught anywhere from 59% to 93% of the owner's takes over a TV.
+  that choice varies widely: retrains of one recipe caught anywhere from 59% to 93% of the owner's takes over a TV.
   Saving the weights every 2,000 steps and averaging the last five (stochastic weight averaging) gives a model that
   lands in a narrow band instead.
 - **Distillation from a committee.** Four averaged models (one trained with loud talk and TV at −10 to 10 dB) teach
@@ -158,8 +163,12 @@ lookalikes, each put through one random training condition (noise, room). It use
 the personal one adds the owner's training half. The shipped generic layer (`train_check.py generic --hard`) adds
 6,000 wake phrases and lookalikes with TV or babble at 0 and −5 dB, and 3,000 three-second stretches of TV, babble
 and real conversation (People's Speech) with no wake phrase: the old layer had never heard a voice under a TV, and
-turned down most of what the new stage 1 caught there. Its bar, 0.35, was chosen on the PowerConf's real TV
-recordings; at it, the layer lets fewer held-out lookalikes through than the old one did at 0.3 (4% against 8%).
+turned down most of what the new stage 1 caught there. It was trained at a bar of 0.35, chosen on the PowerConf's
+real TV recordings; at it, the layer lets fewer held-out lookalikes through than the old one did at 0.3 (4% against
+8%). It ships at 0.5: a full day of TV in a living room let through TV lines the layer scored 0.35 to 0.46 ("hey
+bars", "hey bar", "car"), while real wakes said over a TV that it passes score 0.87 and up, but for one in thirty.
+Replayed through the live chain, 0.5 answers 19 of 30 real takes over a TV against 20, and removes three of the
+five TV lines it answered. A household layer keeps the shipped bar.
 Stage 2 is deterministic: rerunning it on the same data, in the
 environment `training/setup/eval_env.sh` pins, gives the same layer.
 
@@ -421,7 +430,10 @@ TARS answers is reset when it next listens for its name, and only a wake turned 
 Measured on the owner's 34 takes over his TV with an openWakeWord-embedding stage 1 of ours, streamed as it runs live:
 answered 14 → 20 at `sure = 0.88`, with no false answers on two real TV hours, the lab's TV and audiobook hours, 354
 kept clips of other sounds and 16 lookalike takes (the highest no-wake score with nothing made out was 0.82). The
-value belongs to one model, so it is off (0) by default and household-trained models never use it. Nor does a body's wake
+value belongs to one model, so it is off (0) by default and household-trained models never use it. Live, on a
+living room's speakerphone over two weeks, it was the wrong trade: the five wakes it let through were all the TV or
+nothing at all, and none was a person calling. The lab's takes were said into a quiet mic with the TV beside it; live,
+the TV's own "hey TARS"-ish lines are what the model is surest of when the recognizer hears nothing. Nor does a body's wake
 (the Atom's): its score is its own model's, on a scale of its own, so the check's words decide it alone.
 
 ## A second chance over the TV (experimental)
@@ -447,6 +459,12 @@ TARS heard on other days:
 | Answered, with the second chance | 93% | 76% | 52% | 22% |
 
 No extra false answers: none on the TV-only hours, none on the owner's own lookalikes ("hey cars"...) over the TV.
+
+**It must sound like them.** Live, that wasn't enough: a TV line with something like "hey TARS" in it, lifted out
+with the owner's voice as the reference, sometimes came out clean enough to pass the check. Over two weeks in a living
+room, six of the seven wakes the second chance answered were the TV's. So a voice taken out of the mix answers only
+if it then sounds like that person (speaker similarity to their reference, `again_same_voice`, 0.5): the TV's lines
+came out at 0.08-0.41, the owner's own at 0.63.
 With the wrong person's voice as the reference, extraction suppresses the speaker instead of inventing a wake, and
 an extraction that kept almost nothing is dropped (`kept_least`). The same extraction on the request itself cut
 Deepgram's word errors over the TV from 75-126% to 19-51%.
@@ -458,6 +476,26 @@ voice. In TARS's own recorder, on the owner's requests
 with real TV talking on after them, recordings that ended within 6 s of his last word went from 10-13 of 48 to 43-46
 of 48 (voice 0 and 5 dB over the TV), about 1.3-1.5 s after it. The server takes about 0.2 s of GPU time per 0.48 s,
 so it keeps up as he talks; if it fails, the recording carries on hearing the raw audio.
+
+**With a TV on, without asking first** (`focus_when = "tv"`, the default). Live, deciding that a wake was said over
+other speech, and by whom, rarely worked and cost the greeting: the speakerphone cuts the TV to silence the moment
+someone close speaks up, so the window before the name looked quiet with a TV talking, and finding whose voice it was
+held "Yes?" back by 2-4.5 s. A TV the house says is on ([home] tvs) settles the first question, and with one person
+enrolled, the second needs no answer: the focus is tentative. Nothing is sent before "Yes?"; the recording hears the
+raw audio as always until the enrolled voice comes out of the mix, and only from then on does their silence end the
+turn and their voice alone get transcribed. Someone else talking (a guest, a household member not enrolled) comes out
+as nothing, so they're heard exactly as without it.
+
+Why it matters: an English-only recognizer handed a short request followed by a TV talking in another language often
+gives back nothing at all, and with a TV in English it adds the TV's lines to the request. Offline, on the owner's
+short commands over a real hour of TV recorded on a living room speakerphone (half the news in another language, half
+an English reality show), with 8 s of TV after each, a recognizer (Parakeet 0.6B) given the whole recording got
+2-21% of them word for word; given only the stretch of the request, 7-43%; with clean audio, 82%. On nine real
+requests said over the TV, the tentative focus's transcript had 14% word errors against 29% for the whole recording
+(the same recognizer), and the two whose recordings had run on with the TV for 8 and 12 s ended about 2 s in, when
+the speaker stopped. A TV alone can come out of the extraction sounding like speech, so a wake with nobody talking may
+end sooner, on a few of the TV's words instead of all of them, which the brain meets as it does the TV's lines
+without the focus.
 
 ## Limitations
 

@@ -61,7 +61,7 @@ NEEDS = "anything about TARS itself: what's new in it, how it works, what it did
 
 TOOL = {
     "type": "function",
-    "name": "tars",
+    "name": toolbox.TARS_TOOL,
     "description": "TARS itself: what it is and how it's running, what changed in it, its own docs, its records of "
     "what was said and done, and its log.",
     "strict": True,
@@ -302,7 +302,7 @@ class Myself:
         lines = []
         for r in rows:
             at = time.strftime("%Y-%m-%d", time.localtime(r["at"]))
-            who = f"{r['person'] or 'someone'} ({r['via']})"
+            who = "TARS's own idea" if r["via"] == "idea" else f"{r['person'] or 'someone'} ({r['via']})"
             lines.append(f"{r['id']}. {at}, {who}: {r['asked']} (stopped by: {r['why']})")
         return "\n".join(lines)
 

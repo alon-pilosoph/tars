@@ -1,4 +1,4 @@
-# Wishes that come true (docs/wishes.md). When a maintainer taps Build it, TARS opens an issue labelled "wish", and
+# The wish granter (docs/wishes.md). When a maintainer taps Build it, TARS opens an issue labelled "wish", and
 # Claude Code builds it on a branch of its own and opens a pull request. TARS's "CI fails" comment on that pull request,
 # starting with @claude, sends it back to work. Only the repository's owner (whose token TARS uses) sets either off: on
 # a public repository, anyone else's issue or comment could otherwise spend the key, and only the owner's and Claude's

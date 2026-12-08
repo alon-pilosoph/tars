@@ -49,7 +49,7 @@ flowchart LR
 One mic stream, read in 80 ms blocks from one queue, so nothing fights over the audio device. On each block:
 
 1. **Stage 1** (microWakeWord, local) scores the block. Close calls are logged as near-misses.
-2. **Stage 2** (Vosk with a grammar plus a learned layer, local) decides: answer, ask "Did you call me?", or ignore.
+2. **Stage 2** (Vosk with a grammar plus a learned layer, local) decides: answer or ignore (or, with `[wake] ask` on, ask "Did you call me?" on a close call).
    See [hearing "hey TARS"](wake-word.md).
 3. **Recording** runs until you've finished. [Silero VAD](https://github.com/snakers4/silero-vad) (local, 2 MB)
    hears you start, from straight after the name when you said it all in one breath ("hey TARS, what's new"); Deepgram's [Flux](https://deepgram.com/learn/introducing-flux-conversational-speech-recognition)
@@ -122,7 +122,7 @@ to end. When TARS wakes, it connects to Cerebras, OpenAI and the voice while you
 
 ### Running on the keys there are
 
-**Constraint:** TARS uses five services with a key each (Deepgram, Cartesia, Cerebras and OpenAI), and not
+**Constraint:** TARS uses up to five services with a key each (Deepgram, Cartesia, Groq, Cerebras and OpenAI), and not
 every household will have an account with each, or keep it paid. A missing key shouldn't mean a TARS that won't
 start, or one that fails on the first request.
 
@@ -135,6 +135,7 @@ the rest of the code only sees the setup that runs:
 | Deepgram | OpenAI transcribes once you've stopped (the local rules decide when). Cartesia still speaks; with `[tts] provider = "deepgram"`, OpenAI's voice speaks instead |
 | Cartesia | Deepgram's Flux voice Wes speaks, or OpenAI's without Deepgram |
 | OpenAI | Deepgram hears (Flux) and Cartesia speaks; Qwen answers everything itself, hard questions included, with no web search or speech-to-text backup; it's told it can't look things up, nor set reminders or send without its own tools (`quick_tools`), so asked to, it says so |
+| Any of them | Whatever is set to run at home needs no key: Parakeet or faster-whisper hears (`[stt] provider = "local"`, or a speech-to-text server at home with `local_url`), Piper speaks (`[tts] provider = "piper"`, or a speech server at home with `provider = "local"`), and a model at home answers (`[llm] local_model`, on Ollama or any server that speaks OpenAI's chat completions). With all three, TARS runs with an empty `.env` ([running everything at home](local.md)) |
 
 Each change prints one line at startup ("no OPENAI_API_KEY: Qwen answers everything, with no web search, thinking
 model or backup"). TARS stops, naming the keys, only when hearing, thinking or speaking has no service left. `--check`
@@ -206,7 +207,7 @@ the brain (`tools=`), with nothing in `llm.py` to change.
   Telegram service posts, whichever process noted it; never back to the one who asked); "what did people ask for that
   you couldn't do?" lists them, and only a maintainer marks one granted (with none named, anyone TARS knows). With
   `[wishes]` on, the maintainers get a Build it button instead, which has Claude Code build it on GitHub; TARS follows
-  the pull request and tells whoever asked once it's installed (`wishes.py`, [wishes that come true](wishes.md)). `settings`, `set`: what about TARS can be changed by asking ("be less
+  the pull request and tells whoever asked once it's installed (`wishes.py`, [the wish granter](wishes.md)). `settings`, `set`: what about TARS can be changed by asking ("be less
   jokey", "you cut me off", "remember our chats longer"; `settings.py`): only what `ADJUSTABLE` lists, each within
   bounds (the wake threshold can't go where TARS would never wake), never who may unlock or set up the house, the keys
   or the models. A change is written as its own line in `config.local.toml`, the rest of the file as it was, kept only
@@ -230,6 +231,11 @@ and what would make it possible, and notes it as a wish (below). Qwen hands over
 |---|---|---|---|
 | `<look-up>` | the web: weather, news, prices, a real link; and reminders, sending and the house, unless `quick_tools` is on | OpenAI's `model`, with all the tools | a line Qwen picks as it hands over ("Let's see.", "Let me check.", "Looking it up.", "On it."), or "Let's see." if it picks none |
 | `<ponder>` | real thinking: planning, comparing options, several steps | `think_model` (default `model`) at `think_effort`, for at most `think_timeout_s` (0, the default here: no limit) | "Let me think about that for a moment.", unless Qwen already said a line |
+
+A reply from Qwen that ends on a promise with no tool call behind it ("Hebrew ones, is that it? Give me one second.",
+"Let me check", "Hang on") is handed over too, as if it had written `<look-up>`: its turn is over when its reply is, so
+otherwise nothing would follow (`llm.ends_on_promise`). Not after its own tools did something: "Done. One moment." is
+then the whole reply.
 
 With `[llm] quick_tools` on, Qwen has the reminder tools and the send tool (notes, lists and files, but not links, which
 need web search) and uses them itself, saving those turns the hand-off. A request with a part of each ("set a timer, and
@@ -281,6 +287,11 @@ copied to an S3 bucket, and a request's audio leaves the machine after a month, 
     key, it gets the audio instead of Deepgram. It gets the reply text, to speak it, with `[tts] provider =
     "openai"`, with `provider = "deepgram"` and no Deepgram key, or with neither a Cartesia nor a Deepgram key.
     Without a Cartesia key but with Deepgram's, Deepgram gets the reply text instead.
+  - **None of them**, for a stage that runs at home: with `[stt] provider = "local"` the audio stays on the machine
+    (or, with `[stt] local_url`, goes only to that server at home), with `[tts] provider = "piper"` so does the reply
+    text (or, with `"local"`, it goes only to that server at home), and with `[llm] local_model` the conversation goes only to
+    the server at `local_url`. With all three and no OpenAI key, a turn leaves the house only if a skill, a feed or an
+    errand fetches something for it ([running everything at home](local.md)).
 - **With `[home] commands_on_pi`,** a request that's exactly a house command, as speech to text wrote it, goes to no
   model: it's done through Home Assistant on the home network and answered from a line made ahead. Its words and the
   reply join the conversation, so the models get them as text with the next request in that conversation that goes to
@@ -339,6 +350,12 @@ assistant writes and the web UI reads and edits (as does TARS on Telegram, when 
 them all work at once, and every change of more than one row is one transaction. Each runs as its own service, so a
 crash in one never takes another down. The web UI is described in [the web UI](web-ui.md).
 
+**A stream is never closed under the thread reading it.** A reply interrupted from another thread (you kept talking,
+or it ran out of time) is hung up on instead (`hangup.py`): its connection is shut down, which wakes its reader at
+once, and the reader closes it as it leaves. Closing it from the other thread would free its file descriptor while
+the reader is still in it; the database, opened every few seconds, takes the freed number, and the reader's TLS
+writes an alert into the database's first bytes, which makes it unreadable.
+
 **Each process writes a heartbeat**, `voice_data/events/heartbeats/<name>.json`, every 30 seconds (`health.py`), and
 the web UI's Status page reads them: a process whose heartbeat is older than three beats has stopped, crashed or
 frozen whole, on a Mac as on the Pi ([the Status page](web-ui.md#the-status-page)). It's written from a thread of
@@ -376,7 +393,7 @@ The assistant is `src/voice_assistant/`:
 | Audio in and out | `body.py` (the body the conversation hears and speaks through, and `LocalBody`, the Pi's), `bodylink.py` (a body on another machine over a WebSocket: [bodies](bodies.md)), `bodykeys.py` (pairing them), `audio.py` (mic stream, devices by name, playback: the devices need the optional extra `voice`, imported only where one is opened; the WAV helpers serve the chat side too), `effects.py` (the TARS speaker box), `echo.py` (the WebRTC echo canceller that takes TARS's greeting back out of what the mic heard), `mic_test.py` (the `--mic-test` meter), `phone.py` (a phone call, from Twilio, as a body: [calling TARS](phone.md)), `calls.py` (a call's conversation, turns taken by Flux), `approvals.py` (what a call does only once it's approved in a chat) |
 | Hearing "hey TARS" | `wake.py` (stage 1, push-to-talk), `verify.py` (stage 2), `versions.py` (trained pairs, which is in use, switching live) |
 | Hearing when you're done | `stt.py` (Flux), `recorder.py`, `vad.py` (Silero), `turn.py` (Smart Turn, the fallback) |
-| Understanding and answering | `stt.py` (Deepgram, OpenAI as backup), `llm.py` (Qwen with its own tools on Cerebras, OpenAI with its tools, the thinking model, and `Reply`, a turn's reply and its markers), `toolbox.py` (the brain's tools, from whoever provides them, each saying what it may change), `speech.py` (sentence pipelining), `tts.py`, `phrases.py` (the short lines made ahead), `draft.py` (start early, speak late), `errors.py` (a service failing, told from a bug) |
+| Understanding and answering | `stt.py` (Deepgram, OpenAI as backup), `llm.py` (Qwen with its own tools on Cerebras, OpenAI with its tools, the thinking model, and `Reply`, a turn's reply and its markers), `hangup.py` (stopping a stream from another thread without closing it under its reader), `toolbox.py` (the brain's tools, from whoever provides them, each saying what it may change), `speech.py` (sentence pipelining), `tts.py`, `phrases.py` (the short lines made ahead), `draft.py` (start early, speak late), `errors.py` (a service failing, told from a bug) |
 | Reminders | `reminders.py` (the table, what's due, where it's said, what to say, the brain's tools), and in `assistant.py` saying them and hearing "got it" |
 | Telegram | `telegram.py` (`--telegram`: the household's chats, posting reminders and what TARS sent, the Bot API, an errand's approvals, login links and codes) |
 | The browser | `browser/` ([TARS's browser](browser.md)): `errands.py` (the `browse` tool and the queue of errands), `agent.py` (the loop), `brain.py`, `openai_brain.py` and `anthropic_brain.py` (its models), `page.py` (the page as the model reads it), `session.py` (steps on it), `gate.py` (what's never pressed without a yes), `money.py` (amounts, however written), `tools.py`, `login.py`, `login_page.py`, `codes.py`, `vault.py` and `mail.py` (signing in), `notes.py` (what it learns of a site), `trace.py`, `run.py`, `chrome.py` (TARS's own Chrome), `sprite.py` and `way_out.py` (that Chrome on a Fly Sprite, and its way out to the internet through home), `mcp_server.py` and `claude.py` (Claude Code as its brain); `telegram_errands.py` (an errand's questions and answer in a chat); `homenet.py` (what's at home, for the browser and the web UI) |

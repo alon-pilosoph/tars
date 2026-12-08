@@ -61,7 +61,8 @@ the model, which carries them out with the tools it already has.
 - **Once, later**: "turn the AC back on at 5am" is a one-off, not a reminder: TARS does it at its time, and says
   what it did ("Done: the AC's back on, cool at 23°"), where it was asked; if it didn't happen, it's tried again,
   and then whoever asked is told. See [once, later](#once-later). A reminder is only for what someone asked to be
-  reminded of.
+  reminded of: the quick model has no skills tool, so a reminder it sets when the words heard say nothing of being
+  reminded ("remind", "forget", "remember") is refused, and the turn goes to OpenAI's model, which does it later.
 - **Dry runs**: a skill that waits on a device is replayed over the device's last 7 days before it's kept. Its Home
   Assistant history is worded as its status is now (`Entity.past`), and the same rule the clock uses, cooldown and
   all, counts when it would have run; out of reach for less than 10 seconds isn't counted. The model is told ("it would have run 41 times, most often around 16:00", the hour only from three

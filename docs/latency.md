@@ -140,6 +140,10 @@ there is the pick, first sound cut off or not ("well" is twelve), where a wrong 
 purchase it asks again. A reply to a question that comes out as no words at all gets "Sorry, I didn't catch that",
 once.
 
+Every request also leans towards the household's own words: "TARS", the names of the people with voiceprints, and the
+house's devices as they're said ("AC", "TV", a device's label), after any choices just offered and within Flux's 100
+(`stt.HouseholdWords`). Without them, "turn off the AC, please" could come out as a device the house doesn't have.
+
 ### The voice
 
 A warm connection to Cartesia sends a sentence's first audio in about 0.2 s, and opening one takes about 0.6 s (0.8 s
@@ -325,7 +329,7 @@ they took every run under 1.45 s. Groq answered every turn in these runs; the he
 
 **Decision: Qwen on Groq first, the same Qwen on Cerebras as a hedge and a fallback, and Deepgram's EU servers.**
 Both services run the same weights, so whichever answers, it's the same model with the same prompt
-([choosing the quick model](models.md#what-tars-uses-qwen-at-low-reasoning-on-groq-first)).
+([choosing the quick model](models.md#what-tars-uses-qwen-at-low-reasoning-on-cerebras)).
 **Trade-off:** Groq's free key allows 8,000 tokens a minute, 1,000 of them written, plus a daily allowance; with
 TARS's instructions and tools that is about two requests a minute, which a conversation can use up. When Groq says
 "too many requests", Cerebras answers until Groq is ready again, so a busy minute costs about 0.2 s a turn rather than
@@ -414,7 +418,7 @@ TARS's own voice ([when a service fails](#when-a-service-fails)). **Trade-off:**
 | `[stt] provider` | `"flux"` | `flux`: Deepgram's Flux transcribes while you talk and decides when you're done. `deepgram`: Nova-3 transcribes while you talk, and the local rules below decide. `openai`: the finished recording is sent after the local rules decide (slowest, one key fewer) |
 | `[llm] groq_model` | `""` | the quick brain on Groq, asked first with Cerebras as its hedge, when set and with a `GROQ_API_KEY` |
 | `[llm] cerebras_model` | `"qwen-3.8-27b"` | the quick brain, on Cerebras; empty, or no `CEREBRAS_API_KEY`: not used. Neither: OpenAI's `model` answers everything (~0.3 s slower) |
-| `[stt] deepgram_host`, `[tts] deepgram_host` | `"api.eu.deepgram.com"` | Deepgram's servers: the EU's, or `api.deepgram.com` for the US (from Israel, the voice's first audio ~0.2 s later) |
+| `[stt] deepgram_host`, `[tts] deepgram_host` | `"api.deepgram.com"` | Deepgram's servers: the US's, or `api.eu.deepgram.com` for the EU (from Israel, the EU's gave the voice's first audio ~0.2 s sooner) |
 | `[tts] provider`, `model`, `cartesia_voice` | `"cartesia"`, `"sonic-3.6"`, James's id | the voice; `deepgram` with a Flux or Aura-2 voice as the model; `openai` with `gpt-4o-mini-tts` takes delivery instructions but starts ~0.8 s later |
 | `[tts] effect` | `""` | `"tars"`: a speaker in a metal box, applied as the voice streams |
 | `[recorder] end_silence_s` | `0.8` | without Flux: silence that ends your turn |

@@ -142,14 +142,15 @@ def a():
         one.ends()
 
 
-def test_it_greets_then_answers_and_is_ready_for_the_next_without_a_wake(a):
+def test_it_greets_then_answers_and_is_ready_for_the_next_without_a_wake(a, monkeypatch):
+    monkeypatch.setattr(calls, "ASKS", ("What's up?",))
     it = a(["Sunny.", "Warm."])
     it.says("what's the weather")
     it.speaks(2)
     it.finished()
     it.says("and tomorrow")
     it.speaks(3)
-    assert it.brain.remembered == ["Hey Robin."]
+    assert it.brain.remembered == ["Hey Robin. What's up?"]
     assert it.brain.asked == ["what's the weather", "and tomorrow"]
     request = it.brain.requests[0]
     assert request.by_web and not request.by_voice and request.speaker == "robin"
@@ -193,6 +194,7 @@ def test_talking_over_it_stops_it_and_only_what_was_heard_is_kept(a, log):
     assert kept[0] == "count for me" and kept[1].startswith("One two three four.")
     assert kept[1].endswith("…") and "seven" not in kept[1]
     assert it.brain.asked[-1] == "[Interrupted you] stop that now"
+    assert it.brain.cuts >= 1  # what it told (the news) wasn't all heard: taken back
 
 
 def test_one_unsure_word_only_pauses_it_and_it_goes_on_from_the_word_it_was_on(a):
@@ -462,14 +464,15 @@ def test_silence_ends_the_call(a, monkeypatch):
     until(lambda: "hangup" in it.phone.sent)
 
 
-def test_the_call_is_in_the_conversations(a, log, convos):
+def test_the_call_is_in_the_conversations(a, log, convos, monkeypatch):
+    monkeypatch.setattr(calls, "ASKS", ("What's up?",))
     it = a(["Sunny."], log=log)
     it.says("weather")
     it.speaks(2)
     it.finished()
     it.ends()
     (kept,) = convos.conversations()
-    assert [t["text"] for t in kept["turns"]] == ["Hey Robin.", "weather", "Sunny."]
+    assert [t["text"] for t in kept["turns"]] == ["Hey Robin. What's up?", "weather", "Sunny."]
     assert not kept["turns"][1].get("audio")
 
 
@@ -480,6 +483,8 @@ def test_who_is_taking_the_turn():
     assert takes_the_turn("eleven", "Ten or eleven?") and not takes_the_turn("do you want ten", "Do you want ten?")
     assert says_bye("Okay, bye TARS") and says_bye("hang up please") and says_bye("that's all, thanks")
     assert not says_bye("thanks") and not says_bye("never mind") and not says_bye("say bye to mom")
+    assert says_bye("Can you hang up?") and says_bye("Got it. Okay. I think we're done.")
+    assert not says_bye("can you hang up the laundry") and not says_bye("I think the lights are on")
 
 
 def test_a_message_for_someone_else_waits_for_approval_and_their_own_reminder_does_not(a, monkeypatch):

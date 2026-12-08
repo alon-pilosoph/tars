@@ -56,6 +56,7 @@ from .speech import StreamedReply, failed_at, mark_failed_at
 from .stt import BufferedSession, Session, Transcriber
 from .takes import MUTED, Take, TakeDesk, level
 from .tts import Voice
+from .tvwatch import TvWatch
 from .verify import ASK
 from .wake import DUE
 
@@ -287,6 +288,7 @@ class Assistant:
         web: bool = False,
         person: str | None = None,
         focus: RequestFocus | None = None,
+        tv: TvWatch | None = None,
     ):
         """`phrase_folder`: where the short lines' audio is kept for this voice, so they survive an offline restart.
         `clock`: seconds, for when a line that failed to make is tried again. `elsewhere(reminder)`: True if a
@@ -295,8 +297,10 @@ class Assistant:
         room says what (rooms.py); `room`: this one's. Without a desk, it's the only room. `web`: its body is a web page
         (the Talk page), so what's said there never counts as said at home (home.Request.by_web); `person`: who's
         signed in on it, taken as who spoke in place of speaker ID (None: told by voice, as anywhere). `focus`: hearing
-        only the person who woke it, over a TV ([extract], extract.RequestFocus)."""
+        only the person who woke it, over a TV ([extract], extract.RequestFocus). `tv`: the TVs in earshot of this
+        body's mic ([home] tvs): while one is on, a wake is greeted at once, and what it plays is paused meanwhile."""
         self._focus_maker = focus
+        self._tv = tv
         self.body = body
         self.room = room
         self.web, self.person = web, person
@@ -502,7 +506,7 @@ class Assistant:
                 if not self.muted:
                     self._woke_at, self._greet_s = time.monotonic(), None
                     print("Listening...  (the talk button)")
-                    self.converse(follow_up_s, greet=ALWAYS)
+                    self._converse_over_tv(follow_up_s, 0.0, ALWAYS, NO_WAKE)
                 if woke != DUE:
                     continue
             if self.muted and woke != DUE:
@@ -521,7 +525,24 @@ class Assistant:
                 continue
             self._woke_at, self._greet_s = time.monotonic(), None
             print("Listening...")
+            self._converse_over_tv(follow_up_s, greet_after_s, greet, wake)
+
+    def _converse_over_tv(self, follow_up_s: float, greet_after_s: float, greet: str, wake: Wake) -> None:
+        """A conversation from a wake. With a TV on, "Yes?" comes at once: waiting for a pause after the name, the TV
+        talking on was taken for the request starting, so nobody heard "Yes?" and the TV's lines became the request.
+        And what the TV plays is paused, then played again once it's over."""
+        tv_on = self._tv is not None and self._tv.on()
+        if not tv_on:
             self.converse(follow_up_s, greet_after_s=greet_after_s, greet=greet, wake=wake)
+            return
+        print("(a TV is on: greeting at once" + (", and pausing it while we talk)" if self._tv.pause else ")"))
+        play_again = self._tv.hush()
+        try:
+            self.converse(
+                follow_up_s, greet_after_s=greet_after_s, greet=ALWAYS if greet == PAUSE else greet, wake=wake
+            )
+        finally:
+            threading.Thread(target=play_again, daemon=True, name="tv-resume").start()
 
     def prepare_phrases(self) -> None:
         """Synthesizes the short lines ahead so they play instantly. Called again on each wake, to retry lines that
@@ -847,16 +868,18 @@ class Assistant:
         self._reread_reminders()
 
     def _focus_on(self, wake: Wake) -> FocusedSpeech | None:
-        """Hearing only whoever woke it, for this conversation: when [extract] is on, the wake was said over other
-        speech by someone enrolled, and this body records here (a network body's recording isn't ours to steer)."""
-        if not (self._focus_maker and wake.audio is not None and hasattr(self.body, "recorder")):
+        """Hearing only whoever woke it, for this conversation, when [extract] is on and this body records here (a
+        network body's recording isn't ours to steer): with a TV on, tentatively, until their voice comes out of the
+        mix; or after a wake said over other speech by someone enrolled ([extract] focus_when)."""
+        if not (self._focus_maker and hasattr(self.body, "recorder")):
             return None
+        tv_on = self._tv is not None and self._tv.on()
         try:
-            focus = self._focus_maker.for_wake(wake.audio)
+            focus = self._focus_maker.for_conversation(wake.audio, tv_on)
         except Exception as e:  # noqa: BLE001 - heard as always
             print(f"(couldn't set up hearing one voice: {e!r})")
             return None
-        if focus:
+        if focus and focus.heard:
             print("(said over other voices: listening for that voice alone)")
         return focus
 

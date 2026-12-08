@@ -236,12 +236,40 @@ is tried once more, since nothing went out on it: a stick asleep on the Wi-Fi of
 each step is one request, with a screenshot when the app's text isn't enough, and only the latest screenshot is sent
 again.
 
+### TVs
+
+A TV talking beside TARS's microphone is the hardest place to be heard: the name is said over it, and so is the
+request. `[home] tvs` names the TVs in earshot of the machine's own microphone (an Android TV box, a Home Assistant
+`media_player`), and while one is on:
+
+- **"Yes?" comes at once.** Normally TARS waits a moment after its name, in case the request follows in one breath.
+  With a TV talking on, that moment never ends: the TV was taken for the request starting, so nobody heard "Yes?"
+  and the TV's lines became the request.
+- **What it plays can be paused** (`pause_tvs`, off by default) while TARS listens and answers, and played again
+  when the conversation is over, so the request is heard without it, and so is the reply. It's played again only if it's
+  still paused and still the same, and the home tool wasn't asked to change it meanwhile: "pause the TV" or "turn
+  off the TV" stays done. It's off by default because a false wake then pauses the show too: a stray "Yes?" is
+  easy to ignore, a paused show isn't. Worth it once false wakes are rare in that room.
+
+Whether a TV is on comes from the devices themselves, whoever turned it on, with the TV's own remote too: an Android
+TV box sleeps and wakes with the TV (HDMI-CEC), a `media_player` is on unless Home Assistant says it's off, and a
+plugin's device can say for itself (`Device.sounding`). The sound alone can't tell: a speakerphone cuts quiet to
+digital silence, so a shout over a TV can come out of silence. Asking takes up to a second, too long to wait on at a
+wake, so TARS asks every 15 seconds in the background. A device that stops answering isn't taken as on after a
+minute.
+
+```toml
+[home]
+tvs = ["fire tv"]
+pause_tvs = false
+```
+
 ### A camera
 
 A `[[home.devices]]` with `kind = "camera"` and a `camera.*` `entity` is a Home Assistant camera (`hass.py`). It
 changes nothing in the house; it has two things it does, both for whoever asked:
 
-- **show** sends a still snapshot, as Home Assistant renders it now, to the person's [TARS page](webui.md) and their
+- **show** sends a still snapshot, as Home Assistant renders it now, to the person's [TARS page](web-ui.md) and their
   Telegram chat — the same way the send tool delivers what it sends. "Show me the nursery", and the picture is there.
 - **watch** sends a link to see it live. Home Assistant signs the path (its `camera_proxy_stream`, an MJPEG video
   feed, no sound), so it opens in any browser without signing in, and stops working after a while (`watch_seconds`,
@@ -592,8 +620,9 @@ playing?". It needs Premium. The model says what kind of thing was asked for, an
   nothing asks a model or keeps what's played. Spotify's own picks for them are closed too. **"More like this":**
   more of the artist playing.
 
-It's said to play only once Spotify says so. A TV's app that has only just opened shows up before it can play and
-lets the first play pass, so a play Spotify doesn't take is sent again (three tries after waking it, two otherwise).
+It's said to play only once Spotify says so and the song's position moves on: a TV's app that had only just opened
+was reported as playing while silent, standing still. Such an app shows up before it can play and may let the first
+play pass, so a play that doesn't take is sent again (three tries after waking it, two otherwise).
 
 ```toml
 [[home.devices]]
@@ -634,7 +663,8 @@ Assistant, not just the devices listed, the way a person with its app has it. Th
 which checks a change took and knows each one's quirks; this is for the rest, and for the past.
 
 - **find**: entities by words in their name, room or id, each with its state. **state**: one entity, attributes and
-  all.
+  all. When nothing matches (here, or a device the home tool doesn't have), TARS is told the name may have been
+  misheard, and asks "Did you mean the AC?" for one that sounds alike, instead of saying it can't reach it.
 - **history**: an entity's changes over a span, and the time it spent in each state: "how long was the boiler on
   today?" Home Assistant keeps about ten days of this. **statistics**: a number's hourly averages, kept for good (the
   same table as a sensor's history).

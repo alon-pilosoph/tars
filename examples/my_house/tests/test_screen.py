@@ -167,3 +167,13 @@ def test_a_channel_fails_out_loud_when_the_tv_wont_come_on():
     device.call("play", {"title": "channel 12"}, request())
     device.tuner._thread.join(5)
     assert said == ["I couldn't put Channel 12 on: the TV didn't come on."]
+
+
+@pytest.mark.parametrize(
+    ("tv", "stick", "on"),
+    [("on", False, True), ("standby", True, False), (None, True, True), (None, False, False)],
+)
+def test_whether_the_tv_is_on_is_the_tv_s_own_say_and_the_stick_s_when_it_doesn_t_answer(tv, stick, on):
+    """For [home] tvs: on any input, whichever remote turned it on."""
+    house = House(tv=tv, stick=stick)
+    assert FireTv("fire tv", house.box, screen=house.screen).sounding() is on

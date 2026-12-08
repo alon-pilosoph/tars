@@ -157,6 +157,13 @@ def test_find_looks_in_names_rooms_and_ids_and_says_each_ones_state(ha):
     assert "nothing in Home Assistant matches" in ask(ha, "find", query="garage")
 
 
+def test_nothing_found_says_it_may_be_misheard(ha):
+    """ "Turn off the AC, please" heard as "the AV": TARS said it couldn't reach one instead of asking."""
+    from voice_assistant.home import MISHEARD
+
+    assert ask(ha, "find", query="eight sleep").endswith(MISHEARD)
+
+
 def test_how_long_the_boiler_was_on_is_in_its_history(ha):
     said = ask(ha, "history", entity_ids=["switch.boiler"], since="2026-11-08")
     # From midnight to 22:00: off till 17:30, on 36 minutes, off till 21:00, on for the last hour.

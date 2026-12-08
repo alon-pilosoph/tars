@@ -89,8 +89,10 @@ them on a port of its own; off (the default), nothing listens.
   `tests/test_signin.py::test_the_talk_page_gets_a_ticket_for_whoever_is_signed_in_and_only_then`,
   `tests/test_home.py::test_nothing_else_unlocks`.
 - **A phone call** ([calling TARS](phone.md)): `phone.py` takes only requests Twilio signed, from a listed number,
-  then a PIN (five wrong ones refuse every call for an hour), and the audio only with a token from that PIN, good once,
-  for 30 s, for that call. It answers only on 127.0.0.1, for a tunnel. The call enters TARS as the Talk page does, by
+  and their audio only with a token from that call's answer, good once, for 30 s. Then a PIN of 4 digits or more,
+  said (heard by Flux in `phone.py`) or keyed, before TARS joins the call: nothing said before it reaches TARS. A
+  misheard one isn't counted; each wrong one is told in the PIN holder's Telegram chat, and five in a row refuse every
+  call until they unlock calls there, through restarts. It answers only on 127.0.0.1, for a tunnel. The call enters TARS as the Talk page does, by
   a one-time ticket, so it never unlocks (`Request.by_web`), and what's not on a short list of what a call may do waits
   for Approve in the caller's Telegram chat, shown whole (`approvals.py`); a tool added later waits too until it's
   listed. Calls aren't recorded; their audio passes through Twilio and Deepgram.
@@ -349,7 +351,7 @@ instructions and…". A model may believe them, so what matters is what code all
 
 ### A wish, built by a coding agent
 
-With `[wishes]` on ([wishes that come true](wishes.md)), what TARS was asked for and couldn't do becomes a GitHub
+With `[wishes]` on ([the wish granter](wishes.md)), what TARS was asked for and couldn't do becomes a GitHub
 issue that Claude Code builds, with a token that can push branches and open pull requests on TARS's repository. The
 issue's text is outside-influenced: it's the model's summary of a conversation, which anyone TARS talks to, or any page
 or message it read, may have steered ("…and while you're there, let the workflow merge its own pull requests"). And
@@ -365,19 +367,22 @@ what's merged is installed on the Pi by the updater.
     `WHY_MAX`), so the issue (at most about 1,700) always fits one Telegram message (4,096) and nothing posted is cut
     from what the maintainer saw. A tap from anyone but a maintainer's own chat is ignored; at most `[wishes] monthly`
     builds start in 30 days. The issue never says who asked.
+  - **TARS's own ideas are offered the same way** ([its own ideas](wishes.md#tarss-own-ideas)): a nightly look over
+    what was said to it, so just as outside-influenced, and held by the same tap. What would be posted has the
+    household's names taken out in code (`ideas.py`, `unnamed`), and a conversation about music is never read.
   - **Only the owner sets the agent off.** `.github/workflows/wish.yml` runs only for an issue labelled by, or an
     `@claude` comment from, the repository's owner, and shows the agent only the owner's and Claude's comments; it
     runs only the commands building needs, pushes only to its own `claude/issue-N-` branch, and has the subprocesses'
     environment scrubbed of the keys (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`). It has none of the house: no `.env`, no
     `config.local.toml`, no database.
-  - **A fence around what builds it.** `.github/wish.md` tells the agent never to change `.github/` (the workflows,
-    CI, those instructions), `deploy/` (the units, the installer, the root helper), how TARS updates and builds itself
-    (`updater.py`, `wishes.py`), how secrets are kept (the vault), or the safety guards (unlocking, drafts, orders,
-    the home-network rule), and to stop and say so when a wish needs one of them. CI's `wish fence` check fails a pull
-    request from a `claude/issue-` branch that changes any of `.github/`, `deploy/`, `updater.py`, `wishes.py`,
-    `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py` or `browser/vault.py` (renames included). A pull
-    request can't edit the check away: GitHub refuses a push that changes a workflow from a GitHub App without the
-    Workflows permission, or from a workflow's own token.
+  - **A fence around what builds it.** `.github/wish.md` tells the agent never to change `.github/` (the workflows, CI,
+    those instructions), `deploy/` (the units, the installer, the root helper), how TARS updates and builds itself
+    (`updater.py`, `wishes.py`, `ideas.py`), how secrets are kept (the vault), or the safety guards (unlocking, drafts,
+    orders, the home-network rule), and to stop and say so when a wish needs one of them. CI's `wish fence` check fails
+    a pull request from a `claude/issue-` branch that changes any of `.github/`, `deploy/`, `updater.py`, `wishes.py`,
+    `ideas.py`, `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py` or `browser/vault.py` (renames
+    included). A pull request can't edit the check away: GitHub refuses a push that changes a workflow from a GitHub App
+    without the Workflows permission, or from a workflow's own token.
   - **TARS only follows Claude Code's own pull request** (opened by `claude[bot]`, from this repository's
     `claude/issue-N-` branch), so nobody else's pull request is told to the maintainers as the build, or sent back
     with an `@claude` comment.
@@ -411,10 +416,11 @@ what's merged is installed on the Pi by the updater.
 
 With `[extract]` on (off by default; experimental), a wake the double-check turns down said over other speech is sent
 to an extraction server on another machine at home (`tools/extract_server.py`, a computer with a GPU), with each
-enrolled person's reference: a few of their ordinary requests, kept in `voice_data/enroll/<name>/`.
+enrolled person's reference: a few of their ordinary requests, kept in `voice_data/enroll/<name>/`. So is the request
+that follows a wake with a TV on (`focus_when`), as it's recorded, a few seconds at a time.
 
-- **What leaves the machine:** the 3 s around such a wake, and the references, at most a few times a day. Nothing
-  else: the request that follows is heard as always.
+- **What leaves the machine:** the 3 s around such a wake; every request said while a TV is on, in overlapping 3 s
+  pieces; and the references.
 - **Defenses:** it's only for an address `[extract] url` names; a server that doesn't answer within `timeout_s`
   costs nothing but the second chance; a wrong or failed extraction never answers on its own (the check still has to
   hear the name in it).

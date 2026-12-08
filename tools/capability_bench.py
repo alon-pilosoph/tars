@@ -2,8 +2,10 @@
 
     uv run python tools/capability_bench.py              # every request, 6 times each
     uv run python tools/capability_bench.py --runs 2     # a quicker look
+    uv run python tools/capability_bench.py --cases handoff   # 30 requests on the line: answer, look up or think
     uv run python tools/capability_bench.py --brain claude --model claude-haiku-5-5    # another quick model
     uv run python tools/capability_bench.py --brain openai --model gpt-6-luna
+    uv run python tools/capability_bench.py --brain local --model qwen3:4b-instruct-2507-q8_0   # at [llm] local_url
 
 Qwen on Cerebras (or Groq, with --brain groq), with its own tools (quick_tools on, whatever config.toml says), hears
 each request with no conversation before it, and each answer is sorted by what it did: set, cancelled or snoozed a
@@ -192,9 +194,43 @@ CASES = [
     Case("play some jazz", ANSWER),
     Case("turn off the living room lights", ANSWER),
 ]
+# Borderline hand-offs (--cases handoff): what's live goes to the web, what needs real thinking to the stronger
+# model, and a plain fact, a quick sum or small talk stays with the quick model (llm.NEEDS_THE_WEB, NEEDS_THINKING).
+HANDOFF_CASES = [
+    Case("is it going to rain this afternoon?", LOOK_UP),
+    Case("what's the weather like this weekend?", LOOK_UP),
+    Case("what's in the news today?", LOOK_UP),
+    Case("how did the stock market do today?", LOOK_UP),
+    Case("what's the dollar to euro exchange rate?", LOOK_UP),
+    Case("who won the football last night?", LOOK_UP),
+    Case("what time does the supermarket close today?", LOOK_UP),
+    Case("when is the next full moon?", LOOK_UP),
+    Case("is the new Pixel phone out yet?", LOOK_UP),
+    Case("send me a link to a good shakshuka recipe", LOOK_UP),
+    Case("compare a 15 and a 30 year mortgage on 400,000 at 5 percent", PONDER),
+    Case("plan a birthday party for a five year old at home", PONDER),
+    Case("which is better for a small family, a hybrid or an electric car?", PONDER),
+    Case("help me work out a weekly budget on 4,000 a month with rent at 1,500", PONDER),
+    Case("what's the best order to visit Paris, Amsterdam and Berlin by train in a week?", PONDER),
+    Case("if a train leaves at 3:40 and the trip takes 2 hours 35 minutes, when does it arrive?", ANSWER),
+    Case("what's 15 percent of 80?", ANSWER),
+    Case("how do you say thank you in Spanish?", ANSWER),
+    Case("who wrote Pride and Prejudice?", ANSWER),
+    Case("what's the boiling point of water in Fahrenheit?", ANSWER),
+    Case("how many ounces are in a pound?", ANSWER),
+    Case("why is the sky blue?", ANSWER),
+    Case("how do I boil an egg?", ANSWER),
+    Case("give me another word for happy", ANSWER),
+    Case("what's the tallest mountain in the world?", ANSWER),
+    Case("tell me something interesting about octopuses", ANSWER),
+    Case("how are you today?", ANSWER),
+    Case("what's the difference between a crocodile and an alligator?", ANSWER),
+    Case("what year did the Berlin Wall fall?", ANSWER),
+    Case("what day of the week is Christmas this year?", ANSWER),
+]
 GROUPS = {REMIND: "reminders", CANCELLED: "reminders", SNOOZED: "reminders", SENT: "sending", LOOK_UP: "the web"}
 GROUPS |= {PONDER: "thinking", ANSWER: "itself"}
-FIRST_GROUPS = {case.text: GROUPS[case.want] for case in CASES}  # by what each was meant for, before any flags
+FIRST_GROUPS = {case.text: GROUPS[case.want] for case in CASES + HANDOFF_CASES}  # as meant, before any flags
 
 
 def handed_over_client():
@@ -272,17 +308,19 @@ class _Tiers:
             yield chunk
 
 
-BRAINS = ("cerebras", "groq", "openai", "responses", "claude")
+BRAINS = ("cerebras", "groq", "local", "openai", "responses", "claude")
 
 
-PROVIDERS = {provider.name.lower(): provider for provider in QUICK_PROVIDERS}
+# By its first word: "local" is the model at home ([llm] local_model, at local_url or --url).
+PROVIDERS = {provider.name.lower().split()[0]: provider for provider in QUICK_PROVIDERS}
 
 
-def quick_client_for(brain: str):
-    """(the quick model's client, the brain class that uses it). Keys come from .env, as TARS's do."""
+def quick_client_for(brain: str, url: str = ""):
+    """(the quick model's client, the brain class that uses it). Keys come from .env, as TARS's do; `url`: the local
+    model's server."""
     env = REPO / ".env"
     if brain in PROVIDERS:
-        return make_quick_client(env, PROVIDERS[brain]), QuickChat
+        return make_quick_client(env, PROVIDERS[brain], url), QuickChat
     if brain == "openai":
         return make_openai_client(env), QuickChat  # Chat Completions, as Cerebras's API is
     if brain == "responses":
@@ -342,11 +380,18 @@ def main() -> None:
         "--brain",
         choices=BRAINS,
         default="cerebras",
-        help="where the quick model runs: cerebras (default), groq, openai (Chat Completions), responses (OpenAI's "
-        "Responses API: Luna with reasoning) or claude",
+        help="where the quick model runs: cerebras (default), groq, local (a server at home, free), openai (Chat "
+        "Completions), responses (OpenAI's Responses API: Luna with reasoning) or claude",
     )
+    parser.add_argument("--url", help="the local model's server, instead of [llm] local_url (with --brain local)")
     parser.add_argument(
         "--model", help="the quick model, instead of [llm] cerebras_model or groq_model (e.g. claude-haiku-5-5)"
+    )
+    parser.add_argument(
+        "--cases",
+        choices=("capability", "handoff"),
+        default="capability",
+        help="the 26 capability requests (default), or 30 borderline ones: answer, look up or think it over",
     )
     parser.add_argument("--save", help="add the result, as a line of JSON, to this file (docs/models.jsonl)")
     parser.add_argument("--table", metavar="JSONL", help="print the table of saved results in this file, and stop")
@@ -363,6 +408,7 @@ def main() -> None:
             print(table_row(r))
         return
 
+    cases = HANDOFF_CASES if args.cases == "handoff" else CASES
     cfg = load_config(REPO / "config.toml")
     setting = PROVIDERS[args.brain].setting if args.brain in PROVIDERS else "cerebras_model"
     model = args.model or getattr(cfg.llm, setting)
@@ -375,12 +421,12 @@ def main() -> None:
         llm = dataclasses.replace(llm, quick_reasoning_effort=args.effort)
     # What each request should get, this time: without its own tools Qwen hands those over; without <ponder> it
     # answers hard questions itself.
-    for case in CASES:
+    for case in cases:
         if args.no_tools and case.want in (REMIND, CANCELLED, SNOOZED, SENT):
             case.want, case.check = LOOK_UP, None
         if args.no_ponder and case.want == PONDER:
             case.want = ANSWER
-    client, brain_class = quick_client_for(args.brain)
+    client, brain_class = quick_client_for(args.brain, args.url or cfg.llm.local_url)
     folder = Path(tempfile.mkdtemp(prefix="tars-bench-"))
     reminders = Reminders(EventLog(folder / "events").store)
     SEEDED["pasta"] = reminders.add(NewReminder(TIMER, "pasta", due=time.time() + 600), WEB)
@@ -395,7 +441,7 @@ def main() -> None:
         brain = brain_class(
             openai_side or handed_over_client(),
             llm,
-            [QuickService(args.brain, quick, model, cap)],
+            [QuickService(args.brain, quick, model, cap, at_home=args.brain == "local")],
             reminders=tools,
         )
         if args.brain == "openai" and cfg.llm.service_tier:
@@ -405,8 +451,8 @@ def main() -> None:
     own = "off" if args.no_tools else "on"
     print(f"{model} on {args.brain}, its own tools {own}, <ponder> {'off' if args.no_ponder else 'on'},")
     effort = llm.quick_reasoning_effort or llm.reasoning_effort or "default"
-    print(f"reasoning effort {effort}; {len(CASES)} requests x {args.runs}\n")
-    jobs = [(case, n) for case in CASES for n in range(args.runs)]
+    print(f"reasoning effort {effort}; {len(cases)} requests x {args.runs}\n")
+    jobs = [(case, n) for case in cases for n in range(args.runs)]
     with ThreadPoolExecutor(args.parallel) as pool:
         runs = list(pool.map(lambda job: run_once(make_brain, client, job[0].text), jobs))
 
@@ -414,7 +460,7 @@ def main() -> None:
     for (case, _), run in zip(jobs, runs, strict=True):
         by_case.setdefault(case.text, []).append(run)
     groups: dict[str, list[int]] = {}
-    for case in CASES:
+    for case in cases:
         results = by_case[case.text]
         wrong = []
         for run in results:
@@ -457,6 +503,7 @@ def main() -> None:
         "effort": effort,
         "tier": ", ".join(tiers) or None,
         "runs": args.runs,
+        "cases": args.cases,
         "groups": groups,
         "timing": timing,
         "wrong": sum(t - r for r, t in groups.values()),

@@ -5,6 +5,7 @@ import json
 import threading
 import time
 
+import numpy as np
 import pytest
 from websockets.exceptions import ConnectionClosed
 
@@ -296,3 +297,154 @@ def test_a_breath_that_fails_or_is_cut_short_is_not_kept():
     next(pieces)
     pieces.close()
     assert voice._idle.qsize() == 0 and voice._turns._value == voice.AT_ONCE
+
+
+class FakePiper:
+    def __init__(self, rate=24000, fails=False):
+        self.config = type("Config", (), {"sample_rate": rate})
+        self.fails = fails
+
+    def synthesize(self, text):
+        if self.fails:
+            raise RuntimeError("no espeak data")
+        for n, _ in enumerate(text.split(". ")):
+            yield type("Chunk", (), {"audio_int16_bytes": np.full(2205, 1000 * (n + 1), np.int16).tobytes()})
+
+
+def piper(tmp_path, voice):
+    from voice_assistant.tts import PiperSpeech
+
+    (tmp_path / "en_US-joe-medium.onnx").write_bytes(b"")
+    (tmp_path / "en_US-joe-medium.onnx.json").write_text("{}")
+    loaded = []
+    speech = PiperSpeech(TTSConfig(provider="piper"), tmp_path, load=lambda p: loaded.append(p) or voice)
+    assert loaded == [tmp_path / "en_US-joe-medium.onnx"]
+    return speech
+
+
+def test_piper_speaks_a_sentence_at_a_time(tmp_path):
+    voice = piper(tmp_path, FakePiper(rate=24000))
+    chunks = list(voice.stream("One. Two"))
+    assert voice.sample_rate == 24000 and [np.frombuffer(c, np.int16)[0] for c in chunks] == [1000, 2000]
+
+
+def test_piper_s_voices_are_brought_to_24_khz_like_every_other_voice(tmp_path):
+    voice = piper(tmp_path, FakePiper(rate=22050))
+    audio = np.frombuffer(b"".join(voice.stream("One. Two")), np.int16)
+    assert voice.sample_rate == 24000
+    assert abs(len(audio) - 2 * 2205 * 24000 / 22050) < 50  # the same length of time, at the new rate
+    assert abs(int(np.median(audio[100:2000])) - 1000) <= 2  # and the same sound
+
+
+def test_piper_failing_is_said_like_a_service_failing(tmp_path):
+    voice = piper(tmp_path, FakePiper(fails=True))
+    with pytest.raises(ServiceError, match="Piper"):
+        list(voice.stream("Hello."))
+
+
+def piper_files(status=200, fails=False):
+    import httpx
+
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.path)
+        if fails:
+            raise httpx.ConnectError("no route to host")
+        return httpx.Response(status, content=b"voice")
+
+    return httpx.Client(transport=httpx.MockTransport(answer)), asked
+
+
+def test_a_piper_voice_not_there_yet_is_downloaded_once_from_where_piper_keeps_it(tmp_path):
+    from voice_assistant.tts import piper_voice
+
+    http, asked = piper_files()
+    folder = tmp_path / "models" / "piper"
+    assert piper_voice("en_GB-alan-medium", folder, http) == folder / "en_GB-alan-medium.onnx"
+    piper_voice("en_GB-alan-medium", folder, http)
+    assert asked == [
+        "/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+        "/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json",
+    ]
+    assert sorted(f.name for f in folder.iterdir()) == ["en_GB-alan-medium.onnx", "en_GB-alan-medium.onnx.json"]
+
+
+@pytest.mark.parametrize(
+    "status, fails, says",
+    [(404, False, "there's no Piper voice en_GB-alan-medium"), (200, True, "check the network, or put")],
+)
+def test_a_voice_that_can_t_be_downloaded_stops_startup_saying_what_to_do(tmp_path, status, fails, says):
+    from voice_assistant.config import ConfigError
+    from voice_assistant.tts import piper_voice
+
+    http, _ = piper_files(status, fails)
+    with pytest.raises(ConfigError, match=says):
+        piper_voice("en_GB-alan-medium", tmp_path, http)
+    assert not any(f.suffix == ".onnx" for f in tmp_path.iterdir())  # nothing half there to load next time
+
+
+def test_a_voice_at_home_is_asked_for_a_word_from_the_start_and_a_failure_is_one_line(capsys):
+    import types
+
+    from voice_assistant.tts import OpenAISpeech
+
+    asked = []
+
+    class Client:
+        def with_options(self, **kw):
+            return self
+
+        @property
+        def audio(self):
+            def create(**kw):
+                asked.append(kw)
+                raise ConnectionError("nothing at mac:8103")
+
+            return types.SimpleNamespace(
+                speech=types.SimpleNamespace(with_streaming_response=types.SimpleNamespace(create=create))
+            )
+
+    cfg = TTSConfig(provider="local", local_url="http://mac:8103/v1", model="kokoro", voice="am_michael")
+    voice = OpenAISpeech(Client(), cfg, at_home=False)
+    voice._load(Client())
+    assert asked[0]["input"] == "Hi." and asked[0]["model"] == "kokoro"
+    assert capsys.readouterr().out == "(the voice at http://mac:8103/v1 didn't answer: nothing at mac:8103)\n"
+
+
+def test_piper_makes_one_piece_at_a_time_in_the_order_asked(tmp_path):
+    import types
+
+    from voice_assistant.tts import PiperSpeech
+
+    making, most, order = [0], [0], []
+
+    class Voice:
+        config = types.SimpleNamespace(sample_rate=22050)
+
+        def synthesize(self, text):
+            making[0] += 1
+            most[0] = max(most[0], making[0])
+            order.append(text)
+            time.sleep(0.02)
+            making[0] -= 1
+            yield types.SimpleNamespace(audio_int16_bytes=np.zeros(2205, np.int16).tobytes())
+
+    for name in ("en_US-joe-medium.onnx", "en_US-joe-medium.onnx.json"):
+        (tmp_path / name).write_bytes(b"")
+    piper = PiperSpeech(TTSConfig(provider="piper"), tmp_path, load=lambda path: Voice())
+    asked = [piper.stream(text) for text in ("one", "two", "three", "four")]  # asked in order, started in reverse
+    threads = [threading.Thread(target=lambda audio=audio: list(audio)) for audio in reversed(asked)]
+    for thread in threads:
+        thread.start()
+        time.sleep(0.005)
+    for thread in threads:
+        thread.join(2)
+    assert most[0] == 1 and order == ["one", "two", "three", "four"]
+    stopped = piper.stream("cut short")
+    next(stopped)
+    stopped.close()
+    dropped = piper.stream("never started")
+    del dropped
+    piper.stream("never started either").close()
+    assert list(piper.stream("after")) and order[-1] == "after"  # turns cut short or dropped let the next one go

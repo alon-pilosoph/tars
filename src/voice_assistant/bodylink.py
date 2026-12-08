@@ -477,20 +477,6 @@ class BodyListener:
                     return None
                 self._arrived.wait(left if left is not None else 1.0)
 
-    def any_connected(self, timeout: float | None = None) -> BodyConnection | None:
-        """The body that connected last (and is still here), once there's one; None if none comes within `timeout`.
-        Until rooms (P4), a brain holds conversations with one body at a time."""
-        deadline = None if timeout is None else self._clock() + timeout
-        with self._arrived:
-            while True:
-                here = [link for link in self._bodies.values() if not link.gone.is_set()]
-                if here:
-                    return here[-1]
-                left = None if deadline is None else deadline - self._clock()
-                if left is not None and left <= 0:
-                    return None
-                self._arrived.wait(left if left is not None else 1.0)
-
     def _handle(self, ws) -> None:
         address = str(ws.remote_address[0]) if ws.remote_address else ""
         if not self._allowed(address):

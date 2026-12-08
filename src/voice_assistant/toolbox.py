@@ -100,11 +100,13 @@ class Marker:
     """Something the model writes in a reply for a provider, never said or posted: `pattern` (what group 1 of it
     carries is the provider's), `starts` (how it begins, as written and HTML-escaped: words that may yet become one are
     held back until it's known), and `heard(request, found)`, once the reply is over, with what each one in it
-    carried, in order: [] when it had none."""
+    carried, in order: [] when it had none. `cut(request)`, if any: that reply was then cut off before it was all
+    heard (a call talked over), so what `heard` was told it carried may not have been."""
 
     pattern: re.Pattern
     starts: tuple[str, ...]
     heard: Callable[[Request | None, list[str]], None]
+    cut: Callable[[Request | None], None] | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -148,6 +150,9 @@ def one_tool(provider, does: str, failed: str, outside: bool = False, markers: S
     return Toolset([tool], [provider.rules], [provider.can], [provider.needs], markers)
 
 
+TARS_TOOL = "tars"
+
+
 class Toolbox:
     """Toolsets, in order: what a model is offered of them, and each call to one of their tools, by its name."""
 
@@ -162,6 +167,9 @@ class Toolbox:
     @property
     def specs(self) -> list[Mapping]:
         return [tool.spec for tool in self._tools.values()]
+
+    def offers(self, name: str) -> bool:
+        return name in self._tools
 
     @property
     def rules(self) -> list[str]:

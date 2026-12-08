@@ -55,7 +55,7 @@ output_device = "PowerConf"
 ```
 
 Set
-`[llm] home_city` and `home_country` to where the house is (Tel Aviv, IL in the repo), so "what's the weather?" is
+`[llm] home_city` and `home_country` to where the house is (empty in the repo), so "what's the weather?" is
 about home. Then:
 
 ```bash
@@ -144,6 +144,12 @@ restarts the services, so after a `git pull` it puts the new code in use. A mist
 with no key, stops a service instead of restarting it every few seconds: `journalctl` says what's wrong. So does a
 missing speakerphone, and plugging it in starts TARS again
 ([`deploy/99-tars-speakerphone.rules`](../deploy/99-tars-speakerphone.rules)).
+
+When TARS gets something wrong (a slow "Yes?", no answer, a reply that promised and did nothing), run
+`/what-just-happened` in Claude Code from a clone of this repo, with what you noticed and when ("it said one second
+and nothing happened, around 11:45"). It reads the service's log and the event database on the Pi over SSH (set
+`TARS_SSH=user@host`, or it asks), lays out what TARS heard and did, finds the code behind each step, and proposes
+fixes, changing nothing until you pick one ([`.claude/skills/what-just-happened`](../.claude/skills/what-just-happened/SKILL.md)).
 
 On the Pi, set `[audio] input_device` and `output_device` to the speakerphone's name in `config.local.toml`: the
 system's default output is the headphone jack. A speakerphone that only works at its own rate (the Anker PowerConf
@@ -321,7 +327,7 @@ minutes on this:
 | --- | --- |
 | 8× "hey TARS" plus a real request (the weather, a quick fact…) | conversations on Home, each with your voice |
 | 2× "hey TARS", then say nothing | two wakes under Review: "Nobody spoke", no guess |
-| "hey cars", "hey Mars", "hey stars" | "Did you call me?" or nothing; answer "no" and the wake is guessed not real |
+| "hey cars", "hey Mars", "hey stars" | nothing (with `[wake] ask` on: "Did you call me?"; answer "no" and the wake is guessed not real) |
 | "hey TARS" quietly from across the room | maybe a near-miss; said again louder, it's guessed real |
 | 10 minutes of TV in the background | ideally nothing; any false wake shows up in Review |
 | "send me a lasagna recipe" | a link or a note under Sent, and "It's on the TARS page." |

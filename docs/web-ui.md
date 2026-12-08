@@ -56,6 +56,8 @@ the device the link is opened on instead of the speakerphone: the page asks for 
 at a pause the way TARS does, and uploads it (a take from across the room counts down four chimes first, so the
 device can be put down), and the session adds three minutes of the room with the TV on, for how
 often a model wakes to nothing. The device keeps its own echo cancelling and noise suppression, as a real one would.
+`--weak-spots` makes a shorter one of only what wake models do worst at: 30 takes from across the room and 30 over
+other people talking, each with eight lookalikes said the same way, so one take is about 3 points instead of 8-12.
 A browser only lets a page use the microphone over HTTPS, or at localhost on the same machine, so a phone needs
 [HTTPS](#signing-in) for it. A wake test's takes stay on TARS and only ever test a model, never train one.
 

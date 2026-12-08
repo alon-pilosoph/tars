@@ -18,7 +18,7 @@ being right.
 | 6 | [Long-term memory and personalization](#6-long-term-memory-and-personalization) | the biggest one for conversations, and it leans on speaker ID | memories and the look back built; voiceprints, undos and measuring left |
 
 Alongside the steps, built: [house commands on the Pi](#built-house-commands-on-the-pi), small and independent of
-them; and [wishes that come true](#built-wishes-that-come-true), where something TARS couldn't do becomes a pull
+them; and [the wish granter](#built-the-wish-granter), where something TARS couldn't do becomes a pull
 request and, once merged, a message to whoever asked. Planned: [noticing routines](#planned-noticing-routines), where
 TARS learns the household's habits from Home Assistant's history and offers to take them over. Built too: [reading
 pages](#built-reading-pages), where TARS reads the page a link goes to, learning for each site how to get its words.
@@ -229,7 +229,7 @@ deploy/install-pi.sh` over SSH ([deployment](deployment.md)); the database upgra
 
 **Later:** TARS writing a plugin itself when asked for something it can't do, tested in a sandbox against recorded
 events and opened as a pull request for a person to review: built as
-[wishes that come true](#built-wishes-that-come-true).
+[the wish granter](#built-the-wish-granter).
 
 **Done when** `my_house` runs as a declared plugin with only the grants it needs, an update and a rollback have both
 been done on the Pi without SSH, and a plugin that asks for more than it was granted fails to load.
@@ -295,11 +295,11 @@ voiceprints for the household, so what's said aloud is someone's (until then, by
    thread) checked for what's kept, what's used, and that nothing crosses between people; paid, so estimated first.
 5. **Settings per person** (humor, length), from the same page, and the persona split from the rules the code needs.
 
-## Built: wishes that come true
+## Built: the wish granter
 
 Something TARS couldn't do goes to the maintainers with a Build it button; a tap has Claude Code build it on GitHub
 and open a pull request, which TARS follows through CI; once it's merged and installed, whoever asked is told "I can
-do it now" ([wishes that come true](wishes.md)). Left: the GitHub token, the Claude GitHub App and the branch ruleset
+do it now" ([the wish granter](wishes.md)). Left: the GitHub token, the Claude GitHub App and the branch ruleset
 on `main` that setting it up requires, and the first real wish through it.
 
 ## Planned: noticing routines
@@ -427,10 +427,10 @@ working by voice, in under three seconds to first sound.
 ## Later: a brain anywhere, a body at home
 
 **Goal:** TARS doesn't live on the Pi. Its brain (the models, conversations, skills, reminders, memory, Telegram, the
-web UI, the database) runs wherever is most reliable: a small cloud server, the Mac, or still the Pi. The Pi becomes
-the body: the microphone and speaker in the room, and what only works from inside the home. If the Pi or its card
-dies, the house goes quiet for a while, but TARS still chats, reminds and remembers; and a second room is a second
-body.
+web UI, the database, the browser) runs on a server we host, one brain for every home, and joining is by invitation
+only. The Pi becomes the body: the microphone and speaker in the room, and what only works from inside the home. If
+the Pi or its card dies, the house goes quiet for a while, but TARS still chats, reminds and remembers; and a second
+room is a second body.
 
 **Where it stands.** TARS is already three processes sharing one folder: the voice, Telegram and the web UI. Telegram
 runs without the voice process, and reaches it only for `/say`, the microphone's mute and recording sessions, over a
@@ -473,6 +473,13 @@ The body decides nothing: it does what it's asked and says what happened.
   Pi](#built-house-commands-on-the-pi) from a fixed phrase list, and later [working offline](#later-working-offline).
   **When the body is down:** the brain carries on in chats, and the house tools say plainly that the house is
   offline.
+- **Many homes, one brain, by invitation.** A home joins with an invitation, signs in to the web UI, and pairs its
+  body. Each home's data (conversations, memory, its people's chats, the vault and the browser's sign-ins) is its
+  own, kept apart in the database and on disk, and nothing one home's TARS does can read another's.
+- **The browser browses from home.** Errands run on the brain, where there's the CPU for Chromium, but their traffic
+  goes out through the home's body over the same connection, so a site sees the home's own address (sites are much
+  harder on a data centre's, and on one abroad). The one-time login page moves to the brain, on HTTPS behind
+  sign-in, reachable from anywhere.
 - **More rooms, other homes.** Each room can have a body of its own (a Pi Zero with a microphone, or an old phone);
   the brain knows which room spoke and answers there, and a reminder can follow someone from room to room. A home is
   its bodies and a brain, which is what [TARS in other homes](#later-tars-in-other-homes) needs.
@@ -485,15 +492,17 @@ The body decides nothing: it does what it's asked and says what happened.
    routers.
 2. **Two processes on the Pi.** The body becomes its own service, and the brain talks to it over a socket, as
    `control.py` does now; the body's own unlock check lands here.
-3. **The brain moves.** Pointed at a server, the body dialling out to it; the body's fallback when the brain can't
+3. **The brain moves.** To the hosted server, the body dialling out to it; the body's fallback when the brain can't
    be reached; the backup and `--check` follow the brain.
 4. **A second body**, in another room, to prove the split holds.
+5. **A second home**, by invitation, its data apart from the first.
 
 **The house from afar** is designed in [the house hub](house-hub.md): the devices behind a hub at home that dials
 out, and unlocking checked twice, so a brain that's been taken over can't open the door.
 
-**Open questions:** where the brain runs (a small server for a few dollars a month and always on; the Mac, which
-sleeps; or still the Pi); whether speech to text goes straight from the body; how much the body does while the brain
+**Open questions:** who pays for the models (each home's own keys, or ours, with a limit per home); where the vault's
+key is kept, so that a home's logins aren't readable by whoever runs the server; whether speech to text goes
+straight from the body; how much the body does while the brain
 is away; and whether Home Assistant stays on the body or moves to a box of its own.
 
 **Measure:** time to first sound and the share of house commands done right, before and after each step, on the same
@@ -513,6 +522,9 @@ assume a terminal, updates (step 4), sign-in for the web UI (step 2), and the ke
 A home without a microphone already runs: chat-only, on Telegram and the web UI, from a Docker image or `uv sync`
 with no extras ([without a microphone](deployment.md#without-a-microphone)).
 
+**Decided:** we host the brain ([a brain anywhere, a body at home](#later-a-brain-anywhere-a-body-at-home)) and
+joining is by invitation only. A home is a small device and an invitation: no server, VPN or Telegram bot of its own.
+
 **Plan:**
 
 1. **Steps 2 and 4 first:** no one else's home should run an always-on mic without sign-in, granted plugins and
@@ -527,9 +539,6 @@ with no extras ([without a microphone](deployment.md#without-a-microphone)).
    the grants it asks for shown before it's installed.
 5. **Licensing settled:** the wake models' non-commercial license, and any provider terms, checked for what a
    shared image may include; what can't ship is downloaded on first run.
-
-A home could also be only bodies, its brain hosted elsewhere ([a brain anywhere, a body at
-home](#later-a-brain-anywhere-a-body-at-home)), which makes the setup at home a small device and the rest a sign-up.
 
 **Done when** a second household, set up from the image and the guide without help, uses it for a week.
 

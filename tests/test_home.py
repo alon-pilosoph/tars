@@ -291,7 +291,8 @@ def test_everything_is_only_for_status_and_reads_every_device():
 
 def test_a_device_it_doesnt_have_or_an_action_it_cant_do_is_an_error():
     h = house()
-    assert "there are: front door, boiler" in h.tools.call(args("garage", "open"), Request())
+    unknown = h.tools.call(args("garage", "open"), Request())
+    assert "there are: front door, boiler" in unknown and "Did you mean the ...?" in unknown  # maybe misheard
     assert h.tools.call(args("front door", "on"), Request()) == "error: the front door can do: status, lock, unlock"
     assert h.tools.call(["not", "an", "object"], Request()) == "error: the arguments must be an object"
 
@@ -740,3 +741,15 @@ def test_a_reply_stopped_while_the_house_answers_makes_no_more_calls_and_leaves_
     with pytest.raises(llm.ReplyFailed):
         "".join(made[0].stream_reply("boiler on, and note it", ALON))
     assert made[0].sent == []  # the note was never sent, so the next reply doesn't say it sent one
+
+
+@pytest.mark.parametrize(
+    "name, label, spoken",
+    [("ac", None, "AC"), ("tv", None, "TV"), ("boiler", None, "boiler"), ("fire tv", "Fire TV", "Fire TV")],
+)
+def test_a_device_is_written_for_speech_to_text_as_it_is_said(name, label, spoken):
+    from voice_assistant.home import Device, spoken_name
+
+    device = Device(name)
+    device.label = label
+    assert spoken_name(device) == spoken

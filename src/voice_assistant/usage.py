@@ -30,12 +30,14 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import hangup
 from .events import person_key
 
 LLM, STT, TTS = "llm", "stt", "tts"
 IMAGE = "image"  # a picture made by a service priced per image (a display's, display.py): `output` is how many
 VOICE, TELEGRAM, WEB, ERRAND, SKILL, BACKGROUND = "voice", "telegram", "web", "errand", "skill", "background"
 PRICES = Path(__file__).with_name("prices.toml")
+LOCAL_SERVICE = "Local model"
 KEEP_DAYS = 400  # a little over a year: this month against the same one last year
 COLUMNS = ("input", "output", "reasoning", "cached", "searches", "seconds", "characters")
 TOKENS_PER_CHAR = 0.25  # a cut-off call's estimate, until a model's reported calls have shown its own
@@ -171,7 +173,10 @@ class Prices:
     checked: str = "?"
 
     def of(self, row: dict) -> float | None:
-        """What a row's use cost, in dollars; None if its model or voice has no price (not free: not known)."""
+        """What a row's use cost, in dollars; None if its model or voice has no price (not free: not known). A model
+        at home ([llm] local_model) is free."""
+        if row.get("service") == LOCAL_SERVICE:
+            return 0.0
         if row["kind"] == LLM:
             p = self.models.get(row["model"])
             if not p:
@@ -433,7 +438,7 @@ def _size(sent) -> int:
     return len(json.dumps(sent, default=str, ensure_ascii=False)) if sent is not None else 0
 
 
-class _Counted:
+class Counted:
     """A provider's stream, passed through as it is, recording what it used once it ends or is closed: what the
     provider said, or, if it said nothing (closed early, cut off), an estimate marked unreported. `sent`: what the
     request sent (its instructions, messages and tools), for the estimate.
@@ -441,37 +446,54 @@ class _Counted:
     The usage comes only at a stream's end. A stream that `drains` (a fast provider's, where finishing costs next to
     nothing: the reply is usually made before TARS lets go of it) is read to its end on a thread of its own once its
     reader has stopped, for at most DRAIN_S, so a draft thrown away is counted exactly. One closed while it's being
-    read is hung up on at once, as an interrupt must, and estimated."""
+    read is hung up on at once, as an interrupt must, and estimated. Closed from another thread while it's being read,
+    it's only hung up on (hangup.py): its reader closes it, and counts it, as it leaves."""
 
     drains = False
 
     def __init__(self, stream, service: str, model: str, sent=None):
         self._stream, self._service, self._model = stream, service, model
         self._used: dict | None = None
-        self._done = self._reading = self._ended = False
+        self._done = self._ended = self._hung_up = False
+        self._reader: int | None = None  # the thread reading it, while one is
         self._lock = threading.Lock()
         self.drainer: threading.Thread | None = None
         self._chars_in, self._chars_out = _size(sent), 0
 
+    @property
+    def _reading(self) -> bool:
+        return self._reader is not None
+
     def __iter__(self):
-        self._reading = True
+        self._reader = threading.get_ident()
         try:
             for event in self._stream:
                 self._read(event)
                 yield event
             self._ended = True
         finally:
-            self._reading = False
-            self._let_go()
+            self._reader = None
+            if self._hung_up:  # hung up on from another thread: closed here, by its reader
+                self._close_now()
+            else:
+                self._let_go()
 
     def close(self) -> None:
+        """From any thread. One that another thread is reading is hung up on, never closed under it."""
+        if (reader := self._reader) is not None and reader != threading.get_ident():
+            self._hung_up = True
+            hangup.hang_up(self._stream)
+            return
         if self._reading or not self.drains:
-            try:
-                self._stream.close()
-            finally:
-                self._record()
+            self._close_now()
             return
         self._let_go()
+
+    def _close_now(self) -> None:
+        try:
+            self._stream.close()
+        finally:
+            self._record()
 
     def __enter__(self):
         self._stream.__enter__()
@@ -537,7 +559,7 @@ class _Counted:
                 output=round(self._chars_out * TOKENS_PER_CHAR), reported=False)  # fmt: skip
 
 
-class CountedChat(_Counted):
+class CountedChat(Counted):
     """A chat completions stream (Cerebras, Groq): the usage comes on the last chunk, as `usage` or Groq's
     `x_groq.usage`, where the provider sends it unasked. Fast enough to drain: a draft thrown away is counted
     exactly."""
@@ -560,7 +582,7 @@ class CountedChat(_Counted):
             }
 
 
-class CountedResponses(_Counted):
+class CountedResponses(Counted):
     """A Responses API stream (OpenAI): the usage, and the web searches made, come with the response's last event."""
 
     def _read(self, event) -> None:

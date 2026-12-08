@@ -157,6 +157,20 @@ def test_on_a_device_each_take_from_across_the_room_counts_down_first_so_it_can_
     assert not any(p.countdown for p in wake_script(on_device=False))  # the speakerphone stays where it is
 
 
+def test_the_weak_spots_wake_test_is_far_and_over_people_enough_to_tell_models_apart():
+    prompts = wake_script(on_device=True, weak_spots=True)
+    wakes = [p for p in prompts if p.means == WAKE_PHRASE]
+    far = [p for p in wakes if p.how == "From across the room"]
+    talking = [p for p in wakes if p.how == "While other people are talking nearby"]
+    assert len(far) == len(talking) == 30 and len(wakes) == 60
+    lookalikes = [p for p in prompts if p.means == ""]
+    assert len(lookalikes) == 16 and not any("hey tars" in p.say.lower() for p in lookalikes)
+    assert sum(p.how.startswith("From across the room") for p in lookalikes) == 8
+    assert all(p.countdown == 4 for p in prompts if p.how.startswith("From across the room"))  # so it can be put down
+    assert not any(p.countdown for p in wake_script(on_device=False, weak_spots=True))
+    assert not any(p.seconds for p in prompts) and len({p.id for p in prompts}) == len(prompts)
+
+
 def test_on_tars_s_speakerphone_the_wake_script_has_no_minute_of_the_room():
     # The speakerphone ends a take at a pause; its room is measured from the near misses TARS keeps anyway.
     assert not any(p.seconds for p in wake_script(on_device=False))

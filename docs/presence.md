@@ -12,6 +12,7 @@ routers already know which phones are connected, and TARS signs into them and as
 | ...and she comes in and the door shuts behind her | she's come in: the household's "welcome home" skill greets her, then her waiting messages are said ([the door sensor](#the-door-sensor)) |
 | Alon opens the door from inside and his phone drops off the Wi-Fi | he's out a minute and a half later, not ten ([the door sensor](#the-door-sensor)) |
 | `voice-assistant --check` | signs into each router and says whose phone it sees, and connects to the locks' MQTT broker and checks it keeps their topics to them |
+| The lock lets Stacey in, and the door sensor says nothing for five minutes | the maintainers are told it's gone quiet (nobody can be welcomed by that door until it's back), and again when it's heard |
 | The locks' broker gone for ten minutes | the maintainers are told in their chats what to check, and again when it's back |
 | The web UI's Status page | how each router last answered, and who's home |
 
@@ -194,6 +195,12 @@ in `doors.py`:
   hours nobody's waiting messages are said as they come home, by the door or by their phone: they wait until the
   person next speaks to TARS. The welcome's own hours are in its instructions, changed by talking to TARS, not by
   `quiet`.
+- **Notices when it's gone quiet.** The sensor only speaks when the door moves, so a sensor that's stopped being heard
+  (most often Home Assistant's Bluetooth no longer scanning: its log says it can't start the scanner) looks just like
+  a door nobody's touched. The lock letting someone in from outside is the moment the door should move: if the sensor
+  then says nothing for five minutes, the maintainers are told in their chats, once, with what to check (Home
+  Assistant's Bluetooth integration, and `sudo systemctl restart bluetooth` on its machine), and again when it's heard.
+  Auto Unlock opening the lock while its person turns back before the door is the one false alarm, said once.
 - **Asks the routers at once** each time the door moves (or 10 seconds after the last time, if that was just now),
   then every 10 seconds for three minutes, so whoever's phone comes or goes with it is seen in seconds, not at the
   next round. Never more often than that however often it moves, and for no more than a quarter of any hour: a

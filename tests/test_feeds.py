@@ -194,6 +194,40 @@ def test_only_the_stories_told_are_told_and_the_rest_stay_new(feeds):
     assert "0 new to them" in ask(feeds, action="read")
 
 
+def test_stories_told_in_a_reply_cut_off_are_new_again(feeds):
+    ask(feeds, action="follow", url="https://ynet/rss", category="news")
+    ask(feeds, action="follow", url="https://toi/feed", category="news")
+    alon = types.SimpleNamespace(speaker="Alon")
+    ask(feeds, action="read")
+    feeds.after_reply(alon, ["1"])
+    ask(feeds, action="read")
+    feeds.after_reply(alon, ["1"])  # the Knesset, in a reply they talked over
+    assert "0 new to them" in ask(feeds, action="read")
+    feeds.after_reply(alon, [])
+    feeds.cut(alon)
+    again = ask(feeds, action="read")
+    assert "1 new to them" in again and "Knesset" in again  # the storm, told in a reply they heard, stays told
+    feeds.cut(alon)  # once only
+    feeds.after_reply(alon, ["1"])
+    feeds.cut(types.SimpleNamespace(speaker="Stacey"))  # someone else's reply takes back nothing of theirs
+    assert "0 new to them" in ask(feeds, action="read")
+
+
+def test_a_reply_cut_off_hands_its_marker_back_once_and_only_once_it_was_finished(feeds):
+    ask(feeds, action="follow", url="https://ynet/rss", category="news")
+    client = fake_openai_chat(
+        lambda m: "A storm. <told 1>" if m[-1].get("type") == "function_call_output" else "",
+        lambda m: [("feeds", {"action": "read", "category": None})] if m[-1].get("role") == "user" else [],
+    )
+    brain = OpenAIChat(client, LLMConfig(web_search=False, send=False), feeds=feeds)
+    brain.cut_short()  # nothing written yet: nothing to take back
+    "".join(brain.stream_reply("what's new?", Request(speaker="Alon")))
+    assert "0 new to them" in ask(feeds, action="read")
+    feeds.after_reply(types.SimpleNamespace(speaker="Alon"), [])  # that read hands nothing more
+    brain.cut_short()
+    assert "1 new to them" in ask(feeds, action="read")
+
+
 def test_each_person_has_their_own_feeds_and_their_own_news(feeds):
     ask(feeds, action="follow", url="https://ynet/rss", category="news")
     ask(feeds, speaker="Stacey", action="follow", url="https://ynet/rss", category="news")

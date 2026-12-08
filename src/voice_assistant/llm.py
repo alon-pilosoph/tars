@@ -19,13 +19,13 @@ from typing import Protocol
 
 from openai import OpenAI, OpenAIError, RateLimitError
 
-from . import usage
+from . import hangup, usage
 from .attached import has_parts, put_away, with_parts
 from .config import LLMConfig
 from .conversations import FILE, HOUSEHOLD, KINDS, LINK, LIST, NOTE, PERSON, SentItem
 from .home import ONE_MOMENT, HomeTools, Request
 from .reminders import Change, ReminderTools
-from .toolbox import COLLECTS, Marker, Provider, Tool, Toolbox, Toolset, Turn
+from .toolbox import COLLECTS, TARS_TOOL, Marker, Provider, Tool, Toolbox, Toolset, Turn
 
 # The whole conversation is sent until it goes quiet for `memory_minutes`; this only stops a marathon session from
 # growing the prompt forever.
@@ -122,11 +122,22 @@ CANT_UNLISTED = "work anything in the house the home tool doesn't list"
 CANT_REMIND = "set timers, alarms or reminders"
 CANT_WEB = "look anything up on the web"
 CANT_SEND = "send anything to a phone or the TARS page"
+NO_LIVE_FACTS = (
+    "You can't look anything up on the web, so you don't know what changes from day to day: today's weather, the "
+    "news, scores, prices, opening hours, what's on. Never guess one of those; asked for one, say in one short line "
+    "that you can't look that up, unless one of your tools gives it. Everything else you know (facts, history, how "
+    "things work, the capital of a country), answer as usual."
+)
 # A request that could mean more than one thing gets a question, not a refusal or a guess (Gemini for Home does the
 # same: "which bedroom?").
 ASK_DONT_REFUSE = (
     "When a request could mean more than one thing and a wrong guess would matter, ask one short question that names "
     "the choices, instead of guessing or saying you can't."
+)
+# A reply is all TARS does until they speak again: "give me a second" with nothing behind it leaves them waiting.
+DO_IT_NOW = (
+    'Never end a reply on a promise to do something ("give me a second", "let me check"): your turn is over when '
+    "your reply is, so whatever needs a tool, call it in this reply."
 )
 # What a model can do itself, with its tools.
 CAN_WEB = "look things up on the web, with web search"
@@ -164,7 +175,13 @@ REMIND_TOOLS = [
             "additionalProperties": False,
             "required": ["kind", "text", "for", "in_minutes", "day", "time", "when_back", "wait_for_ack"],
             "properties": {
-                "kind": {"type": "string", "enum": ["timer", "reminder", "message"]},
+                "kind": {
+                    "type": "string",
+                    "enum": ["timer", "reminder", "message"],
+                    "description": 'timer: a countdown with nothing to do but hear it ring ("a timer for ten '
+                    'minutes", "pasta timer"); reminder: something for someone to do ("remind me to call the bank '
+                    'at six"); message: something to tell someone ("tell Stacey dinner\'s ready").',
+                },
                 "text": {
                     "type": ["string", "null"],
                     "description": 'What to say, short, as said to them ("call the bank"). A timer\'s optional '
@@ -174,8 +191,9 @@ REMIND_TOOLS = [
                 "in_minutes": {"type": ["number", "null"], "description": "Due this many minutes from now."},
                 "day": {
                     "type": ["string", "null"],
-                    "description": "With time: the day as said: today, tomorrow, a weekday (monday...sunday), or "
-                    "YYYY-MM-DD for a date. null: the next time the clock shows that time.",
+                    "description": "With time: the day as said: today, tomorrow, a weekday (monday...sunday), or a "
+                    'date as said, like "november 3" (TARS works out which year). null: the next time the clock shows '
+                    "that time.",
                 },
                 "time": {"type": ["string", "null"], "description": "Due at this clock time, HH:MM, 24-hour."},
                 "when_back": {"type": "boolean", "description": "Wait until their voice is next heard instead."},
@@ -293,6 +311,30 @@ def only_filler(text: str) -> bool:
     return text.strip().rstrip(".…!").lower() in _FILLER_WORDS
 
 
+# A reply that ends on one of these has promised something it didn't do: the quick model's turn is over when its
+# reply is ("Hebrew ones, is that it? Give me one second." with no tool call, and nothing followed).
+PROMISES = frozenset(
+    {
+        *_FILLER_WORDS,
+        "give me one second", "give me a second", "give me a sec", "give me a moment", "one second", "one sec",
+        "one moment", "just a moment", "just a second", "just a sec", "hang on", "hold on", "let me look",
+        "let me see", "let me look into it", "let me look into that", "let me find it", "let me find that",
+        "let me find one", "i'll check", "i'll look into it", "i'll find it", "looking into it", "checking",
+        "i'm looking into it", "i'm on it",
+    }
+)  # fmt: skip
+_LAST_SENTENCE = re.compile(r"(?:^|[.!?…]\s+)([^.!?…]+)[.!?…\s]*$")
+
+
+def ends_on_promise(text: str) -> bool:
+    """Whether `text`'s last sentence only promises to do something ("Give me one second.", "Let me check...")."""
+    last = _LAST_SENTENCE.search(text.strip())
+    if not last:
+        return False
+    sentence = last[1].strip().lower()
+    return sentence in PROMISES or sentence.rsplit(",", 1)[-1].strip() in PROMISES  # "Okay, one moment"
+
+
 FILE_TYPES = {".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".ics": "text/calendar"}
 # A backstop, not a budget: a request that checks and then acts on a few things (two feeds previewed, then followed)
 # takes several rounds, and a model only uses the rounds it needs. A call repeating one that failed is stopped sooner.
@@ -315,6 +357,14 @@ LOOK_UP = "<look-up>"
 # What it replies when a question needs real thinking; the thinking model answers it. Not "<think>": Qwen 3 models
 # write their own reasoning between <think> tags.
 PONDER = "<ponder>"
+# The quick model sets reminders, but can't do things later itself (the skills tool is OpenAI's): asked to work the
+# house at five, it would set a reminder to be read out at five and say it's done. A reminder from it whose asker said
+# nothing of being reminded is refused, and the turn handed over.
+ASKED_TO_BE_REMINDED = re.compile(r"\b(remind|forget|remember)", re.IGNORECASE)
+DO_IT_LATER = (
+    "error: they didn't ask to be reminded: what they asked is for TARS to do later, which this tool can't do. "
+    "Nothing was set; the turn is handed over."
+)
 # How Qwen starts a tool call when it writes one out as text instead of making it, now and then in a long reply. Its
 # words go to the voice as they come, so the reply is cut off there, unsaid, and OpenAI takes the turn.
 TOOL_CALL_TEXT = ("<toolcall>", "<tool_call>", "<function=")
@@ -341,8 +391,9 @@ NEEDS_SENDING = (
 )
 NEEDS_REMINDING = "setting, cancelling or putting off a timer, a reminder or a message for someone"
 NEEDS_THINKING = (
-    "a question that needs real thinking: planning something, comparing options, or working through several steps "
-    "or a tricky calculation; never small talk, a plain fact, or anything the web answers"
+    "a question that needs real thinking: planning something (a trip, a party, a budget), comparing options, or "
+    "working through several steps or a tricky calculation; never small talk, a plain fact, or anything the web "
+    "answers"
 )
 # A hand-off's first words are already said when OpenAI's model takes over ("Timer set. Let me think about that for
 # a moment."): it carries on from them, rather than starting the reply again.
@@ -388,11 +439,15 @@ def web_search_tool(cfg: LLMConfig) -> dict:
     return {"type": "web_search", "user_location": {"type": "approximate", **where}}
 
 
-def abilities(can: list[str], hand_offs: list[tuple[str, str, list[str], list[str]]], cant: list[str]) -> str:
+def abilities(
+    can: list[str], hand_offs: list[tuple[str, str, list[str], list[str]]], cant: list[str], wishes: bool = False
+) -> str:
     """What a model can do itself (`can`), what it hands over and how ((marker, intro, what for, examples)), and what
-    TARS can't do at all, from one place, so it never claims what it can't do or hands over what it could have done."""
+    TARS can't do at all, from one place, so it never claims what it can't do or hands over what it could have done.
+    `wishes`: it has the tars tool, to note what it couldn't do as a wish."""
     parts = [f"What you can do yourself: {'; '.join(can)}."] if can else []
     parts.append(ASK_DONT_REFUSE)
+    parts.append(DO_IT_NOW)
     for marker, intro, needs, examples in hand_offs:
         quoted = " or ".join(f'"{e}"' for e in examples)
         reply = f"reply with exactly {marker} and nothing else"
@@ -412,8 +467,9 @@ def abilities(can: list[str], hand_offs: list[tuple[str, str, list[str], list[st
         parts.append(
             "Never say you can't do something you can hand over, or that you'll look it up or think it over: hand it "
             "over. Answer everything else yourself."
-            + " The line before a hand-off is the only exception."
-            * (LOOK_UP in [m for m, *_ in hand_offs])
+            + " The line before a hand-off is the only exception." * (LOOK_UP in [m for m, *_ in hand_offs])
+            + f" Planning something, comparing options or working something out is never what you can't do: {PONDER}."
+            * (PONDER in [m for m, *_ in hand_offs])
         )
     if hand_offs and can:
         parts.append(
@@ -425,8 +481,9 @@ def abilities(can: list[str], hand_offs: list[tuple[str, str, list[str], list[st
         f"You can't {', '.join(cant)}. Before you say you can't do anything, these or something else, see whether "
         "what you have does it, combined: a skill that runs at a time or when something happens, a reminder or a "
         "message, the house, the web, what you know of yourself. Say you can't only when nothing does, and then in "
-        "one short line: exactly what stops you, and what would make it possible. If you have the tars tool, note it "
-        "there as a wish, so whoever looks after TARS sees it. Never say you did something you can't do."
+        "one short line: exactly what stops you, and what would make it possible."
+        + " Note it with the tars tool as a wish, so whoever looks after TARS sees it." * wishes
+        + " Never say you did something you can't do."
     )
     return "\n\n".join(parts)
 
@@ -558,6 +615,9 @@ class Brain(Protocol):
 
     def interrupt(self) -> None:
         """From another thread: stop writing the reply in progress; its stream ends with an error."""
+
+    def cut_short(self) -> None:
+        """The last reply, written whole, wasn't all heard: its markers' providers are told (toolbox.Marker.cut)."""
 
     def warm(self) -> None:
         """Get a connection ready, when TARS wakes, so the reply doesn't wait to connect."""
@@ -765,6 +825,8 @@ class _Writing:
         self.repeated = False  # it made one that failed twice again
         self.held_for_web = False  # a tool held something back because it read the web (Request.held_for_web)
         self.redone = False  # written again without the web, after a change was held back for it (REDO_WITHOUT_WEB)
+        self.quick = False  # the quick model is answering: its tool calls go through QuickChat._call_tool
+        self.hand_over = False  # a tool call of the quick model's needs OpenAI's tools: it stops, and hands over
 
 
 class OpenAIChat:
@@ -810,6 +872,7 @@ class OpenAIChat:
         self._history: list[dict] = []
         self._asked: dict | None = None  # the question of the reply in progress, or the last one
         self._writing = _Writing()
+        self._handed_back: Request | None = None  # the last reply's request, once its markers were handed back
         # A reply is written on the voice's thread while the next can start, or be forgotten, on another.
         self._lock = threading.Lock()
         self._last_turn_at = self._previous_turn_at = 0.0
@@ -824,7 +887,8 @@ class OpenAIChat:
         self._system_prompt = cfg.system_prompt.replace("{humor}", str(cfg.humor))
         can = [CAN_WEB] * cfg.web_search + self._toolbox.can
         rules = [*home_rule(cfg), SKIP_RULES, *self._reminder_rules(), *self._toolbox.rules]
-        rules.append(abilities(can, [], self._cant()))
+        rules += [NO_LIVE_FACTS] * (not cfg.web_search)
+        rules.append(abilities(can, [], self._cant(), wishes=self._toolbox.offers(TARS_TOOL)))
         self._instructions = "\n\n".join([self._system_prompt, *rules, *self._channel_rules])
         # Only send optional settings that are configured; not every model accepts them.
         self._extra = {}
@@ -842,6 +906,7 @@ class OpenAIChat:
             self._history.append(self._asked)
             put_away(self._history)
             self.sent, self.changes = [], []
+            self._handed_back = None
             self._writing = writing = _Writing(self.first_answerer)
             if request.attached:
                 # Its words are from anywhere, as a web page's are, and are the message itself: there's no writing
@@ -946,6 +1011,7 @@ class OpenAIChat:
         if not answer.strip() and not self.sent:
             raise ReplyFailed("the reply was empty")
         unmarked.heard(writing.request)
+        self._handed_back = writing.request
         self._remember(answer, writing)
 
     def _without_the_web(self) -> list:
@@ -1131,6 +1197,17 @@ class OpenAIChat:
     def interrupt(self) -> None:
         _stop(self._writing, "interrupted")
 
+    def cut_short(self) -> None:
+        request, self._handed_back = self._handed_back, None
+        if request is None:
+            return  # no reply since, or one that was never finished: its markers were never handed back
+        for marker in self._toolbox.markers:
+            if marker.cut:
+                try:
+                    marker.cut(request)
+                except Exception as e:  # noqa: BLE001 - a provider that can't take it never costs the call
+                    print(f"(couldn't tell a marker its reply was cut: {e!r})")
+
     def warm(self) -> None:
         if self._client is None:
             return
@@ -1148,9 +1225,80 @@ class QuickService:
     model: str
     max_tokens: int = QUICK_MAX_TOKENS
     back_at: float = 0.0
+    at_home: bool = False  # a server on the home network ([llm] local_model): free, and maybe slow to load
+    warmed_at: float = float("-inf")
 
 
 type _Opened = tuple[object, Iterator]
+
+
+# "e.g. at dinner", "6 p.m. tomorrow": one sentence that goes on.
+_NOT_AN_END = r"(?<![eE]\.g)(?<![iI]\.e)(?<!\bvs)(?<!\betc)(?<!\ba\.m)(?<!\bp\.m)(?<!\bU\.S)(?<!\.\.)"
+_SENTENCE_START = re.compile(rf"(^\s*|{_NOT_AN_END}[.!?]\s+|\n\s*)([a-z])(\w*)")
+_NEXT_SENTENCE = re.compile(rf"({_NOT_AN_END}[.!?]\s+|\n\s*)([a-z])(\w*)")
+_LONE_I = re.compile(r"\bi\b(?!\.e\.)(?=['\u2019\s.,!?]|$)")
+_OWN_NAME = re.compile(r"\btars\b(?!\.\w)")  # not in an address: tars.example.com
+
+
+LOOP_PROBE = 30
+
+
+def _until_it_loops(pieces: Iterable[str], name: str) -> Iterator[str]:
+    """`pieces`, until the reply starts going round in a loop."""
+    said, held = "", ""
+    for piece in pieces:
+        said += piece
+        if len(said) >= 3 * LOOP_PROBE and said.count(said[-LOOP_PROBE:]) >= 3:
+            print(f"({name} was repeating itself; its reply ends here)")
+            return
+        held += piece
+        cut = max(held.rfind(" "), held.rfind("\n"))
+        if cut >= 0:
+            yield held[: cut + 1]
+            held = held[cut + 1 :]
+    if held:
+        yield held
+
+
+def _cased(pieces: Iterable[str]) -> Iterator[str]:
+    """`pieces`, as they stream, with sentence case put right; let out a word at a time, so a word split between two
+    pieces is seen whole."""
+    held, start = "", True
+    for piece in pieces:
+        held += piece
+        cut = max(held.rfind(" "), held.rfind("\n"))
+        if cut > 0:
+            out, held = held[:cut], held[cut:]
+            yield _sentence_case(out, start)
+            if out.strip():
+                start = bool(re.search(rf"{_NOT_AN_END}[.!?]$", out.rstrip())) or out.endswith("\n")
+    if held:
+        yield _sentence_case(held, start)
+
+
+def _sentence_case(text: str, start: bool) -> str:
+    """`text` with each sentence's first letter capitalized (its first too, if `start`: a sentence begins it), a lone
+    "i" made "I", and TARS's name in capitals."""
+    text = _LONE_I.sub("I", _OWN_NAME.sub("TARS", text))
+
+    def upper(m: re.Match) -> str:
+        return m[0] if any(c.isupper() for c in m[3]) else m[1] + m[2].upper() + m[3]
+
+    return (_SENTENCE_START if start else _NEXT_SENTENCE).sub(upper, text)
+
+
+AT_HOME_WARM_S = 60.0
+WARM_ASK = {"role": "user", "content": "Say nothing."}
+
+
+def _at_home_hint(service: QuickService, e: Exception) -> str:
+    """What to do about a server at home failing, where there's something to do: its context is set on the server."""
+    if service.at_home and "context size" in str(e):
+        return (
+            f"\n({service.name}: TARS's instructions are longer than the server's context. For Ollama, start it with "
+            "OLLAMA_CONTEXT_LENGTH=16384: docs/local.md)"
+        )
+    return ""
 
 
 def _cooldown(e: Exception) -> float:
@@ -1197,6 +1345,8 @@ class QuickChat(OpenAIChat):
         owned = [t for t, own in ((self._reminding, own_remind), (SENDING, own_send), (self._house, own_home)) if own]
         # Handed over to OpenAI's model when there is one; without it, what Qwen has no tool for it can't do at all.
         handed = [t for t in self._toolbox.toolsets if t not in owned and client is not None]
+        # Doing something later is OpenAI's (the skills tool): a reminder that's really that is handed over to it.
+        self._later_handed = own_remind and skills is not None and client is not None
         hands_sending = cfg.send and not own_send and client is not None
         look_up = [NEEDS_THE_WEB] * cfg.web_search + [need for t in handed for need in t.needs]
         examples = ["how much is a flight to Rome?"] + ["add batteries to my to-do list"] * hands_sending
@@ -1218,10 +1368,17 @@ class QuickChat(OpenAIChat):
         alone = client is None  # nobody to hand a turn to: what Qwen can't do itself, it can't do
         cant = self._cant() + [CANT_REMIND] * (bool(reminders) and not own_remind and alone)
         cant += [CANT_SEND] * (cfg.send and not own_send and alone)
-        rules.append(abilities(can, hand_offs, cant))
+        rules += [NO_LIVE_FACTS] * (not cfg.web_search and LOOK_UP not in self._markers)
+        rules.append(abilities(can, hand_offs, cant, wishes=mine.offers(TARS_TOOL)))
         self._quick_instructions = "\n\n".join([self._system_prompt, *rules, *self._channel_rules])
         effort = cfg.quick_reasoning_effort or cfg.reasoning_effort
         self._quick_extra = {"reasoning_effort": effort} if effort else {}
+
+    def _call_tool(self, call, no_links: str, writing: _Writing) -> str:
+        if writing.quick and self._later_handed and call.name == "remind" and _not_a_reminder(call, writing.request):
+            writing.hand_over = True
+            return DO_IT_LATER
+        return super()._call_tool(call, no_links, writing)
 
     def _stream_reply(self, context: list, writing: _Writing) -> Iterator[str]:
         if self._client is not None and any(has_parts(item) for item in context):
@@ -1233,6 +1390,7 @@ class QuickChat(OpenAIChat):
         ready = [service for service in self._quick if self._clock() >= service.back_at]
         if not ready and self._client is None:
             ready = list(self._quick)
+        writing.quick = True
         while ready:
             service, opened, failed = self._first_to_answer(ready, context, writing)
             for gone, e in failed:
@@ -1246,7 +1404,7 @@ class QuickChat(OpenAIChat):
             # <look-up>").
             reply = _UpTo(quick, tuple(self._watch))
             try:
-                for piece in reply:
+                for piece in _cased(_until_it_loops(reply, service.name)) if service.at_home else reply:
                     answer += piece
                     yield piece
                 found = self._watch.get(reply.found)
@@ -1280,8 +1438,10 @@ class QuickChat(OpenAIChat):
                 print(f"({service.name} said nothing)")
                 writing.quick_service = None
             break
-        # Only when it did nothing itself: "On it." is the whole reply once it has started the TV on a film.
-        if not handed_off and only_filler(answer) and LOOK_UP in self._markers and not writing.quick_calls:
+        writing.quick = False
+        # Only when it did nothing itself: "On it." is the whole reply once it has started the TV on a film. A reply
+        # that ends on a promise ("..., is that it? Give me one second.") would otherwise leave them waiting.
+        if not handed_off and ends_on_promise(answer) and LOOK_UP in self._markers and not writing.quick_calls:
             print(f"({writing.quick_service} said {answer.strip()!r} and stopped; OpenAI answers)")
             handed_off, writing.answered_by = LOOK_UP, LOOKED_UP  # "Let me check." alone would leave them hanging
             if not answer[-1].isspace():
@@ -1324,6 +1484,20 @@ class QuickChat(OpenAIChat):
         finally:
             timer.cancel()
 
+    def _stable_first(self, messages: list) -> list:
+        """For a server at home, which keeps the start of the last request it read and reads only what changed: the
+        instructions alone first (its template puts the tools right after them), the conversation as it was, and what
+        changes from minute to minute (the time, the reminders, the last round's note) in a system message at the end.
+        In the person's own message instead, a small model took it for theirs ("that's right, I just told you")."""
+        system, *rest = messages
+        content = system["content"]
+        if not content.startswith(self._quick_instructions):
+            return messages
+        changing = content[len(self._quick_instructions) :].strip()
+        if not changing:
+            return messages
+        return [{**system, "content": self._quick_instructions}, *rest, {"role": "system", "content": changing}]
+
     def _quick_messages(self, context: list) -> list:
         return [{"role": "system", "content": f"{self._quick_instructions}\n\n{self._now()}"}, *context]
 
@@ -1337,11 +1511,16 @@ class QuickChat(OpenAIChat):
         if self._quick_tools and _last_round(round_, writing):
             system, *rest = messages
             messages = [{**system, "content": f"{system['content']}\n\n{OUT_OF_STEPS}"}, *rest]
+        if service.at_home:
+            messages = self._stable_first(messages)
         stream = service.client.chat.completions.create(
             model=service.model,
             stream=True,
             messages=messages,
             max_completion_tokens=service.max_tokens,
+            # Ollama's chat completions ignore max_completion_tokens.
+            **({"max_tokens": service.max_tokens} if service.at_home else {}),
+            **self._at_home_sampling(service),
             **self._quick_extra,
             **self._quick_tools_for(round_, writing),
         )
@@ -1399,7 +1578,7 @@ class QuickChat(OpenAIChat):
     def _cool_down(self, service: QuickService, e: Exception) -> None:
         cooldown = _cooldown(e)
         service.back_at = self._clock() + cooldown
-        print(f"({service.name} failed: {e!r}; skipped for the next {cooldown:.0f} s)")
+        print(f"({service.name} failed: {e!r}; skipped for the next {cooldown:.0f} s){_at_home_hint(service, e)}")
 
     def _quick_reply(
         self, service: QuickService, context: list, writing: _Writing, opened: _Opened | None = None
@@ -1468,14 +1647,41 @@ class QuickChat(OpenAIChat):
                         {"type": "function_call", "call_id": c["id"], "name": c["name"], "arguments": c["arguments"]},
                         {"type": "function_call_output", "call_id": c["id"], "output": output},
                     ]
+            if writing.hand_over:
+                yield LOOK_UP
+                return
 
     def warm(self) -> None:
         for service in self._quick:
             try:
-                service.client.models.list()
+                if service.at_home:
+                    self._warm_at_home(service)
+                else:
+                    service.client.models.list()
             except OpenAIError:
                 pass  # only a head start
         super().warm()
+
+    def _warm_at_home(self, service: QuickService) -> None:
+        """A server at home loads its model on the first request (seconds, after five idle minutes on Ollama) and
+        reads TARS's long instructions once, then keeps them: one word asked with the same instructions does both
+        while the person is still talking. At most once a minute: after that, they're still there."""
+        if self._clock() - service.warmed_at < AT_HOME_WARM_S:
+            return
+        service.warmed_at = self._clock()
+        service.client.chat.completions.create(
+            model=service.model,
+            messages=self._stable_first(self._quick_messages([WARM_ASK])),
+            max_tokens=1,
+            max_completion_tokens=1,
+            **self._quick_extra,
+            **self._at_home_sampling(service),
+            **self._quick_tools_for(0),
+        )
+
+    def _at_home_sampling(self, service: QuickService) -> dict:
+        temperature = self._cfg.local_temperature
+        return {"temperature": temperature} if service.at_home and temperature >= 0 else {}
 
 
 class QuickFailed(OpenAIError):
@@ -1565,6 +1771,9 @@ class ResponsesQuickChat(QuickChat):
                     items += done
                     if not output.startswith("error"):
                         writing.quick_calls += done
+            if writing.hand_over:
+                yield LOOK_UP
+                return
 
 
 class ClaudeQuickChat(QuickChat):
@@ -1662,10 +1871,30 @@ class ClaudeQuickChat(QuickChat):
                         {"type": "function_call", "call_id": use.id, "name": use.name, "arguments": arguments},
                         {"type": "function_call_output", "call_id": use.id, "output": output},
                     ]
+            if writing.hand_over:
+                yield LOOK_UP
+                return
             messages.append({"role": "user", "content": results})
 
     def warm(self) -> None:
         OpenAIChat.warm(self)  # Claude has no request cheap enough to be worth it
+
+
+def _not_a_reminder(call, request: Request) -> bool:
+    """Whether the quick model's remind `call` sets a reminder nobody asked for: the words heard say nothing of being
+    reminded ("turn the AC on at five"), so what they asked is for TARS to do itself, later. A timer or a message is
+    what it says; a turn with no words heard (a skill's own) is left alone."""
+    try:
+        args = json.loads(call.arguments or "{}")
+    except json.JSONDecodeError:
+        return False
+    heard = request.heard.strip()
+    return (
+        isinstance(args, dict)
+        and args.get("kind") == "reminder"
+        and bool(heard)
+        and not ASKED_TO_BE_REMINDED.search(heard)
+    )
 
 
 def _chat_tool(tool: dict) -> dict:
@@ -1674,7 +1903,9 @@ def _chat_tool(tool: dict) -> dict:
 
 
 class _Streams:
-    """The streams _first_to_answer opens, closed together but for the one kept; any that opens after is closed."""
+    """The streams _first_to_answer opens, closed together but for the one kept; any that opens after is closed.
+    Each is usage-counted (usage.CountedChat), so closing one that a thread of the pool is still reading only hangs
+    up on it, and that thread closes it."""
 
     def __init__(self):
         self._lock, self._open, self._done = threading.Lock(), [], False
@@ -1719,10 +1950,16 @@ def _check(writing: _Writing) -> None:
 
 
 def _stop(writing: _Writing, why: str) -> None:
-    """Stops a reply being written, from any thread: its stream ends with ReplyFailed(why)."""
+    """Stops a reply being written, from any thread: its stream ends with ReplyFailed(why). The thread reading it
+    may be mid-read, so the stream is never closed here: ours (usage-counted, or the quick streams) close only what
+    no other thread reads, and an SDK's own (Claude's) is hung up on (hangup.py). Its reader closes it."""
     writing.stopped = writing.stopped or why
-    if (stream := writing.stream) is not None:
+    if (stream := writing.stream) is None:
+        return
+    if isinstance(stream, (usage.Counted, _Streams)):
         _close(stream, "the reply's stream")
+    else:
+        hangup.hang_up(stream)
 
 
 def _why(event) -> str:

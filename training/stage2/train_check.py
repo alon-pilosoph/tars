@@ -21,7 +21,9 @@ at 10 dB), using training interference only.
             plus TV at 0 dB), and 3 s with no wake phrase in it, which is what a strong first stage still lets
             through: 1,000 of training TV, 500 of babble, 1,500 of real conversation (People's Speech,
             DATA/aug/conv_negatives). For a first stage that wakes on the owner's voice under a loud TV, the old layer
-            turned most of those down. Its bar, --threshold 0.35, was chosen on the PowerConf's real TV recordings.
+            turned most of those down. It was trained at --threshold 0.35, chosen on the PowerConf's real TV
+            recordings; the shipped layer's bar is 0.5: over a TV, real wakes the check passes score 0.87 and up but
+            for one in thirty, while the TV's own lookalikes pass at 0.35-0.46.
 Then tests on held-out data (the owner's test half, the held-out OpenAI voices, test interference) and prints a
 table per decision rule. A few minutes. Output: DATA/models/<setup>/<phrase>_check.json (the format the assistant
 loads), DATA/check/<setup>.pkl, and the training rows themselves, DATA/check/<setup>_base.npz ("TARS stop":
