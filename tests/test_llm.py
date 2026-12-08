@@ -15,6 +15,7 @@ from voice_assistant import llm
 from voice_assistant.config import LLMConfig
 from voice_assistant.conversations import SentItem
 from voice_assistant.events import EventLog
+from voice_assistant.home import Request
 from voice_assistant.llm import (
     GOT_IT,
     LOOK_UP,
@@ -30,6 +31,8 @@ from voice_assistant.llm import (
     split_skip,
 )
 from voice_assistant.reminders import MESSAGE, TIMER, WEB, NewReminder, Reminders, ReminderTools
+from voice_assistant.skills import NEEDS_SKILLS
+from voice_assistant.toolbox import Toolset
 
 from .conftest import FakeStream, ToolCallStream, fake_openai_chat, gone, raising
 
@@ -885,7 +888,7 @@ def test_a_reminder_due_now_is_still_set_when_the_turn_is_kept_a_while_later(tmp
     assert len(tools.reminders.active()) == 1
 
 
-def quick_with_tools(tmp_path, calls, then="Pasta timer, twelve minutes.", **cfg):
+def quick_with_tools(tmp_path, calls, then="Pasta timer, twelve minutes.", skills=None, **cfg):
     """A brain whose Qwen has its own tools: it makes `calls` first, then says `then` once it has their results."""
     openai, tools = fake_openai_chat(lambda m: "From OpenAI."), reminder_tools(tmp_path)
     cerebras = fake_cerebras(lambda m: then)
@@ -899,8 +902,45 @@ def quick_with_tools(tmp_path, calls, then="Pasta timer, twelve minutes.", **cfg
 
     cerebras.chat.completions.create = create
     config = LLMConfig(quick_tools=True, **cfg)
-    brain = QuickChat(openai, config, [QuickService("Cerebras", cerebras, "qwen")], reminders=tools)
+    brain = QuickChat(openai, config, [QuickService("Cerebras", cerebras, "qwen")], reminders=tools, skills=skills)
     return brain, openai, cerebras, tools
+
+
+class LaterSkills:
+    """The skills, as the brain sees them: no tools of the quick model's own, so doing things later is handed over."""
+
+    def toolset(self):
+        return Toolset(needs=[NEEDS_SKILLS])
+
+    def note(self, speaker):
+        return ""
+
+
+AC_AT_FIVE = {**REMIND, "kind": "reminder", "text": "Turn the AC on", "in_minutes": None, "day": "tomorrow",
+              "time": "05:00", "wait_for_ack": False}  # fmt: skip
+
+
+def test_a_reminder_to_work_the_house_that_nobody_asked_for_is_refused_and_handed_over(tmp_path):
+    # "Turn the AC on at five" became a reminder read out at five, and "Done." TARS is to do it, not to remind.
+    brain, openai, cerebras, tools = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], skills=LaterSkills())
+    heard = Request(heard="turn the AC on at five tomorrow morning")
+    reply = "".join(brain.stream_reply("turn the AC on at five tomorrow morning", heard))
+    assert reply.endswith("From OpenAI.") and brain.answered_by == llm.LOOKED_UP
+    assert len(cerebras.requests) == 1 and len(openai.requests) == 1  # no second round to say "Done." in
+    assert brain.changes == [] and tools.reminders.active() == []
+
+
+def test_a_reminder_asked_for_is_set_by_the_quick_model_even_with_the_skills_handed_over(tmp_path):
+    brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], "Set.", skills=LaterSkills())
+    heard = Request(heard="remind me to turn the AC on at five tomorrow")
+    assert "".join(brain.stream_reply("remind me to turn the AC on at five tomorrow", heard)) == "Set."
+    assert openai.requests == [] and len(brain.changes) == 1
+
+
+def test_without_the_skills_a_reminder_from_the_quick_model_is_never_refused(tmp_path):
+    brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], "Set.")
+    assert "".join(brain.stream_reply("turn the AC on at five", Request(heard="turn the AC on at five"))) == "Set."
+    assert openai.requests == [] and len(brain.changes) == 1
 
 
 def test_with_its_own_tools_qwen_sets_a_reminder_and_openai_is_never_asked(tmp_path):
