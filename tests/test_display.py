@@ -312,3 +312,93 @@ def test_a_panel_that_is_off_is_said(tmp_path):
 def test_a_display_host_is_an_address():
     assert problems({"name": "d", "kind": "display", "host": "tars-panel.local"}) == []
     assert any("host is the panel's address" in p for p in problems({"name": "d", "kind": "display", "host": ""}))
+
+
+class SeenPanel:
+    """A panel that keeps what it's shown, and can be off."""
+
+    def __init__(self, off: bool = False):
+        self.host, self.off, self.frames, self.cleared = "panel.test", off, [], 0
+
+    def show(self, frame):
+        if self.off:
+            raise HomeError("the panel at panel.test didn't answer (refused)")
+        self.frames.append(np.asarray(frame).copy())
+
+    def clear(self):
+        if self.off:
+            raise HomeError("the panel at panel.test didn't answer (refused)")
+        self.cleared += 1
+
+
+def other_art() -> np.ndarray:
+    return ART[::-1].copy()
+
+
+def test_every_picture_is_kept_with_what_was_asked_and_the_prompt(tmp_path):
+    painted = iter([drawn(ART), drawn(other_art())])
+    model = Images()
+    model.generate = lambda **kw: SimpleNamespace(
+        data=[SimpleNamespace(b64_json=base64.b64encode(next(painted)).decode())], usage=None
+    )
+    d = Display("display", OpenAIImages(model), tmp_path, SeenPanel())
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    d.call("draw", {"goal": "a blue whale"}, Collected().request)
+    first, _ = d.history()[::-1]
+    assert first["goal"] == "a red fox" and "a red fox" in first["prompt"] and "64x64" in first["prompt"]
+    assert first["painter"] == f"OpenAI, {display.MODEL}" and first["when"]
+    kept = np.asarray(Image.open(tmp_path / display.HISTORY_DIR / first["file"]))
+    assert (kept == ART).all()
+    assert "drawn before, newest first: a blue whale" in d.status() and "a red fox" in d.status()
+
+
+def test_a_picture_drawn_before_comes_back_without_painting(tmp_path):
+    model, panel = Images(drawn(ART)), SeenPanel()
+    d = Display("display", OpenAIImages(model), tmp_path, panel)
+    d.call("draw", {"goal": "a red fox in the snow"}, Collected().request)
+    turn = Collected()
+    answer = d.call("show", {"goal": "the fox"}, turn.request)
+    assert answer.startswith("done: the panel shows a red fox in the snow again")
+    assert len(model.asked) == 1  # painted once
+    assert len(panel.frames) == 2 and (panel.frames[1] == ART).all()
+    assert turn.items == []  # on the panel: nothing more to the chat
+
+
+def test_show_again_without_the_panel_sends_it_to_the_chat(tmp_path):
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    d.panel.off = True
+    turn = Collected()
+    answer = d.call("show", {"goal": "a red fox"}, turn.request)
+    assert answer.startswith("not confirmed: the panel didn't show it") and len(turn.items) == 1
+
+
+def test_show_again_says_what_there_is_when_nothing_matches(tmp_path):
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    with pytest.raises(HomeError, match="nothing's been drawn"):
+        d.call("show", {"goal": "the fox"}, Collected().request)
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    with pytest.raises(HomeError, match="drawn before: a red fox"):
+        d.call("show", {"goal": "a castle"}, Collected().request)
+
+
+def test_off_darkens_the_panel(tmp_path):
+    panel = SeenPanel()
+    d = Display("display", OpenAIImages(Images()), tmp_path, panel)
+    assert d.call("off", {}, Collected().request) == "done: the display is dark"
+    assert panel.cleared == 1
+
+
+def test_lights_out_darkens_every_panel_quietly(tmp_path):
+    import time
+
+    on, off = SeenPanel(), SeenPanel(off=True)
+    home = SimpleNamespace(devices={"a": Display("a", OpenAIImages(Images()), tmp_path, on),
+                                    "b": Display("b", OpenAIImages(Images()), tmp_path, off),
+                                    "c": Display("c", OpenAIImages(Images()), tmp_path)})  # fmt: skip
+    display.lights_out(home)()
+    deadline = time.monotonic() + 2
+    while on.cleared == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert on.cleared == 1  # and the one that's off didn't raise
+    assert display.lights_out(None) is None

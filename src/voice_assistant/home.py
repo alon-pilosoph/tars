@@ -327,7 +327,7 @@ def home_tool(devices: dict[str, Device]) -> dict:
         "times": ("integer", "press: how many times; null: once."),
         "app": ("string", "open or play: the app, by name."),
         "title": ("string", 'play: the film or series, as "Ratatouille (2007)" or "Wednesday S1E3".'),
-        "goal": ("string", "do: what they asked for, in their own words; draw: what to draw."),
+        "goal": ("string", "do: what they asked, in their words; draw: what to draw; show: a picture drawn before."),
         "since": ("string", "history: from when, local time, as 2026-10-30T22:00 or 2026-10-01; null: a day ago."),
         "until": ("string", "history: until when, the same way; null: now."),
         "every": ("string", "history: hour, day, week or month; null: as fine as fits the span."),

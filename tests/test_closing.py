@@ -61,3 +61,19 @@ def test_after_a_question_no_thanks_is_the_answer_for_the_model():
     )
     assistant.converse(follow_up_s=4.0)
     assert len(brain.asked) == 2 and "no thanks" in brain.asked[1]
+
+
+def test_ending_the_conversation_does_the_goodbye_in_the_house():
+    assistant, _ = make_assistant([b"a", b"b"], ["draw a fox", "thank you"])
+    darkened = []
+    assistant._goodbye = lambda: darkened.append(True)
+    assistant.converse(follow_up_s=4.0)
+    assert darkened == [True]
+
+
+def test_no_goodbye_when_it_was_no_goodbye():
+    assistant, _ = make_assistant([b"a", b"b", None], ["draw a fox", "thanks, and a cat"])
+    darkened = []
+    assistant._goodbye = lambda: darkened.append(True)
+    assistant.converse(follow_up_s=4.0)
+    assert darkened == []

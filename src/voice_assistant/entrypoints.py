@@ -722,6 +722,9 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
              "myself": myself, "pages": make_pages(cfg, events, browser), "memory": household.memory}  # fmt: skip
     transcriber, brain, voice = make_pipeline(cfg, root, **tools)
     commands = house_commands(cfg, root, home)
+    from .display import lights_out
+
+    goodbye = lights_out(home)
     if commands and cfg.home.local_first:
         transcriber = local_first(cfg, root, commands)
     elif cfg.home.local_first:
@@ -755,6 +758,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
             elsewhere=elsewhere,
             skill_clock=clock,
             commands=commands,
+            goodbye=goodbye,
             rooms=rooms,
             room=room,
             web=page is not None,

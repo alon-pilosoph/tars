@@ -1,8 +1,11 @@
 """A 64x64 LED panel by the house's TARS ([[home.devices]] kind = "display", docs/home.md#a-display): asked to draw
 something, TARS has an image model paint it as pixel art, puts that art on the panel's 64x64 grid, and sends a picture
 of how the panel shows it to the asker's TARS page and chat. With the panel's address (host), the frame also goes to
-the panel itself: an Adafruit MatrixPortal S3 on our own firmware (firmware/led-panel), over the house's Wi-Fi. The
-last frame is kept (display/last.png).
+the panel itself: an Adafruit MatrixPortal S3 on our own firmware (firmware/led-panel), over the house's Wi-Fi.
+
+Every picture is kept, with what was asked for and the prompt sent for it (display/history): "show me the fox again"
+puts it back on the panel without painting it again. "Off" darkens the panel, and so does ending a conversation
+("thanks", "that's all": lights_out).
 
 Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
 the few words asked for (its own prompt expansion, left on). OpenAI's image model is the fallback, without a Retro
@@ -18,7 +21,12 @@ import base64
 import hashlib
 import hmac
 import io
+import json
+import re
 import socket
+import threading
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +34,7 @@ import numpy as np
 from . import usage
 from .conversations import FILE, SentItem
 from .files import atomic_write
-from .home import DRAW, STATUS, Device, HomeError, Request
+from .home import DRAW, OFF, SHOW, STATUS, Device, HomeError, Request
 
 SIZE = 64
 RETRO, OPENAI = "retrodiffusion", "openai"  # who paints ([[home.devices]] service)
@@ -38,6 +46,8 @@ MODEL = "gpt-image-2.6-sunburst"  # it kept to the asked grid where chatgpt-imag
 QUALITY = "medium"
 TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
 FRAME_FILE = Path("display") / "last.png"
+HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
+LISTED = 15  # pictures drawn before, newest first, in the status the model reads
 PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KEY
 PANEL_PORT = 8790
 PANEL_TIMEOUT_S = 5
@@ -272,16 +282,21 @@ class RetroDiffusion:
         import httpx
 
         self._key, self.style = key, style
+        self.name = f"Retro Diffusion, {style}"
         self._http = client or httpx.Client(timeout=30)
         self._sleep = sleep or time.sleep
         self._clock = time.monotonic
+
+    def prompt(self, goal: str) -> str:
+        """What's sent: their words as they are, for Retro Diffusion's own prompt writer to fill in."""
+        return goal
 
     def paint(self, goal: str) -> bytes:
         import uuid
 
         import httpx
 
-        body = {"prompt": goal, "prompt_style": self.style, "width": SIZE, "height": SIZE, "num_images": 1}
+        body = {"prompt": self.prompt(goal), "prompt_style": self.style, "width": SIZE, "height": SIZE, "num_images": 1}
         # The same key on a retry gets the same task, never a second charge.
         headers = {"X-RD-Token": self._key, "Idempotency-Key": str(uuid.uuid4())}
         try:
@@ -318,13 +333,17 @@ class OpenAIImages:
 
     def __init__(self, client, model: str = MODEL, quality: str = QUALITY):
         self._client, self.model, self.quality = client, model, quality
+        self.name = f"OpenAI, {model}"
+
+    def prompt(self, goal: str) -> str:
+        return PROMPT.format(goal=goal)
 
     def paint(self, goal: str) -> bytes:
         from openai import OpenAIError
 
         try:
             r = self._client.images.generate(
-                model=self.model, prompt=PROMPT.format(goal=goal), size="1024x1024", quality=self.quality, n=1
+                model=self.model, prompt=self.prompt(goal), size="1024x1024", quality=self.quality, n=1
             )
         except OpenAIError as e:
             raise HomeError(f"the image model didn't draw it: {e}") from e
@@ -354,6 +373,13 @@ class Panel:
 
     def show(self, frame: np.ndarray) -> None:
         """Raises HomeError, saying why, when the panel doesn't show it."""
+        self._ask(b"frame\n" + np.ascontiguousarray(frame, dtype=np.uint8).tobytes(), "shown")
+
+    def clear(self) -> None:
+        """All dark. Raises HomeError when the panel doesn't answer."""
+        self._ask(b"clear\n", "cleared")
+
+    def _ask(self, command: bytes, done: str) -> None:
         try:
             with socket.create_connection((self.host, self.port), timeout=self.timeout) as s, s.makefile("rwb") as f:
                 hello = f.readline().split()
@@ -363,12 +389,12 @@ class Panel:
                 f.flush()
                 if f.readline().strip() != b"ok":
                     raise HomeError("the panel didn't take TARS's key: check DISPLAY_PANEL_KEY")
-                f.write(b"frame\n" + np.ascontiguousarray(frame, dtype=np.uint8).tobytes())
+                f.write(command)
                 f.flush()
                 said = f.readline().decode(errors="replace").strip()
         except OSError as e:
             raise HomeError(f"the panel at {self.host} didn't answer ({e.strerror or e})") from None
-        if said != "shown":
+        if said != done:
             raise HomeError(f"the panel said {said or 'nothing'}")
 
 
@@ -376,31 +402,93 @@ class Panel:
 
 
 class Display(Device):
-    actions = (STATUS, DRAW)
+    actions = (STATUS, DRAW, SHOW, OFF)
 
     def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
         super().__init__(name)
         self.painter, self._root, self.panel = painter, root, panel
+        self._history_lock = threading.Lock()
 
     def what(self) -> str:
         return (
             f"the {self.name}, a 64x64 LED panel: draw (goal: what to draw, in their own few words; the image model "
             "fills in the details) paints it as pixel art, "
             + ("shows it on the panel, " if self.panel else "")
-            + f"and sends a picture of the panel to the TARS page and chat; {self.painter.what} each"
+            + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; show (goal: "
+            "which picture drawn before, as its status lists them) puts one back without painting it again, free; "
+            "off darkens the panel. Asked to show something again, show it rather than draw it anew"
         )
 
     def status(self) -> str:
         frame = self._root / FRAME_FILE
         last = "has a picture ready" if frame.exists() else "hasn't drawn anything yet"
-        if self.panel:
-            return f"{self.name}: {last}; pictures go to the panel at {self.panel.host}, and to the TARS page and chat"
-        return f"{self.name}: {last}; no panel set (host), so pictures go to the TARS page and chat only"
+        where = (
+            f"pictures go to the panel at {self.panel.host}, and to the TARS page and chat"
+            if self.panel
+            else "no panel set (host), so pictures go to the TARS page and chat only"
+        )
+        drawn = self.history()[:LISTED]
+        listed = "; ".join(f"{e['goal']} ({e['when'][:10]})" for e in drawn)
+        return f"{self.name}: {last}; {where}" + (f"; drawn before, newest first: {listed}" if drawn else "")
+
+    # The history
+
+    def history(self) -> list[dict]:
+        """Every picture drawn, newest first: goal, prompt, painter, when, file (under display/history)."""
+        path = self._root / HISTORY_DIR / "history.jsonl"
+        try:
+            lines = path.read_text().splitlines()
+        except FileNotFoundError:
+            return []
+        entries = []
+        for line in lines:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue  # a line cut short by a crash: the rest still count
+        return entries[::-1]
+
+    def _keep(self, goal: str, frame: np.ndarray) -> None:
+        when = datetime.now().astimezone()
+        slug = "-".join(re.findall(r"[a-z0-9]+", goal.lower())[:6]) or "picture"
+        folder = self._root / HISTORY_DIR
+        name = f"{when:%Y%m%d-%H%M%S}-{slug}.png"
+        entry = {"when": when.isoformat(timespec="seconds"), "goal": goal, "prompt": self.painter.prompt(goal),
+                 "painter": self.painter.name, "file": name}  # fmt: skip
+        with self._history_lock:
+            folder.mkdir(parents=True, exist_ok=True)
+            atomic_write(folder / name, png(frame))
+            with open(folder / "history.jsonl", "a") as f:
+                f.write(json.dumps(entry) + "\n")
+
+    def _find(self, asked: str) -> dict:
+        """The picture drawn before that `asked` means: its goal exactly, else the most words in common, newest on a
+        tie."""
+        drawn = self.history()
+        if not drawn:
+            raise HomeError("nothing's been drawn yet")
+        said = asked.strip().lower()
+        for e in drawn:
+            if e["goal"].strip().lower() == said:
+                return e
+        words = set(re.findall(r"[a-z0-9]+", said)) - {"a", "an", "the", "of", "in", "on", "and", "with", "again"}
+        best = max(drawn, key=lambda e: len(words & set(re.findall(r"[a-z0-9]+", e["goal"].lower()))))
+        if not words & set(re.findall(r"[a-z0-9]+", best["goal"].lower())):
+            listed = "; ".join(e["goal"] for e in drawn[:LISTED])
+            raise HomeError(f"nothing drawn like {asked!r}; drawn before: {listed}")
+        return best
 
     def slow(self, action: str, args: dict) -> bool:
         return action == DRAW
 
     def call(self, action: str, args: dict, request: Request) -> str:
+        if action == SHOW:
+            return self._again(str(args.get("goal") or "").strip(), request)
+        if action == OFF:
+            if not self.panel:
+                raise HomeError(f"the {self.name} has no panel set (host)")
+            self.panel.clear()
+            return f"done: the {self.name} is dark"
         if action != DRAW:
             raise HomeError(f"the {self.name} can't {action}")
         goal = str(args.get("goal") or "").strip()
@@ -412,6 +500,7 @@ class Display(Device):
             raise HomeError("this month's spending cap is reached, so no picture: each one costs money")
         frame = fit(self.painter.paint(goal))
         atomic_write(self._root / FRAME_FILE, png(frame))
+        self._keep(goal, frame)
         name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
         request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
         sent = f"a picture of {goal} as the panel shows it is on the TARS page and in the chat"
@@ -422,6 +511,55 @@ class Display(Device):
         except HomeError as e:
             return f"not confirmed: the panel didn't show it ({e}); {sent}"
         return f"done: the panel shows {goal}, and {sent}"
+
+    def _again(self, asked: str, request: Request) -> str:
+        """A picture drawn before, back on the panel (or, without one, in the chat): nothing painted, nothing paid."""
+        if not asked:
+            raise HomeError("say which picture, as goal")
+        from PIL import Image
+
+        entry = self._find(asked)
+        frame = np.asarray(Image.open(self._root / HISTORY_DIR / entry["file"]).convert("RGB"))
+        goal = entry["goal"]
+        if self.panel:
+            try:
+                self.panel.show(frame)
+                return f"done: the panel shows {goal} again, drawn {entry['when'][:10]}"
+            except HomeError as e:
+                if request.emit is None:
+                    raise
+                why = f"the panel didn't show it ({e}); "
+        else:
+            why = ""
+        if request.emit is None:
+            raise HomeError(f"there's nowhere to send the {self.name}'s picture to from here")
+        name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
+        request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
+        said = f"{goal} again, drawn {entry['when'][:10]}, is on the TARS page and in the chat"
+        return f"not confirmed: {why}{said}" if why else f"sent: {said}"
+
+    def dark(self) -> None:
+        """The panel dark, quietly: the end of a conversation, when nobody's waiting to hear about it."""
+        if not self.panel:
+            return
+        try:
+            self.panel.clear()
+        except HomeError as e:
+            print(f"(display: couldn't darken the panel: {e})")
+
+
+def lights_out(home) -> Callable[[], None] | None:
+    """What ending a conversation does: every display's panel dark, in the background, as `home` (a HomeTools) has
+    them when it's said (devices can come up after the start). None without a house."""
+    if home is None:
+        return None
+
+    def darken() -> None:
+        for d in list(home.devices.values()):
+            if isinstance(d, Display) and d.panel:
+                threading.Thread(target=d.dark, daemon=True, name=f"dark-{d.name}").start()
+
+    return darken
 
 
 def make(name: str, spec: dict, context) -> Display:

@@ -289,7 +289,13 @@ The panel itself, with `host` set to its address: an Adafruit MatrixPortal S3 pl
 panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each picture goes to it as well as to the
 page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
 panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
-the firmware's `secrets.h`). Brightness is the board's Up and Down buttons, nine steps from off, kept across restarts
+the firmware's `secrets.h`). **off** darkens it, and so does ending a conversation: "Hey TARS... thanks" (or "that's all")
+after a picture puts the panel out, in the background, while TARS says its goodbye.
+
+Every picture is kept in `display/history`: a PNG each, and `history.jsonl` with what was asked, the prompt sent for
+it, who painted it and when. The display's status lists them, newest first, so "show me the fox again" (**show**)
+puts the one asked for back on the panel without painting it again or paying for it; without the panel it goes to the
+chat instead. Brightness is the board's Up and Down buttons, nine steps from off, kept across restarts
 and capped so one USB-C supply runs it all.
 
 Putting it together:
