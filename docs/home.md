@@ -283,6 +283,65 @@ asked, on the page and in the chat, never said aloud. A camera that Home Assista
 picture, costs a sentence, like any other device. Getting the camera itself into Home Assistant is Home Assistant's
 job (an integration for its make); TARS only shows what Home Assistant already has.
 
+### A display
+
+A `[[home.devices]]` with `kind = "display"` is a 64x64 RGB LED panel (HUB75) for TARS to draw on (`display.py`).
+**draw** takes what to draw in the asker's own few words ("draw a fox in the snow"), and a picture of how the panel
+shows it goes to their [TARS page](webui.md) and Telegram chat, like a camera's snapshot. TARS says "One moment."
+first; once the month's cap is reached it draws nothing. Each picture is counted in [usage](usage.md).
+
+Who paints (`service`):
+
+- **Retro Diffusion** (`retrodiffusion`, the default when `.env` has `RETRO_DIFFUSION_API_KEY`): a pixel-art model
+  that draws on a true 64x64 grid, so its art goes to the panel pixel for pixel. Its own prompt writer turns the few
+  words into a full scene, and that's left on: it's most of why the pictures are good. `style` picks its model and
+  style, by default `rd_core__default` (RD Core, $0.10 a picture, about 10 seconds).
+- **OpenAI's image model** (`openai`, the fallback with only the OpenAI key): `model`, by default
+  `gpt-image-2.6-sunburst`, at `quality` medium, about 20 seconds and a few cents (not priced in `prices.toml` yet). It
+  paints a 1024x1024 picture, prompted for retro pixel art in a limited palette on an exact 64x64 grid with features
+  at least 2 cells thick; colours and mood come from what was asked.
+
+OpenAI's art has to be read onto the panel. Asking for "64x64" doesn't get 64 cells, and the grid it draws drifts a
+pixel here and there, so the grid is found, not assumed: the cell counts whose lines sit on the most colour edges are
+tried, each line moved to the strongest edge near it, and the grid whose flat cells rebuild the image best is read, a
+colour per cell. The asked-for 64x64 wins when it's nearly as good: a model paints a few details (an eye's glint) on
+half cells, which a finer grid explains a little better, but shrinking that back to 64 averages them away. Coarser art
+is scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
+Art that's 64x64 already (Retro Diffusion's) is taken as it is, and anything see-through is an LED that's off.
+
+Either way, dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the
+panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The last
+frame is kept in `display/last.png`.
+
+The panel itself, with `host` set to its address: an Adafruit MatrixPortal S3 plugged onto the back of a 64x64 HUB75
+panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each picture goes to it as well as to the
+page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
+panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
+the firmware's `secrets.h`). **off** darkens it, and so does ending a conversation: "Hey TARS... thanks" (or "that's all")
+after a picture puts the panel out, in the background, while TARS says its goodbye.
+
+Every picture is kept in `display/history`: a PNG each, and `history.jsonl` with what was asked, the prompt sent for
+it, who painted it and when. The display's status lists them, newest first, so "show me the fox again" (**show**)
+puts the one asked for back on the panel without painting it again or paying for it; without the panel it goes to the
+chat instead. Brightness is the board's Up and Down buttons, nine steps from off, capped so one USB-C
+supply runs it all. The last lit step is kept across restarts; off is for now, and the next picture lights it again.
+
+Putting it together:
+
+- **The E jumper.** A 64x64 panel needs the fifth address line: on the back of the MatrixPortal, bridge the middle
+  pad of the "8 / 16" jumper to 8 with a blob of solder (16 for panels that take E on pin 16; the panel's datasheet
+  says).
+- **Flash it first, on its own**, by USB from a computer: copy `src/secrets.example.h` to `src/secrets.h` and fill it
+  in, then `pio run -e usb -t upload` in `firmware/led-panel`. Later updates go over Wi-Fi (`pio run -e ota -t
+  upload`). Off the panel, a computer's USB port isn't asked for the panel's current.
+- **The board hangs past the panel's edge.** It plugs onto the panel's input connector (the one the arrows point away
+  from) with its body sticking out beyond the panel, Up and Down buttons at the edge. Lying over the panel instead
+  turns it round: every pin lands on the wrong signal, and the panel stays dark.
+- **Power.** One of the panel lead's 4-pin plugs into the panel's power socket; its red fork under the board's 5V
+  screw, black under GND. Then a USB-C charger that gives 5 V at 3 A, into the board. The panel starts dark,
+  after a power cut too. Hold Up while plugging it in for a test card instead (colour bars, ramps, a white frame) and
+  a dot bottom right that turns green once it's on Wi-Fi.
+
 ### House commands on the Pi
 
 With `[home] commands_on_pi`, the plainest requests skip the model: "lock the front door", "turn off the boiler",
@@ -774,7 +833,9 @@ and as screenshots, while it works. A plugin may reach out too, and says so: `ex
 IMDb. A camera's snapshot or live link goes to the person who asked: the snapshot to their TARS page (kept on the
 machine) and their Telegram chat (to Telegram, like any file it sends), and the live link is to Home Assistant on the
 home network by a name their phone can reach (its Tailscale name if it has one), signed so it opens without the token
-and expires on its own. The models never see the picture.
+and expires on its own. The models never see the picture. A display's drawing sends what was asked for, in the
+asker's words, to its image model (Retro Diffusion's, or OpenAI's); the picture goes back only to the person who
+asked.
 
 A [house command on the Pi](#house-commands-on-the-pi) goes to no model when it's said: its words join the
 conversation the models get with the next request that goes to them. Its audio still goes to the cloud's speech to

@@ -34,6 +34,7 @@ from . import hangup
 from .events import person_key
 
 LLM, STT, TTS = "llm", "stt", "tts"
+IMAGE = "image"  # a picture made by a service priced per image (a display's, display.py): `output` is how many
 VOICE, TELEGRAM, WEB, ERRAND, SKILL, BACKGROUND = "voice", "telegram", "web", "errand", "skill", "background"
 PRICES = Path(__file__).with_name("prices.toml")
 LOCAL_SERVICE = "Local model"
@@ -99,6 +100,12 @@ def llm(
                    searches=searches, reported=reported)  # fmt: skip
 
 
+def image(service: str, model: str, images: int = 1) -> None:
+    """Pictures from a service priced per image (prices.toml [images]), counted in `output`."""
+    if _meter:
+        _meter.add(IMAGE, service, model, output=images)
+
+
 def stt(service: str, model: str, seconds: float, reported: bool = True) -> None:
     """Speech written down: `seconds` of audio."""
     if _meter:
@@ -162,6 +169,7 @@ class Prices:
     search: float = 0.0
     speech: dict[str, float] = field(default_factory=dict)
     voices: dict[str, float] = field(default_factory=dict)
+    images: dict[str, float] = field(default_factory=dict)  # per picture, by model
     checked: str = "?"
 
     def of(self, row: dict) -> float | None:
@@ -177,6 +185,9 @@ class Prices:
             cached = row["cached"] * p.get("cache_read", p.get("input", 0.0))
             tokens = fresh * p.get("input", 0.0) + cached + row["output"] * p.get("output", 0.0)
             return tokens / 1e6 + row["searches"] * self.search
+        if row["kind"] == IMAGE:
+            each = self.images.get(row["model"])
+            return None if each is None else row["output"] * each
         if row["kind"] == STT:
             per_minute = self.speech.get(row["model"])
             return None if per_minute is None else row["seconds"] / 60 * per_minute
@@ -191,6 +202,7 @@ def load_prices(path: Path = PRICES) -> Prices:
         search=float(data.get("searches", {}).get("each", 0.0)),
         speech={m: float(p["per_minute"]) for m, p in data.get("speech", {}).items()},
         voices={v: float(p["per_million_characters"]) for v, p in data.get("voices", {}).items()},
+        images={m: float(p["each"]) for m, p in data.get("images", {}).items()},
         checked=data.get("checked", "?"),
     )
 
@@ -212,7 +224,7 @@ class Line:
 
     name: str
     calls: int = 0
-    used: dict[str, float] = field(default_factory=lambda: dict.fromkeys(COLUMNS, 0))
+    used: dict[str, float] = field(default_factory=lambda: dict.fromkeys((*COLUMNS, "images"), 0))
     cost: float = 0.0
     unpriced: int = 0  # calls with no price: their cost isn't in `cost`
     unreported: int = 0  # calls the provider said nothing about
@@ -245,7 +257,7 @@ def month(store, month_name: str | None = None, prices: Prices | None = None, no
         ):
             line.calls += 1
             for column in COLUMNS:
-                line.used[column] += row[column]
+                line.used["images" if row["kind"] == IMAGE and column == "output" else column] += row[column]
             line.cost += cost or 0.0
             line.unpriced += cost is None
             line.unreported += not row["reported"]
@@ -285,6 +297,8 @@ def _used(line: Line) -> str:
         parts.append(f"{u['input'] / 1000:,.0f}k in, {u['output'] / 1000:,.0f}k out")
     if u["searches"]:
         parts.append(f"{u['searches']:.0f} searches")
+    if u["images"]:
+        parts.append(f"{u['images']:.0f} pictures")
     if u["seconds"]:
         parts.append(f"{u['seconds'] / 60:,.1f} min heard")
     if u["characters"]:

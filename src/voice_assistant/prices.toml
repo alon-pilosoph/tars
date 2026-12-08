@@ -68,3 +68,7 @@ per_million_characters = 45.0
 [voices."sonic"]
 per_million_characters = 49.0
 
+# A display's pictures (display.py), priced per picture. Retro Diffusion's own price list (its API guide), 2026-12-03:
+# RD Core is $0.10 an image at any size, which its free check_cost dry run confirmed at 64x64.
+[images."rd_core"]
+each = 0.10

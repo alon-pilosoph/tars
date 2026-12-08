@@ -40,7 +40,8 @@ SECRET = re.compile(r"[A-Z][A-Z0-9_]*")
 # TARS's own keys in .env: granting one gives a plugin TARS's own accounts, so --check warns.
 TARS_KEYS = frozenset(
     {"OPENAI_API_KEY", "DEEPGRAM_API_KEY", "CARTESIA_API_KEY", "GROQ_API_KEY", "CEREBRAS_API_KEY",
-     "TELEGRAM_BOT_TOKEN", "HOME_ASSISTANT_TOKEN", "HA_CONFIG_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
+     "TELEGRAM_BOT_TOKEN", "HOME_ASSISTANT_TOKEN", "HA_CONFIG_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+     "RETRO_DIFFUSION_API_KEY"}
 )  # fmt: skip
 SERVICE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 # Besides what ha_tool.Doors finds: what else opens the house, only with "unlock" granted.

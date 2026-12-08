@@ -41,8 +41,9 @@ LOCK, UNLOCK, OPEN, CLOSE = "lock", "unlock", "open", "close"
 PLAY, DO = "play", "do"
 HISTORY = "history"
 SHOW, WATCH = "show", "watch"
+DRAW = "draw"  # a display: paint something on its panel (display.py)
 # The actions every device kind together can take, in the order the tool lists them; a plugin may add its own.
-ACTIONS = (STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH)
+ACTIONS = (STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH, DRAW)
 # The actions that only read: they go through at once, change nothing, and are fine after a web search.
 READS = (STATUS, HISTORY)
 # The settings an action may take, as the tool's arguments; each device uses the ones it needs.
@@ -356,7 +357,7 @@ def home_tool(devices: dict[str, Device]) -> dict:
         "times": ("integer", "press: how many times; null: once."),
         "app": ("string", "open or play: the app, by name."),
         "title": ("string", 'play: the film or series, as "Ratatouille (2007)" or "Wednesday S1E3".'),
-        "goal": ("string", "do: what they asked for, in their own words."),
+        "goal": ("string", "do: what they asked, in their words; draw: what to draw; show: a picture drawn before."),
         "since": ("string", "history: from when, local time, as 2026-10-30T22:00 or 2026-10-01; null: a day ago."),
         "until": ("string", "history: until when, the same way; null: now."),
         "every": ("string", "history: hour, day, week or month; null: as fine as fits the span."),

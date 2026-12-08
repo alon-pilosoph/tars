@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .config import ANDROID_TV, CAMERA, SPOTIFY, HomeConfig
+from .config import ANDROID_TV, CAMERA, DISPLAY, SPOTIFY, HomeConfig
 from .home import TOKEN_KEY, Built, Check, Context, Device, HomeTools, Request
 
 if TYPE_CHECKING:
@@ -248,6 +248,10 @@ def build(cfg: HomeConfig, context: Context, extra: dict[str, Device] | None = N
                     why = f"no {TOKEN_KEY} in .env" if cfg.url else "[home] url isn't set"
                     raise ValueError(f"it goes through Home Assistant, and {why}")
                 device = hass.camera_device(name, d, context.hass)
+            elif kind == DISPLAY:
+                from . import display
+
+                device = display.make(name, d, context)
             elif kind == SPOTIFY:
                 from . import spotify
 

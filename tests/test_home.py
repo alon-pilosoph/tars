@@ -520,7 +520,7 @@ kind = "my_house.ac"
         "refresh must be a list of up to 5 steps",
         'address can only be "openstreetmap"',
         "(androidtv) needs address",
-        "kind must be androidtv, camera, spotify or a plugin's",
+        "kind must be androidtv, camera, display, spotify or a plugin's",
         "'everything' is the name for every device at once",
     ]:
         assert says in message, says

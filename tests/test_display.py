@@ -1,0 +1,404 @@
+"""The display: "draw" has an image model paint pixel art, puts it on the panel's 64x64 grid (Retro Diffusion's is
+64x64 already; OpenAI's is read, the grid found, not assumed: a model's drifts), and sends a picture of the panel to
+whoever asked. Against pretend image models; nothing here calls Retro Diffusion or OpenAI."""
+
+import base64
+import io
+import json
+from types import SimpleNamespace
+
+import httpx
+import numpy as np
+import pytest
+from PIL import Image
+
+from voice_assistant import display, usage
+from voice_assistant.config import HomeConfig, _home_problems
+from voice_assistant.conversations import FILE, SentItem
+from voice_assistant.display import FRAME_FILE, SIZE, Display, OpenAIImages, Panel, RetroDiffusion, fit, preview
+from voice_assistant.home import HomeError, Request, home_tool
+
+RNG = np.random.default_rng(7)
+ART = RNG.choice(np.array([[230, 40, 40], [40, 200, 90], [30, 60, 220], [250, 220, 60], [0, 0, 0]], np.uint8), (64, 64))
+
+
+def drawn(art: np.ndarray, px: int = 1024, drift: int = 0) -> bytes:
+    """`art` painted as a model paints it: one flat square per cell on a `px` image, each line off by up to `drift`."""
+    n = art.shape[0]
+    lines = np.rint(np.arange(n + 1) * px / n).astype(int)
+    if drift:
+        lines[1:-1] += RNG.integers(-drift, drift + 1, n - 1)
+    out = np.zeros((px, px, 3), np.uint8)
+    for j in range(n):
+        for i in range(n):
+            out[lines[j] : lines[j + 1], lines[i] : lines[i + 1]] = art[j, i]
+    buf = io.BytesIO()
+    Image.fromarray(out).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_pixel_art_on_an_exact_grid_comes_back_cell_for_cell():
+    assert (fit(drawn(ART)) == ART).all()
+
+
+def test_a_drifting_grid_is_still_read_cell_for_cell():
+    assert (fit(drawn(ART, drift=3)) == ART).all()
+
+
+def test_art_on_64_with_a_few_half_cell_details_is_read_on_64():
+    """A model paints a few details (an eye's glint) on half cells: a finer grid explains those a little better, but
+    shrunk back to 64 it averages them into muddy cells, so the asked-for 64 is read when it's nearly as good."""
+    art = np.kron(ART, np.ones((2, 2, 1), np.uint8))
+    rng = np.random.default_rng(3)
+    art[rng.integers(0, 128, 100), rng.integers(0, 128, 100)] = (255, 255, 255)
+    picture = np.asarray(Image.open(io.BytesIO(drawn(art))).convert("RGB"))
+    cells, score = display._grid(picture)
+    assert cells.shape[:2] == (SIZE, SIZE) and score > 0.95
+
+
+def test_coarser_art_is_scaled_up_whole():
+    small = ART[:32, :32]
+    frame = fit(drawn(small))
+    assert frame.shape == (SIZE, SIZE, 3)
+    assert (frame[::2, ::2] == small).all() and (frame[1::2, 1::2] == small).all()
+
+
+def test_dark_colours_are_lifted_so_the_panel_lights_them():
+    art = ART.copy()
+    art[0, 0] = (20, 5, 5)  # dim red: below what the panel shows
+    art[0, 1] = (3, 3, 3)  # near-black: off
+    frame = fit(drawn(art))
+    assert frame[0, 0].max() >= display.FLOOR and frame[0, 0, 0] > frame[0, 0, 1]
+    assert (frame[0, 1] == 0).all()
+
+
+def test_a_picture_with_no_grid_is_shrunk_to_the_panel():
+    x = np.linspace(0, 255, 900)
+    smooth = np.stack(np.broadcast_arrays(x[None, :], x[:, None], 128 + 0 * x[None, :]), axis=2).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(smooth).save(buf, "PNG")
+    assert fit(buf.getvalue()).shape == (SIZE, SIZE, 3)
+
+
+def test_the_preview_is_a_png_of_round_leds():
+    im = Image.open(io.BytesIO(preview(ART)))
+    assert im.format == "PNG" and im.size == (SIZE * 10, SIZE * 10)
+
+
+class Images:
+    """A pretend image model: gives `picture`, or raises `error`; keeps what it was asked."""
+
+    def __init__(self, picture: bytes | None = None, error: Exception | None = None):
+        self.picture, self.error, self.asked = picture, error, []
+        self.images = self
+
+    def generate(self, **kwargs):
+        self.asked.append(kwargs)
+        if self.error:
+            raise self.error
+        data = [SimpleNamespace(b64_json=base64.b64encode(self.picture).decode())] if self.picture else []
+        return SimpleNamespace(data=data, usage=SimpleNamespace(input_tokens=60, output_tokens=1056))
+
+
+class Collected:
+    def __init__(self):
+        self.items: list[SentItem] = []
+        self.request = Request(emit=self.items.append)
+
+
+def test_draw_sends_the_panel_picture_and_keeps_the_frame(tmp_path):
+    model, turn = Images(drawn(ART)), Collected()
+    d = Display("display", OpenAIImages(model), tmp_path)
+    answer = d.call("draw", {"goal": "a red fox"}, turn.request)
+    assert answer.startswith("sent: a picture of a red fox")
+    (item,) = turn.items
+    assert item.kind == FILE and item.mime == "image/png" and item.file_name == "panel-a-red-fox.png"
+    assert Image.open(io.BytesIO(item.file_bytes)).size == (640, 640)
+    kept = np.asarray(Image.open(tmp_path / FRAME_FILE))
+    assert (kept == ART).all()
+    (asked,) = model.asked
+    assert "a red fox" in asked["prompt"] and asked["model"] == display.MODEL and asked["size"] == "1024x1024"
+    assert "has a picture ready" in d.status()
+
+
+def test_draw_needs_something_to_draw(tmp_path):
+    with pytest.raises(HomeError, match="say what to draw"):
+        Display("display", OpenAIImages(Images(drawn(ART))), tmp_path).call("draw", {"goal": " "}, Collected().request)
+
+
+def test_draw_needs_somewhere_to_send_it(tmp_path):
+    with pytest.raises(HomeError, match="nowhere to send"):
+        Display("display", OpenAIImages(Images(drawn(ART))), tmp_path).call("draw", {"goal": "a cat"}, Request())
+
+
+def test_a_failed_image_call_is_said_as_an_error(tmp_path):
+    from openai import APIConnectionError
+
+    model = Images(error=APIConnectionError(request=None))
+    with pytest.raises(HomeError, match="didn't draw it"):
+        Display("display", OpenAIImages(model), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+
+
+def test_no_picture_once_the_months_cap_is_reached(tmp_path, monkeypatch):
+    monkeypatch.setattr(usage, "capped", lambda: True)
+    model = Images(drawn(ART))
+    with pytest.raises(HomeError, match="spending cap"):
+        Display("display", OpenAIImages(model), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+    assert model.asked == []
+
+
+def test_the_image_call_is_counted(tmp_path, monkeypatch):
+    counted = []
+    monkeypatch.setattr(usage, "llm", lambda *a, **k: counted.append((a, k)))
+    Display("display", OpenAIImages(Images(drawn(ART))), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+    ((args, kwargs),) = counted
+    assert args == ("openai", display.MODEL) and kwargs["output"] == 1056 and kwargs["reported"]
+
+
+def test_the_home_tool_offers_draw_with_a_goal(tmp_path):
+    spec = home_tool({"display": Display("display", OpenAIImages(Images()), tmp_path)})
+    assert "draw" in spec["parameters"]["properties"]["action"]["enum"]
+    assert "draw" in spec["parameters"]["properties"]["goal"]["description"]
+
+
+def problems(device: dict) -> list[str]:
+    return _home_problems(HomeConfig(devices=[device]))
+
+
+def test_a_good_display_passes():
+    assert problems({"name": "display", "kind": "display", "quality": "high"}) == []
+
+
+def test_a_display_has_only_its_settings():
+    assert any("(display) has no setting colour" in p for p in problems({"name": "d", "kind": "display", "colour": 1}))
+    assert any("quality is the image model's" in p for p in problems({"name": "d", "kind": "display", "quality": ""}))
+
+
+def png_of(a: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_art_already_64x64_is_taken_pixel_for_pixel():
+    """Not read for a grid: a grid search on 64 pixels finds a coarser one and halves the art."""
+    assert (fit(png_of(ART)) == ART).all()
+
+
+def test_see_through_is_an_led_that_is_off():
+    rgba = np.dstack([ART, np.full((64, 64), 255, np.uint8)])
+    rgba[:8, :8, 3] = 0
+    frame = fit(png_of(rgba))
+    assert (frame[:8, :8] == 0).all() and (frame[8:, 8:] == ART[8:, 8:]).all()
+
+
+def retro(statuses: list[dict], seen: list | None = None) -> RetroDiffusion:
+    """Retro Diffusion that accepts the task, then answers each poll with the next of `statuses`."""
+    polls = iter(statuses)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"status": "accepted", "task_id": "t1"})
+        return httpx.Response(200, json=next(polls))
+
+    return RetroDiffusion(
+        "rdpk-test", client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None
+    )
+
+
+DONE = {"status": "succeeded", "result": {"model": "rd_core", "balance_cost": 0.1,
+                                          "base64_images": [base64.b64encode(png_of(ART)).decode()]}}  # fmt: skip
+
+
+def test_retro_diffusion_paints_on_64_with_its_prompt_expansion_on(tmp_path, monkeypatch):
+    seen, counted = [], []
+    monkeypatch.setattr(usage, "image", lambda *a, **k: counted.append(a))
+    painter = retro([{"status": "running"}, DONE], seen)
+    turn = Collected()
+    answer = Display("display", painter, tmp_path).call("draw", {"goal": "a fox in the snow"}, turn.request)
+    assert answer.startswith("sent: a picture of a fox in the snow")
+    assert (np.asarray(Image.open(tmp_path / FRAME_FILE)) == ART).all()
+    body = json.loads(seen[0].content)
+    assert body == {"prompt": "a fox in the snow", "prompt_style": "rd_core__default", "width": 64, "height": 64,
+                    "num_images": 1}  # fmt: skip
+    assert seen[0].headers["X-RD-Token"] == "rdpk-test" and seen[0].headers["Idempotency-Key"]
+    assert [r.url.path for r in seen[1:]] == ["/v2/inferences/tasks/t1"] * 2
+    assert counted == [("retrodiffusion", "rd_core")]
+
+
+def test_a_failed_retro_diffusion_task_is_said_as_an_error(tmp_path):
+    failed = {"status": "failed", "error": {"code": "provider_busy", "message": "busy, try again"}}
+    with pytest.raises(HomeError, match="busy, try again"):
+        Display("display", retro([failed]), tmp_path).call("draw", {"goal": "a cat"}, Collected().request)
+
+
+def test_a_retro_diffusion_picture_is_priced_per_picture():
+    prices = usage.load_prices()
+    row = {"kind": usage.IMAGE, "model": "rd_core", "output": 2}
+    assert prices.of(row) == pytest.approx(0.20)
+    assert prices.of(row | {"model": "rd_someday"}) is None
+
+
+def test_who_paints_is_one_of_the_two():
+    assert problems({"name": "d", "kind": "display", "service": "retrodiffusion", "style": "rd_core__painterly"}) == []
+    assert any("service is" in p for p in problems({"name": "d", "kind": "display", "service": "midjourney"}))
+
+
+class FakePanel:
+    """The firmware's side of the talk, on a socket pair: hello, key check, one frame."""
+
+    def __init__(self, key: str = "panel-key", answer: bytes = b"shown"):
+        import socket
+        import threading
+
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.key, self.answer, self.got = key.encode(), answer, None
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        import hashlib
+        import hmac
+
+        conn, _ = self.server.accept()
+        with conn, conn.makefile("rwb") as f:
+            f.write(b"tars-panel 1 abc123\n")
+            f.flush()
+            said = f.readline().strip()
+            if said != b"auth " + hmac.new(self.key, b"abc123", hashlib.sha256).hexdigest().encode():
+                f.write(b"failed auth\n")
+                f.flush()
+                return
+            f.write(b"ok\n")
+            f.flush()
+            assert f.readline().strip() == b"frame"
+            self.got = f.read(64 * 64 * 3)
+            f.write(self.answer + b"\n")
+            f.flush()
+
+
+def test_draw_puts_the_frame_on_the_panel(tmp_path):
+    fake = FakePanel()
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, Panel("127.0.0.1", "panel-key", fake.port))
+    turn = Collected()
+    answer = d.call("draw", {"goal": "a red fox"}, turn.request)
+    assert answer.startswith("done: the panel shows a red fox")
+    assert np.frombuffer(fake.got, np.uint8).reshape(64, 64, 3).tolist() == ART.tolist()
+    assert len(turn.items) == 1  # and the picture still goes to the page and chat
+    assert "127.0.0.1" in d.status()
+
+
+def test_a_wrong_key_is_said_and_the_picture_still_sent(tmp_path):
+    fake = FakePanel(key="the-panels-own")
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, Panel("127.0.0.1", "another", fake.port))
+    turn = Collected()
+    answer = d.call("draw", {"goal": "a cat"}, turn.request)
+    assert answer.startswith("not confirmed: the panel didn't show it") and "DISPLAY_PANEL_KEY" in answer
+    assert len(turn.items) == 1
+
+
+def test_a_panel_that_is_off_is_said(tmp_path):
+    import socket
+
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]  # closed again before the call: nothing listens there
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, Panel("127.0.0.1", "k", port, timeout=1))
+    answer = d.call("draw", {"goal": "a cat"}, Collected().request)
+    assert answer.startswith("not confirmed: the panel didn't show it (the panel at 127.0.0.1 didn't answer")
+
+
+def test_a_display_host_is_an_address():
+    assert problems({"name": "d", "kind": "display", "host": "tars-panel.local"}) == []
+    assert any("host is the panel's address" in p for p in problems({"name": "d", "kind": "display", "host": ""}))
+
+
+class SeenPanel:
+    """A panel that keeps what it's shown, and can be off."""
+
+    def __init__(self, off: bool = False):
+        self.host, self.off, self.frames, self.cleared = "panel.test", off, [], 0
+
+    def show(self, frame):
+        if self.off:
+            raise HomeError("the panel at panel.test didn't answer (refused)")
+        self.frames.append(np.asarray(frame).copy())
+
+    def clear(self):
+        if self.off:
+            raise HomeError("the panel at panel.test didn't answer (refused)")
+        self.cleared += 1
+
+
+def other_art() -> np.ndarray:
+    return ART[::-1].copy()
+
+
+def test_every_picture_is_kept_with_what_was_asked_and_the_prompt(tmp_path):
+    painted = iter([drawn(ART), drawn(other_art())])
+    model = Images()
+    model.generate = lambda **kw: SimpleNamespace(
+        data=[SimpleNamespace(b64_json=base64.b64encode(next(painted)).decode())], usage=None
+    )
+    d = Display("display", OpenAIImages(model), tmp_path, SeenPanel())
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    d.call("draw", {"goal": "a blue whale"}, Collected().request)
+    first, _ = d.history()[::-1]
+    assert first["goal"] == "a red fox" and "a red fox" in first["prompt"] and "64x64" in first["prompt"]
+    assert first["painter"] == f"OpenAI, {display.MODEL}" and first["when"]
+    kept = np.asarray(Image.open(tmp_path / display.HISTORY_DIR / first["file"]))
+    assert (kept == ART).all()
+    assert "drawn before, newest first: a blue whale" in d.status() and "a red fox" in d.status()
+
+
+def test_a_picture_drawn_before_comes_back_without_painting(tmp_path):
+    model, panel = Images(drawn(ART)), SeenPanel()
+    d = Display("display", OpenAIImages(model), tmp_path, panel)
+    d.call("draw", {"goal": "a red fox in the snow"}, Collected().request)
+    turn = Collected()
+    answer = d.call("show", {"goal": "the fox"}, turn.request)
+    assert answer.startswith("done: the panel shows a red fox in the snow again")
+    assert len(model.asked) == 1  # painted once
+    assert len(panel.frames) == 2 and (panel.frames[1] == ART).all()
+    assert turn.items == []  # on the panel: nothing more to the chat
+
+
+def test_show_again_without_the_panel_sends_it_to_the_chat(tmp_path):
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    d.panel.off = True
+    turn = Collected()
+    answer = d.call("show", {"goal": "a red fox"}, turn.request)
+    assert answer.startswith("not confirmed: the panel didn't show it") and len(turn.items) == 1
+
+
+def test_show_again_says_what_there_is_when_nothing_matches(tmp_path):
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    with pytest.raises(HomeError, match="nothing's been drawn"):
+        d.call("show", {"goal": "the fox"}, Collected().request)
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    with pytest.raises(HomeError, match="drawn before: a red fox"):
+        d.call("show", {"goal": "a castle"}, Collected().request)
+
+
+def test_off_darkens_the_panel(tmp_path):
+    panel = SeenPanel()
+    d = Display("display", OpenAIImages(Images()), tmp_path, panel)
+    assert d.call("off", {}, Collected().request) == "done: the display is dark"
+    assert panel.cleared == 1
+
+
+def test_lights_out_darkens_every_panel_quietly(tmp_path):
+    import time
+
+    on, off = SeenPanel(), SeenPanel(off=True)
+    home = SimpleNamespace(devices={"a": Display("a", OpenAIImages(Images()), tmp_path, on),
+                                    "b": Display("b", OpenAIImages(Images()), tmp_path, off),
+                                    "c": Display("c", OpenAIImages(Images()), tmp_path)})  # fmt: skip
+    display.lights_out(home)()
+    deadline = time.monotonic() + 2
+    while on.cleared == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert on.cleared == 1  # and the one that's off didn't raise
+    assert display.lights_out(None) is None

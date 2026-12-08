@@ -399,6 +399,16 @@ pause_tvs = false
 # kind = "camera"                                   # a Home Assistant camera: "show" sends a snapshot, "watch" a
 # entity = "camera.nursery"                         #   live link, both to the TARS page and chat
 # watch_seconds = 600                               # optional: how long the live link stays good for (30-3600)
+#
+# [[home.devices]]
+# name = "display"
+# kind = "display"                                  # a 64x64 LED panel: "draw" paints pixel art, shows it on the
+#                                                   #   panel and sends a picture of it to the TARS page and chat
+# service = "retrodiffusion"                        # optional: who paints, retrodiffusion (the default with
+#                                                   #   RETRO_DIFFUSION_API_KEY in .env) or openai
+# style = "rd_core__default"                        # optional: Retro Diffusion's model and style
+# host = "tars-panel.local"                         # optional: the panel itself (firmware/led-panel), shown each
+#                                                   #   picture; its key is DISPLAY_PANEL_KEY in .env
 
 [presence]
 # Who's home (docs/presence.md): whose phone the home network's routers see, asked every every_s seconds by the
