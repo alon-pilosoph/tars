@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from voice_assistant.config import PresenceConfig, _presence_problems, load_config
-from voice_assistant.doors import LEARN_WINDOW_S, TELL_AFTER_S, DoorEvent, DoorLog, Doors, Link, parse
+from voice_assistant.doors import LEARN_WINDOW_S, SENSOR_QUIET_S, TELL_AFTER_S, DoorEvent, DoorLog, Doors, Link, parse
 from voice_assistant.presence import Board, People, RouterStatus, State, Tracker, Watcher, make_presence
 
 NOW = 1_800_000_000.0
@@ -695,3 +695,42 @@ def test_two_doors_cant_have_the_same_sensor():
     doors[1]["sensor"] = sensor
     problems = _presence_problems(PresenceConfig(doors=doors))
     assert "[[presence.doors]] #2: the front door already has the sensor binary_sensor.front_door" in problems
+
+
+def test_a_door_sensor_silent_after_the_lock_lets_someone_in_is_told_once_and_again_when_its_back(log, capsys):
+    clock, told = Clock(), []
+    doors = Doors(DoorLog(log.store, PEOPLE), Hurried(), told.append, clock=clock)
+    doors.sensors = {"front door"}
+    doors.heard(event("1,0,111,0,1"))  # Alon's Auto Unlock, and the sensor's Bluetooth isn't listening
+    clock.t += SENSOR_QUIET_S - 1
+    doors.check_sensors()
+    assert told == []  # still on the stairs, maybe
+    clock.t += 1
+    doors.check_sensors()
+    assert len(told) == 1 and "front door's sensor said nothing when Alon opened it" in told[0]
+    assert "restart Bluetooth" in told[0]
+    out = capsys.readouterr().out
+    assert "(doors: the front door's sensor said nothing since Alon was let in, 5 minutes ago)" in out
+    doors.heard(event("1,0,111,0,1", at=clock.t))  # the next homecoming, still unheard: not told twice
+    clock.t += SENSOR_QUIET_S
+    doors.check_sensors()
+    assert len(told) == 1
+    doors.sensed("front door", True)  # Bluetooth back
+    doors.sensed("front door", False)
+    assert len(told) == 2 and "I can hear the front door's sensor again" in told[1]
+    doors.sensed("front door", True)
+    assert len(told) == 2
+
+
+def test_a_sensor_that_hears_the_door_or_a_door_without_one_or_an_opening_from_inside_tells_nobody(log):
+    clock, told = Clock(), []
+    doors = Doors(DoorLog(log.store, PEOPLE), Hurried(), told.append, clock=clock)
+    doors.sensors = {"front door"}
+    doors.heard(event("1,0,111,0,1"))
+    doors.sensed("front door", True)
+    doors.sensed("front door", False)
+    doors.heard(event("1,0,111,0,1", door="back door"))  # no sensor on it
+    doors.heard(event("1,0,111,0,0"))  # the app: from anywhere, nobody need come through
+    clock.t += 2 * SENSOR_QUIET_S
+    doors.check_sensors()
+    assert told == []

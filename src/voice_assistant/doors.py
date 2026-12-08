@@ -20,6 +20,10 @@ are asked at once, and every few seconds for a while (Watcher.hurry), and the do
 in (decided as it shuts, as the lock's event can come after the sensor's), and not just after someone came in by it,
 is someone inside using it: a phone there as it opened that drops off then has left by it (presence.Tracker).
 
+A sensor that says nothing while its door lets someone in from outside (SENSOR_QUIET_S after) has gone quiet: most
+often the Bluetooth it's heard over has stopped listening. Nobody can come in by that door then, so nobody is
+welcomed: the maintainers are told, once, and again when it's heard from.
+
 Whether TARS can hear the locks is watched too (Link): the broker not answering, refusing TARS, or lost, is logged
 when it starts, and the maintainers are told once it's lasted TELL_AFTER_S, and again when it's back.
 """
@@ -57,6 +61,8 @@ LET_IN_S = 2 * 60.0
 # The door opened again this soon after someone came in by it is them still coming in (it bounced off the frame, the
 # shopping from the car), never someone inside leaving: someone who does leave then waits away_after_min.
 REOPEN_S = 60.0
+# The lock let someone in from outside this long ago and the door's sensor has said nothing since: it's gone quiet.
+SENSOR_QUIET_S = 5 * 60.0
 CAME_IN = 100  # door_events.action for someone the lock let in coming in, the sensor saying the door shut behind them
 PROBE = "tars-check"  # --check's: a topic beside a lock's own, which TARS may write only on a broker without an ACL
 
@@ -190,6 +196,9 @@ class Doors:
         self._let_in: dict[str, list[tuple[str, float]]] = {}  # door: (person, when) its lock let them in from outside
         self._opened: dict[str, float] = {}  # door: when its sensor said it opened, while it's open
         self._came_in_at: dict[str, float] = {}  # door: when someone last came in by it
+        self.sensors: set[str] = set()  # the doors whose sensor TARS follows (wiring.follow_door_sensors)
+        self._unsensed: dict[str, tuple[str, float]] = {}  # door: (person, when) let in, its sensor silent since
+        self._sensor_told: set[str] = set()  # doors whose sensor the maintainers were told has gone quiet
         self._lock = threading.Lock()
 
     def heard(self, e: DoorEvent) -> None:
@@ -201,6 +210,8 @@ class Doors:
         if person and e.from_outside:
             with self._lock:
                 self._let_in.setdefault(e.door, []).append((person, e.at))
+                if e.door in self.sensors:
+                    self._unsensed.setdefault(e.door, (person, e.at))
             if self.watcher:
                 self.watcher.at_door(person, e.door)
 
@@ -212,6 +223,9 @@ class Doors:
         now, inside, came, opened = self._clock(), False, [], None
         print(f"(doors: the {door} {'opened' if is_open else 'shut'})")
         with self._lock:
+            self._unsensed.pop(door, None)
+            back = door in self._sensor_told
+            self._sensor_told.discard(door)
             let_in = [(p, at) for p, at in self._let_in.get(door, []) if now - at <= 2 * LET_IN_S]
             self._let_in[door] = let_in
             if is_open:
@@ -223,6 +237,9 @@ class Doors:
                     self._came_in_at[door] = now
                 else:
                     inside = opened - self._came_in_at.get(door, -REOPEN_S - 1) > REOPEN_S
+        if back:
+            print(f"(doors: the {door}'s sensor is heard again)")
+            self.tell(f"I can hear the {door}'s sensor again: people coming in by it are welcomed again.")
         if self.watcher:
             self.watcher.hurry(inside=inside, opened=opened if inside else None)
         if not came:
@@ -260,6 +277,28 @@ class Doors:
                     f"{name}'s phone coming home, twice."
                 )
 
+    def check_sensors(self) -> None:
+        """Tells the maintainers, once, about each door whose sensor said nothing for SENSOR_QUIET_S after its lock
+        let someone in from outside: their coming in, and whatever waits for it, was missed."""
+        now, quiet = self._clock(), []
+        with self._lock:
+            for door, (person, at) in list(self._unsensed.items()):
+                if now - at >= SENSOR_QUIET_S:
+                    del self._unsensed[door]
+                    if door not in self._sensor_told:
+                        self._sensor_told.add(door)
+                        quiet.append((door, person, at))
+        for door, person, at in quiet:
+            name, minutes = self.log.people.names[person], round((now - at) / 60)
+            print(f"(doors: the {door}'s sensor said nothing since {name} was let in, {minutes} minutes ago)")
+            self.tell(
+                f"The {door}'s sensor said nothing when {name} opened it from outside {minutes} minutes ago, so I "
+                "couldn't see them come in, and nobody was welcomed. It's heard by Home Assistant over Bluetooth: "
+                "if Home Assistant's Bluetooth integration says it can't start scanning, restart Bluetooth on the "
+                "machine it runs on (sudo systemctl restart bluetooth, then reload the integration). I'll say when "
+                "it's heard again."
+            )
+
     def start(self) -> Doors:
         def loop():
             while True:
@@ -268,6 +307,10 @@ class Doors:
                     self.settle()
                 except Exception as e:  # noqa: BLE001 - the next round tries again
                     print(f"(doors: couldn't compare the door with who came home: {e!r})")
+                try:
+                    self.check_sensors()
+                except Exception as e:  # noqa: BLE001 - the next round tries again
+                    print(f"(doors: couldn't tell the maintainers about a door's sensor: {e!r})")
                 try:
                     if self.link:
                         self.link.look()
