@@ -531,6 +531,15 @@ def test_the_box_is_slow_to_wake_and_open_but_not_to_press():
     assert device.slow("on", {}) and device.slow("open", {}) and not device.slow("press", {})
 
 
+def test_its_status_names_the_app_and_claims_nothing_about_what_it_cant_hear():
+    playing = MEDIA.replace("com.stremio.one", "com.netflix.ninja")
+    said = TvDevice("tv", Box(front="com.netflix.ninja", media=playing), None).status()
+    assert said == "tv: on, in Netflix; playing: Toy Story (Netflix)"
+    # An app with no media session (live TV) may well be playing: the status doesn't say it isn't.
+    assert TvDevice("tv", Box(front="com.netflix.ninja", media=""), None).status() == "tv: on, in Netflix"
+    assert TvDevice("tv", Box(front="com.example.other", media=""), None).status() == "tv: on, in com.example.other"
+
+
 def test_at_a_glance_the_app_in_front_by_name_and_what_it_plays():
     hbo = MEDIA.replace("com.stremio.one", "com.hbo.hbonow").replace("Stremio/Stremio", "HBO/HBO")
     assert TvDevice("tv", Box(front="com.hbo.hbonow", media=hbo), None).glance() == "on · HBO Max · playing Toy Story"

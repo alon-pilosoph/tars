@@ -215,7 +215,8 @@ readings kept elsewhere (a monitor's own files) can be added to them with Home A
 
 A `[[home.devices]]` with `kind = "androidtv"` and the box's `address` (a Fire TV Stick, a Chromecast with Google
 TV, a Shield) is worked over ADB on the home network (`androidtv.py`). ADB answers back: TARS knows whether the box
-is awake, which app is in front, what's playing (the app's media session), and the text on screen (the app's
+is awake, which app is in front (by its name when TARS knows it, "Netflix", so a small model does too), what's playing
+(the app's media session; some live TV apps have none, and then the status doesn't say), and the text on screen (the app's
 accessibility tree, the focused element marked), and it can take a screenshot. So its changes are checked like the
 lock's: "open Stremio" is done only when Stremio is in front, and still there three seconds later. An app that
 crashes a moment after it starts is stopped and opened again, up to three times. With HDMI-CEC, the box wakes and

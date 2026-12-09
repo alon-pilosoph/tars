@@ -234,7 +234,9 @@ RULES = (
 # heard by whoever is in the room, or read in the chat.
 ON_ITS_OWN = (
     "(Nobody said this: {why}, when the skill {name} runs by itself{whose}. Do what its instructions say now. "
-    "{where}{once} If the instructions say there's nothing to do now, reply with exactly {skip} and nothing else.)\n"
+    "If they depend on how something is now (what's on, who's home), look with your tools before you say anything; "
+    "never guess it. {where}{once} If there's nothing to do now, or they say to stay quiet, reply with exactly {skip} "
+    "and nothing else, not even why.)\n"
     "Instructions: {instructions}"
 )
 ALOUD_NOTE = "Whatever you reply is said aloud, unprompted, to whoever is in the room, and you'll hear their answer."

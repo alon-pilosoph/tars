@@ -196,6 +196,9 @@ class PretendBox:
     def app(self) -> str:
         return self.front if self.on else ""
 
+    def media(self) -> list[tuple[str, str, str]]:
+        return []
+
     def playing(self) -> str:
         return "nothing playing"
 
