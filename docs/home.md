@@ -325,8 +325,9 @@ and sparingly ("Welcome back" when someone comes in, "News time" when it offers 
 ("write Dinner's ready on the display"). Two or three words, so they read from across the room. `font` is one of nine
 pixel fonts, each named for its look (arcade, bold, gothic, clean...) and described to the model, which picks one
 and the colours (`colors`, one per line: #rrggbb or a name, and "warm amber" is taken as amber) to suit the moment; the words are wrapped, set in the font's biggest size that
-fits (some come in several, drawn apart or doubled) and centred (`display_text.py`). They go dark after `minutes` (one
-by default), unless something else went up since. The fonts are bitmaps of open-licensed pixel fonts
+fits (some come in several, drawn apart or doubled) and centred (`display_text.py`). They go dark after a
+minute, unless something else went up since; longer (`minutes`) only when the request says how long ("for ten minutes",
+"leave it up"), whatever the model picks. The fonts are bitmaps of open-licensed pixel fonts
 (`display_fonts.json`, made by `tools/display_fonts.py`; the credits are in ATTRIBUTION.md and the licences in
 `display_fonts.LICENSES.md`).
 

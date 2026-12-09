@@ -359,8 +359,8 @@ def home_tool(devices: dict[str, Device]) -> dict:
         "minutes": (
             "number",
             (
-                "on: for this long, where the device has a timer; write: how long the words stay; null: until turned "
-                "off, or a minute for words."
+                "on: for this long, where the device has a timer; write: how long the words stay, only if "
+                "they say; null: until turned off, or a minute for words."
             ),
         ),
         "temperature": ("number", "degrees Celsius; null: as it is."),
