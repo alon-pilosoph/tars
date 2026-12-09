@@ -529,7 +529,7 @@ def test_words_go_on_the_panel_in_the_font_and_colours_asked(tmp_path):
     panel = SeenPanel()
     d = Display("display", OpenAIImages(Images()), tmp_path, panel)
     answer = d.call("write", {"goal": "News time", "font": "sporty", "colors": "#ff0000, cyan"}, Collected().request)
-    assert answer.startswith("done: the panel shows 'News time' in sporty, for 10 minutes")
+    assert answer.startswith("done: the panel shows 'News time' in sporty, for 1 minute")
     (frame,) = panel.frames
     lit = {tuple(c) for c in frame.reshape(-1, 3) if c.any()}
     assert lit == {(255, 0, 0), (0, 255, 255)}  # a line each
