@@ -13,10 +13,10 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 
-from voice_assistant.androidtv import OPEN_WAIT_S, TV_RULES, AndroidTV, TvAgent, TvDevice, wait_for
+from voice_assistant.androidtv import LABELS, OPEN_WAIT_S, TV_RULES, AndroidTV, TvAgent, TvDevice, wait_for
 from voice_assistant.home import DO, OFF, ON, OPEN, PLAY, HomeError, Request
 
-from .channels import ASK_WHICH, RULES, Tuner, channel, only_news
+from .channels import ASK_WHICH, KAN, KESHET, RULES, Tuner, channel, only_news
 from .screen import ON as ON_STATE
 from .screen import Screen
 
@@ -96,9 +96,14 @@ class Catalog:
         return None
 
 
+APP_NAMES = {**LABELS, KESHET: "12+", KAN: "Kan"}
+
+
 class FireTv(TvDevice):
     """The household's Fire TV: the core Android TV device, with play going straight to Stremio, or to a live channel
     (channels.py)."""
+
+    labels = APP_NAMES
 
     def __init__(
         self,

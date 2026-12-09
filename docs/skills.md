@@ -37,7 +37,8 @@ the model, which carries them out with the tools it already has.
 - **At its time**, a skill runs as a turn of its own, with its instructions as the request and a note that nobody
   asked. Aloud, the voice's TARS says the reply after a chime and listens for an answer without the wake word (even
   while muted, when it asks something: unmuted just for the answer, a few seconds of it, then muted again). In a chat, the Telegram service posts it, and
-  the answer follows on in that chat. When there's nothing to do (the news is already on), it says nothing. A
+  the answer follows on in that chat. When there's nothing to do (the news is already on), it says nothing. It's told
+  to look first at anything its instructions depend on (what's on, who's home), never to guess it. A
   person's own skill runs as theirs: their feeds, and what they like. What its turn sets (a timer, a reminder) or
   sends (a note, a link) is done as for any turn, once its line is said or posted, where it's said or posted; a
   one-off done whose answer is handed on, to be told later, does it too. One skipped, one that didn't happen, or one

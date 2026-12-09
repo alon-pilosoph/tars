@@ -200,6 +200,12 @@ def test_its_own_turn_says_nobody_asked_whose_it_is_and_where_its_said():
     assert "runs by itself, for Alon." in mine and "posted in their chat" in mine
 
 
+def test_its_own_turn_is_told_to_look_before_it_speaks_and_to_stay_quiet_without_saying_why():
+    asked = on_its_own(NEWS, SUNDAY, SKIP)
+    assert "look with your tools before you say anything; never guess it" in asked
+    assert f"or they say to stay quiet, reply with exactly {SKIP} and nothing else, not even why.)" in asked
+
+
 def due(*skills):
     clock = Clock(lambda: list(skills), ALOUD)
     clock.look(SUNDAY)

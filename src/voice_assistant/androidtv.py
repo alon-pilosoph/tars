@@ -62,7 +62,8 @@ APPS = {
     "max": "com.wbd.stream",
     "hbo max": "com.hbo.hbonow",
 }
-# What a person reads for an app in front (/home); any other is its package.
+# What an app is called, for a person (/home) and in the status the model reads: a small model doesn't reliably know an
+# app by its package. Any other is its package.
 LABELS = {
     "com.stremio.one": "Stremio",
     "com.netflix.ninja": "Netflix",
@@ -80,6 +81,7 @@ LABELS = {
     "com.amazon.firebat": "the home screen",
 }
 PLAYBACK = {"0": "nothing", "1": "stopped", "2": "paused", "3": "playing", "6": "buffering", "7": "error"}
+UNDER_WAY = ("playing", "paused", "buffering")
 SETTLE_S = 4.0  # how long waking or sleeping gets to show on the box
 # Opening an app: it gets OPEN_WAIT_S to come to the front, and must still be there STAY_S later, since some (Stremio)
 # now and then crash a moment after starting, the first time after the box boots. Then it's opened again, at most
@@ -255,7 +257,7 @@ class AndroidTV:
     def playing(self) -> str:
         """One line on what's playing, if anything is."""
         for package, state, title in self.media():
-            if state in ("playing", "paused", "buffering"):
+            if state in UNDER_WAY:
                 return f"{state}: {title or 'something'} ({package})"
         return "nothing playing"
 
@@ -612,6 +614,7 @@ class TvDevice(Device):
     for the agent, which works the screen in the background."""
 
     actions = (STATUS, ON, OFF, PRESS, OPEN, PLAY, DO)
+    labels = LABELS  # what each app's package is called; a plugin adds its own
 
     def __init__(
         self,
@@ -641,14 +644,21 @@ class TvDevice(Device):
     def status(self) -> str:
         if not self.box.awake():
             return f"{self.name}: asleep (the TV is off, or showing something else)"
-        return f"{self.name}: on, in {self.box.app() or 'nothing'}; {self.box.playing()}"
+        status = f"{self.name}: on, in {self._label(self.box.app()) or 'nothing'}"
+        for package, state, title in self.box.media():
+            if state in UNDER_WAY:
+                return f"{status}; {state}: {title or 'something'} ({self._label(package)})"
+        return status  # not "nothing playing": an app with no media session (some live TV) plays without saying so
+
+    def _label(self, package: str) -> str:
+        return self.labels.get(package, package)
 
     def glance(self) -> str:
         """ "on · HBO Max · playing Toy Story": the app in front, and what it plays when it says."""
         if not self.box.awake():
             return "asleep"
         app = self.box.app()
-        parts = ["on", LABELS.get(app, app)]
+        parts = ["on", self._label(app)]
         for package, state, title in self.box.media():
             if package == app and title and state in ("playing", "paused"):
                 parts.append(f"{state} {title}")

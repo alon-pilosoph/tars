@@ -207,6 +207,13 @@ def test_the_news_on_an_app_they_named_isnt_a_channel():
     assert channels.channel("the news") is None
 
 
+@pytest.mark.parametrize("package, name", [(KESHET, "12+"), (KAN, "Kan")])
+def test_the_status_names_the_live_tv_apps(package, name):
+    box = Box()
+    box.front = package
+    assert tv(box)[0].status() == f"fire tv: on, in {name}"
+
+
 def test_only_what_takes_time_says_one_moment_first():
     device, _ = tv(Box())
     assert not device.slow("play", {"title": "channel 12"})

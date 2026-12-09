@@ -300,12 +300,18 @@ with these instructions and 145/156 with `main`'s.
 | Wrote `ponder` instead of handing a hard question over | a sentence about a tool it didn't have came right before | that sentence only for a model that has the tool |
 | Made up the weather, with no web search | "can't look things up" was one item in a list | a rule of its own: it doesn't know what changes from day to day |
 | Ended a joke with "J O H N, I S T, ..." | the spelling rule's example | the example is gone |
+| Asked "do you want the news on?" with the news on, without looking | a skill's own turn never said to look first, and the TV's status named the app by its package | the turn says to look, never guess, and the status says "in Netflix" |
 | "It's 6:07 PM. That's right, I just told you." | the time was appended to the person's own message | it goes in a system message at the end |
 
 Outside the instructions: replies came out in lowercase now and then ("i'm tars"), so a model at home has its
 sentences' first letters, a lone "i" and TARS's name put right as they stream; other names can stay lowercase ("the
 capital of Australia is canberra"), which only shows in writing. Still wrong now and then: "tell Stacey dinner's at
 eight when she's back" written out as text rather than set, and a small model's odd extra line.
+
+Its weak spot is a [skill](skills.md) running by itself, with nobody there to notice. One that says plainly what to
+check and what to say came out right 20 times of 20, but a one-off ("turn the AC back on") started with the right tool
+call 5 times of 20: the rest were skipped, or said to be done with nothing done. Keep those to simple, explicit
+instructions, or have the cloud model answer, if the house counts on them.
 
 ## Hearing
 
