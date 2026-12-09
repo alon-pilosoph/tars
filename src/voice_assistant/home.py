@@ -360,7 +360,7 @@ def home_tool(devices: dict[str, Device]) -> dict:
             "number",
             (
                 "on: for this long, where the device has a timer; write: how long the words stay; null: until turned "
-                "off, or a few minutes for words."
+                "off, or a minute for words."
             ),
         ),
         "temperature": ("number", "degrees Celsius; null: as it is."),

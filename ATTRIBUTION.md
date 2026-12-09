@@ -48,12 +48,12 @@ keep the original name for the unmodified font.
 |---|---|---|---|
 | [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) | CodeMan38 | SIL OFL 1.1 | arcade |
 | [Silkscreen](https://fonts.google.com/specimen/Silkscreen) | Jason Kottke | SIL OFL 1.1 | caps |
-| [Jersey 10](https://fonts.google.com/specimen/Jersey+10), [15](https://fonts.google.com/specimen/Jersey+15) and [20](https://fonts.google.com/specimen/Jersey+20) | Sarah Cadigan-Fried | SIL OFL 1.1 | sporty |
+| [Jersey 10](https://fonts.google.com/specimen/Jersey+10), [15](https://fonts.google.com/specimen/Jersey+15) and [20](https://fonts.google.com/specimen/Jersey+20) | Sarah Cadigan-Fried | SIL OFL 1.1 | bold |
 | [Tiny5](https://fonts.google.com/specimen/Tiny5) | Stefan Schmidt | SIL OFL 1.1 | round |
-| [Jacquard 12](https://fonts.google.com/specimen/Jacquard+12) | Sarah Cadigan-Fried | SIL OFL 1.1 | woven |
-| [Jacquarda Bastarda 9](https://fonts.google.com/specimen/Jacquarda+Bastarda+9) | Sarah Cadigan-Fried | SIL OFL 1.1 | storybook |
+| [Jacquard 12](https://fonts.google.com/specimen/Jacquard+12) | Sarah Cadigan-Fried | SIL OFL 1.1 | blackletter |
+| [Jacquarda Bastarda 9](https://fonts.google.com/specimen/Jacquarda+Bastarda+9) | Sarah Cadigan-Fried | SIL OFL 1.1 | gothic script |
 | [Micro 5](https://fonts.google.com/specimen/Micro+5) | Sarah Cadigan-Fried | SIL OFL 1.1 | compact |
-| [Monocraft](https://github.com/IdreesInc/Monocraft) | Idrees Hassan | SIL OFL 1.1 | blocky |
+| [Monocraft](https://github.com/IdreesInc/Monocraft) | Idrees Hassan | SIL OFL 1.1 | game |
 | [Ark Pixel](https://github.com/TakWolf/ark-pixel-font) (10 and 12 px, its Latin letters) | TakWolf | SIL OFL 1.1 | clean |
 
 ## The Atom's firmware

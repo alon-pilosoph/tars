@@ -8,7 +8,7 @@ A picture is kept only when they ask for that ("save it"), with what was asked f
 is there until the next is drawn. "Off" darkens the panel.
 
 It writes too: a few words in a pixel font, in colour (display_text.py), free and instant: TARS's own way to mark a
-moment, or when asked. They go dark after a few minutes, and so does the goodbye's line, written for a few seconds when
+moment, or when asked. They go dark after a minute, and so does the goodbye's line, written for a few seconds when
 a conversation ends ("thanks", "that's all": lights_out).
 
 Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
@@ -53,7 +53,7 @@ FRAME_FILE = Path("display") / "last.png"
 LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, who painted it, when
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
 LISTED = 15  # pictures drawn before, newest first, in the status the model reads
-WORDS_MINUTES = 10.0  # words written stay this long unless told otherwise: they're for the moment
+WORDS_MINUTES = 1.0  # words written stay this long unless told otherwise: they're for the moment
 GOODBYE_S = 6.0  # the goodbye's line stays this long, then the panel goes dark
 PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KEY
 PANEL_PORT = 8790
@@ -430,7 +430,7 @@ class Display(Device):
         from . import display_text
 
         writes = (
-            "write (goal: a few words; font: one of these; colors: one per line; minutes: how long, else a few) puts "
+            "write (goal: a few words; font: one of these; colors: one per line; minutes: how long, else one) puts "
             f"words on the panel in colour on black, free and instant. Fonts: {display_text.catalog()}. "
             if self.panel
             else ""
@@ -624,7 +624,7 @@ class Display(Device):
         except display_text.TextError as e:
             raise HomeError(str(e)) from None
         self._put(frame, minutes * 60 if minutes > 0 else None)
-        stays = f"for {minutes:g} minutes" if minutes > 0 else "until turned off"
+        stays = f"for {minutes:g} minute{'s' * (minutes != 1)}" if minutes > 0 else "until turned off"
         return f"done: the panel shows {words!r} in {font}, {stays}"
 
     def call(self, action: str, args: dict, request: Request) -> str:

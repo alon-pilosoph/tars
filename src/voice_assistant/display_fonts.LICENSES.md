@@ -6,12 +6,12 @@ MIT license. None is used under its own name: TARS's name for each comes first. 
 
 - arcade: Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font Name "Press Start 2P".
 - caps: Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen).
-- sporty: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jersey).
+- bold: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jersey).
 - round: Copyright 2022-2024 The Tiny5 Project Authors (https://github.com/Gissio/font_tiny5).
-- woven: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jacquard).
-- storybook: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jacquarda-bastarda).
+- blackletter: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jacquard).
+- gothic script: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jacquarda-bastarda).
 - compact: Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-micro).
-- blocky: Copyright (c) 2022, Idrees Hassan (https://github.com/IdreesInc/Monocraft).
+- game: Copyright (c) 2022, Idrees Hassan (https://github.com/IdreesInc/Monocraft).
 - clean: Copyright (c) 2021, TakWolf (https://takwolf.com).
 
 -----------------------------------------------------------

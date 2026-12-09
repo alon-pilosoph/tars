@@ -18,7 +18,7 @@ MAX_CHARS = 60
 DEFAULT_COLOURS = ("#ffb84d",)
 FALLBACK = {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "...", "°": "o"}
 # For a line TARS hasn't chosen a look for (the goodbye): legible families and warm, bright colours.
-GOODBYE_FAMILIES = ("clean", "round", "sporty", "blocky", "compact", "arcade", "caps", "storybook")
+GOODBYE_FAMILIES = ("clean", "round", "bold", "game", "compact", "arcade", "caps", "gothic script")
 GOODBYE_COLOURS = ("#ffb84d", "#ff7a9c", "#7ad7ff", "#9dff8a", "#c9a2ff", "#ffe066", "#ff9966")
 
 
