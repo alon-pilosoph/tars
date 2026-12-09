@@ -41,9 +41,9 @@ LOCK, UNLOCK, OPEN, CLOSE = "lock", "unlock", "open", "close"
 PLAY, DO = "play", "do"
 HISTORY = "history"
 SHOW, WATCH = "show", "watch"
-DRAW = "draw"  # a display: paint something on its panel (display.py)
+DRAW, DELETE = "draw", "delete"  # a display: paint something on its panel; drop a picture it kept (display.py)
 # The actions every device kind together can take, in the order the tool lists them; a plugin may add its own.
-ACTIONS = (STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH, DRAW)
+ACTIONS = (STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH, DRAW, DELETE)
 # The actions that only read: they go through at once, change nothing, and are fine after a web search.
 READS = (STATUS, HISTORY)
 # The settings an action may take, as the tool's arguments; each device uses the ones it needs.
@@ -327,7 +327,9 @@ HOME_RULES = (
     'Use it only for what\'s asked now, and say only what it answers. "done" means the device says so, and '
     '"started" that it\'s on its way (blinds closing, a task on the TV). "sent" means it was sent but nothing can '
     "tell whether it worked: say it's sent, or done if you must be brief, never that you can see it. If it says a "
-    "change isn't confirmed, or failed, say that plainly. Answer questions about a device from its status, not from "
+    "change isn't confirmed, or failed, say that plainly. Nothing has changed until the tool says so in this reply: "
+    'every change asked for, and every "it didn\'t work", is a new call, however alike the last one was. '
+    "Answer questions about a device from its status, not from "
     "memory: it may have changed since. When asked to change a device, call the tool even if its status says it's "
     "already that way: someone may have used its remote or switch since, and the tool knows what's safe to send. A "
     'change to several devices is one call each. When more than one device could be meant ("turn off the light" '
@@ -357,7 +359,10 @@ def home_tool(devices: dict[str, Device]) -> dict:
         "times": ("integer", "press: how many times; null: once."),
         "app": ("string", "open or play: the app, by name."),
         "title": ("string", 'play: the film or series, as "Ratatouille (2007)" or "Wednesday S1E3".'),
-        "goal": ("string", "do: what they asked, in their words; draw: what to draw; show: a picture drawn before."),
+        "goal": (
+            "string",
+            "do: what they asked, in their words; draw: what to draw; show, delete: a picture drawn before.",
+        ),
         "since": ("string", "history: from when, local time, as 2026-10-30T22:00 or 2026-10-01; null: a day ago."),
         "until": ("string", "history: until when, the same way; null: now."),
         "every": ("string", "history: hour, day, week or month; null: as fine as fits the span."),

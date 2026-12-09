@@ -34,7 +34,7 @@ import numpy as np
 from . import usage
 from .conversations import FILE, SentItem
 from .files import atomic_write
-from .home import DRAW, OFF, SHOW, STATUS, Device, HomeError, Request
+from .home import DELETE, DRAW, OFF, SHOW, STATUS, Device, HomeError, Request
 
 SIZE = 64
 RETRO, OPENAI = "retrodiffusion", "openai"  # who paints ([[home.devices]] service)
@@ -401,8 +401,14 @@ class Panel:
 # The device
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower())) - {
+        "a", "an", "the", "of", "in", "on", "and", "with", "again", "picture", "drawing",
+    }  # fmt: skip
+
+
 class Display(Device):
-    actions = (STATUS, DRAW, SHOW, OFF)
+    actions = (STATUS, DRAW, SHOW, DELETE, OFF)
 
     def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
         super().__init__(name)
@@ -416,7 +422,9 @@ class Display(Device):
             + ("shows it on the panel, " if self.panel else "")
             + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; show (goal: "
             "which picture drawn before, as its status lists them) puts one back without painting it again, free; "
-            "off darkens the panel. Asked to show something again, show it rather than draw it anew"
+            "delete (goal: which, as its status lists them, one a call) drops a picture from those kept, for good, "
+            "only when they ask for that; off darkens the panel. Asked to show something again, show it rather than "
+            "draw it anew"
         )
 
     def status(self) -> str:
@@ -471,19 +479,48 @@ class Display(Device):
         for e in drawn:
             if e["goal"].strip().lower() == said:
                 return e
-        words = set(re.findall(r"[a-z0-9]+", said)) - {"a", "an", "the", "of", "in", "on", "and", "with", "again"}
+        words = _words(said)
         best = max(drawn, key=lambda e: len(words & set(re.findall(r"[a-z0-9]+", e["goal"].lower()))))
         if not words & set(re.findall(r"[a-z0-9]+", best["goal"].lower())):
             listed = "; ".join(e["goal"] for e in drawn[:LISTED])
             raise HomeError(f"nothing drawn like {asked!r}; drawn before: {listed}")
         return best
 
+    def _delete(self, asked: str) -> str:
+        """The pictures kept as `asked`, gone for good: by what was asked for them exactly, else by its words when
+        only one picture has them all. Never a best guess, as showing one is: nothing brings a picture back."""
+        if not asked:
+            raise HomeError("say which picture, as goal")
+        with self._history_lock:
+            drawn = self.history()
+            goals = list(dict.fromkeys(e["goal"].strip().lower() for e in drawn))
+            said = asked.strip().lower()
+            found = [g for g in goals if g == said] or [g for g in goals if _words(said) and _words(said) <= _words(g)]
+            if not found:
+                raise HomeError(f"nothing drawn like {asked!r}; drawn before: {'; '.join(goals[:LISTED]) or 'nothing'}")
+            if len(found) > 1:
+                raise HomeError(f"{asked!r} could be any of these, so ask which: {'; '.join(found[:LISTED])}")
+            gone = [e for e in drawn if e["goal"].strip().lower() == found[0]]
+            kept = [e for e in drawn if e not in gone]
+            folder, last = self._root / HISTORY_DIR, self._root / FRAME_FILE
+            # The list first: a picture listed with no file couldn't be shown, a file nothing lists is only litter.
+            lines = "".join(json.dumps(e) + "\n" for e in reversed(kept))
+            atomic_write(folder / "history.jsonl", lines.encode())
+            for e in gone:
+                path = folder / Path(e["file"]).name
+                if last.exists() and path.exists() and last.read_bytes() == path.read_bytes():
+                    last.unlink()
+                path.unlink(missing_ok=True)
+        many = f"all {len(gone)} pictures" if len(gone) > 1 else "the picture"
+        return f"done: {many} of {gone[0]['goal']} deleted from those kept; what the panel shows is as it was"
+
     def slow(self, action: str, args: dict) -> bool:
         return action == DRAW
 
     def call(self, action: str, args: dict, request: Request) -> str:
-        if action == SHOW:
-            return self._again(str(args.get("goal") or "").strip(), request)
+        if action in (SHOW, DELETE):
+            which = str(args.get("goal") or args.get("title") or "").strip()  # a model may take it for a title
+            return self._again(which, request) if action == SHOW else self._delete(which)
         if action == OFF:
             if not self.panel:
                 raise HomeError(f"the {self.name} has no panel set (host)")
@@ -544,8 +581,9 @@ class Display(Device):
             return
         try:
             self.panel.clear()
+            print(f"({self.name}: the conversation's over, and the panel says it's cleared)")
         except HomeError as e:
-            print(f"(display: couldn't darken the panel: {e})")
+            print(f"({self.name}: couldn't darken the panel: {e})")
 
 
 def lights_out(home) -> Callable[[], None] | None:

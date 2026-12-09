@@ -467,3 +467,35 @@ def test_the_wake_line_carries_the_scores_and_the_room():
 def test_the_shipped_check_wants_more_than_a_tv_lookalike():
     # Over a TV, lookalikes the check passed scored 0.35-0.46; real wakes 0.87 and up but for one in thirty.
     assert json.loads((GENERIC / "hey_tars_check.json").read_text())["threshold"] == 0.5
+
+
+def watching(hearing, heard: str, fire_at) -> VerifiedTrigger:
+    return listening(FakeTrigger(fire_at), hearing(heard))
+
+
+def fed(trigger: VerifiedTrigger, blocks: int):
+    watch = trigger.watch()
+    watch.feed(np.zeros(BLOCK_SAMPLES * blocks + 7, np.int16).tobytes())  # any size: the preroll comes as one
+    return watch
+
+
+def test_the_name_in_a_follow_up_is_a_call(hearing):
+    watch = fed(watching(hearing, "hey tars", [3]), 5)
+    assert watch.called.wait(2) and len(watch.audio) == BLOCK_SAMPLES * 3
+
+
+def test_a_lookalike_in_a_follow_up_is_not(hearing):
+    watch = fed(watching(hearing, "hey cars", [3]), 5)
+    assert not watch.called.wait(0.2)
+    watch.close()
+    watch._thread.join(2)
+    assert not watch._thread.is_alive()
+
+
+def test_listening_for_the_name_again_starts_afresh_after_a_watch(hearing):
+    trigger = watching(hearing, "hey tars", [3, 6])
+    watch = fed(trigger, 3)
+    assert watch.called.wait(2)
+    watch.close()
+    resets = trigger._trigger.resets
+    assert trigger.wait(SilentMic(20)) == ANSWER and trigger._trigger.resets == resets + 1

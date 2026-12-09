@@ -402,3 +402,52 @@ def test_lights_out_darkens_every_panel_quietly(tmp_path):
         time.sleep(0.01)
     assert on.cleared == 1  # and the one that's off didn't raise
     assert display.lights_out(None) is None
+
+
+def with_pictures(tmp_path, *goals) -> Display:
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    for goal in goals:
+        d.call("draw", {"goal": goal}, Collected().request)
+    return d
+
+
+def kept(d: Display) -> list[str]:
+    return [e["goal"] for e in d.history()]
+
+
+def test_a_picture_is_deleted_for_good_and_the_others_stay(tmp_path):
+    d = with_pictures(tmp_path, "a red fox", "a castle", "a blue whale")
+    file = tmp_path / display.HISTORY_DIR / d.history()[1]["file"]
+    assert file.exists()
+    assert d.call("delete", {"goal": "the castle"}, Collected().request).startswith("done: the picture of a castle")
+    assert kept(d) == ["a blue whale", "a red fox"] and not file.exists()
+    assert d.call("show", {"goal": "a red fox"}, Collected().request).startswith("done")
+    assert d.panel.cleared == 0
+
+
+def test_deleting_one_drawn_twice_deletes_both(tmp_path):
+    d = with_pictures(tmp_path, "a castle", "a red fox", "A castle")
+    assert "all 2 pictures" in d.call("delete", {"goal": "a castle"}, Collected().request)
+    assert kept(d) == ["a red fox"]
+
+
+def test_a_delete_that_could_mean_several_asks_and_deletes_nothing(tmp_path):
+    d = with_pictures(tmp_path, "a red fox", "a fox in the snow")
+    with pytest.raises(HomeError, match="ask which: a fox in the snow; a red fox"):
+        d.call("delete", {"goal": "the fox"}, Collected().request)
+    assert len(kept(d)) == 2
+    d.call("delete", {"goal": "a red fox"}, Collected().request)  # its own words exactly: that one
+    assert kept(d) == ["a fox in the snow"]
+
+
+@pytest.mark.parametrize("asked", ["", "a castle", "the fox and the castle", "the picture"])
+def test_a_delete_that_matches_nothing_deletes_nothing(tmp_path, asked):
+    d = with_pictures(tmp_path, "a red fox")
+    with pytest.raises(HomeError):
+        d.call("delete", {"goal": asked}, Collected().request)
+    assert kept(d) == ["a red fox"]
+
+
+def test_a_picture_named_as_a_title_is_shown_too(tmp_path):
+    d = with_pictures(tmp_path, "a red fox")
+    assert d.call("show", {"goal": None, "title": "the fox"}, Collected().request).startswith("done")

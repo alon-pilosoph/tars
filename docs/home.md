@@ -323,7 +323,8 @@ after a picture puts the panel out, in the background, while TARS says its goodb
 Every picture is kept in `display/history`: a PNG each, and `history.jsonl` with what was asked, the prompt sent for
 it, who painted it and when. The display's status lists them, newest first, so "show me the fox again" (**show**)
 puts the one asked for back on the panel without painting it again or paying for it; without the panel it goes to the
-chat instead. Brightness is the board's Up and Down buttons, nine steps from off, capped so one USB-C
+chat instead. "Delete the fox" (**delete**) drops one from those kept, its PNG too, for good: the one asked for in those
+words, or the only one they fit; when they fit several, TARS asks which and deletes nothing. Brightness is the board's Up and Down buttons, nine steps from off, capped so one USB-C
 supply runs it all. The last lit step is kept across restarts; off is for now, and the next picture lights it again.
 
 Putting it together:
