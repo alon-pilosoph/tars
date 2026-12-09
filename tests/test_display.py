@@ -528,8 +528,8 @@ def wait_for(cond, seconds=2.0):
 def test_words_go_on_the_panel_in_the_font_and_colours_asked(tmp_path):
     panel = SeenPanel()
     d = Display("display", OpenAIImages(Images()), tmp_path, panel)
-    answer = d.call("write", {"goal": "News time", "font": "sporty", "colors": "#ff0000, cyan"}, Collected().request)
-    assert answer.startswith("done: the panel shows 'News time' in sporty, for 1 minute")
+    answer = d.call("write", {"goal": "News time", "font": "bold", "colors": "#ff0000, cyan"}, Collected().request)
+    assert answer.startswith("done: the panel shows 'News time' in bold, for 1 minute")
     (frame,) = panel.frames
     lit = {tuple(c) for c in frame.reshape(-1, 3) if c.any()}
     assert lit == {(255, 0, 0), (0, 255, 255)}  # a line each
@@ -550,12 +550,12 @@ def test_words_go_dark_after_their_minutes_unless_something_came_since(tmp_path)
 
 def test_bad_words_are_said_back(tmp_path):
     d = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
-    with pytest.raises(HomeError, match="no font called 'comic'.*sporty"):
+    with pytest.raises(HomeError, match="no font called 'comic'.*bold"):
         d.call("write", {"goal": "Hi", "font": "comic"}, Collected().request)
     with pytest.raises(HomeError, match="isn't a colour"):
         d.call("write", {"goal": "Hi", "colors": "sparkly"}, Collected().request)
-    with pytest.raises(HomeError, match="too much to fit in woven"):
-        d.call("write", {"goal": "Welcome back to the house", "font": "woven"}, Collected().request)
+    with pytest.raises(HomeError, match="too much to fit in blackletter"):
+        d.call("write", {"goal": "Welcome back to the house", "font": "blackletter"}, Collected().request)
     with pytest.raises(HomeError, match="nothing to write on"):
         Display("display", OpenAIImages(Images()), tmp_path).call("write", {"goal": "Hi"}, Collected().request)
 
@@ -577,7 +577,7 @@ def test_the_goodbye_is_written_then_dark_behind_the_hub_too(tmp_path, monkeypat
 
 def test_the_model_is_told_the_fonts_and_that_the_panel_is_its_own(tmp_path):
     with_panel = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
-    assert "sporty (" in with_panel.what() and "woven (" in with_panel.what()
+    assert "bold (" in with_panel.what() and "blackletter (" in with_panel.what()
     assert "yours to write on" in with_panel.rules()
     without = Display("display", OpenAIImages(Images()), tmp_path)
     assert "write (" not in without.what() and without.rules() == ""

@@ -45,26 +45,36 @@ SOURCES = {
     ),
 }
 
-# family: (what it's like, for the model; [(file, size in pixels, scale), ...] smallest first)
+# family: (its letters' shape and about how many fit a line at its smallest, for the model, and nothing on when to use
+# it: that's the model's to judge; [(file, size in pixels, scale), ...] smallest first)
 FAMILIES = {
     "arcade": (
-        "chunky 8-bit video game letters, wide: GAME OVER energy",
+        "wide, heavy 8-bit video game letters; about 8 a line",
         [("pressstart2p.ttf", 8, 1), ("pressstart2p.ttf", 8, 2)],
     ),
-    "caps": ("clean square capitals only, calm signage", [("silkscreen.ttf", 8, 1), ("silkscreen.ttf", 8, 2)]),
-    "round": ("small, round, friendly letters", [("tiny5.ttf", 8, 1), ("tiny5.ttf", 8, 2)]),
-    "compact": ("small condensed letters, for more words", [("micro5.ttf", 11, 1), ("micro5.ttf", 11, 2)]),
-    "sporty": (
-        "bold headline letters, big and punchy",
+    "caps": (
+        "thin, widely spaced capitals, no lowercase; about 11 a line",
+        [("silkscreen.ttf", 8, 1), ("silkscreen.ttf", 8, 2)],
+    ),
+    "round": ("small, plain, rounded letters; about 16 a line", [("tiny5.ttf", 8, 1), ("tiny5.ttf", 8, 2)]),
+    "compact": ("small, angular letters; about 16 a line", [("micro5.ttf", 11, 1), ("micro5.ttf", 11, 2)]),
+    "bold": (
+        "thick letters, the heaviest here; about 8 a line",
         [("jersey10.ttf", 20, 1), ("jersey15.ttf", 27, 1), ("jersey20.ttf", 34, 1)],
     ),
-    "woven": (
-        "woven blackletter, like a cross-stitch sampler: grand, old-fashioned, short words",
+    "blackletter": (
+        "large, heavy, ornate blackletter, as in cross-stitch; about 7 a line",
         [("jacquard12.ttf", 21, 1)],
     ),
-    "storybook": ("fine embroidered gothic script: fairy tale, ye olde", [("bastarda.ttf", 13, 1)]),
-    "blocky": ("blocky letters from a block-building game", [("monocraft.ttf", 9, 1), ("monocraft.ttf", 9, 2)]),
-    "clean": ("plain, clear, neutral letters", [("ark10.ttf", 10, 1), ("ark12.ttf", 12, 1), ("ark12.ttf", 12, 2)]),
+    "gothic script": ("thin, ornate blackletter with curls; about 9 a line", [("bastarda.ttf", 13, 1)]),
+    "game": (
+        "thin, evenly spaced letters, as in Minecraft; about 10 a line",
+        [("monocraft.ttf", 9, 1), ("monocraft.ttf", 9, 2)],
+    ),
+    "clean": (
+        "thin, simple sans-serif letters; about 12 a line",
+        [("ark10.ttf", 10, 1), ("ark12.ttf", 12, 1), ("ark12.ttf", 12, 2)],
+    ),
 }
 
 
