@@ -554,8 +554,8 @@ def test_bad_words_are_said_back(tmp_path):
         d.call("write", {"goal": "Hi", "font": "comic"}, Collected().request)
     with pytest.raises(HomeError, match="isn't a colour"):
         d.call("write", {"goal": "Hi", "colors": "sparkly"}, Collected().request)
-    with pytest.raises(HomeError, match="too much to fit in blackletter"):
-        d.call("write", {"goal": "Welcome back to the house", "font": "blackletter"}, Collected().request)
+    with pytest.raises(HomeError, match="too much to fit in gothic"):
+        d.call("write", {"goal": "Welcome back to the house", "font": "gothic"}, Collected().request)
     with pytest.raises(HomeError, match="nothing to write on"):
         Display("display", OpenAIImages(Images()), tmp_path).call("write", {"goal": "Hi"}, Collected().request)
 
@@ -577,7 +577,7 @@ def test_the_goodbye_is_written_then_dark_behind_the_hub_too(tmp_path, monkeypat
 
 def test_the_model_is_told_the_fonts_and_that_the_panel_is_its_own(tmp_path):
     with_panel = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
-    assert "bold (" in with_panel.what() and "blackletter (" in with_panel.what()
+    assert "bold (" in with_panel.what() and "gothic (" in with_panel.what()
     assert "yours to write on" in with_panel.rules()
     without = Display("display", OpenAIImages(Images()), tmp_path)
     assert "write (" not in without.what() and without.rules() == ""

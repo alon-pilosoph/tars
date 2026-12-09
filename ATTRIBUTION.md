@@ -50,8 +50,8 @@ keep the original name for the unmodified font.
 | [Silkscreen](https://fonts.google.com/specimen/Silkscreen) | Jason Kottke | SIL OFL 1.1 | caps |
 | [Jersey 10](https://fonts.google.com/specimen/Jersey+10), [15](https://fonts.google.com/specimen/Jersey+15) and [20](https://fonts.google.com/specimen/Jersey+20) | Sarah Cadigan-Fried | SIL OFL 1.1 | bold |
 | [Tiny5](https://fonts.google.com/specimen/Tiny5) | Stefan Schmidt | SIL OFL 1.1 | round |
-| [Jacquard 12](https://fonts.google.com/specimen/Jacquard+12) | Sarah Cadigan-Fried | SIL OFL 1.1 | blackletter |
-| [Jacquarda Bastarda 9](https://fonts.google.com/specimen/Jacquarda+Bastarda+9) | Sarah Cadigan-Fried | SIL OFL 1.1 | gothic script |
+| [Jacquard 12](https://fonts.google.com/specimen/Jacquard+12) | Sarah Cadigan-Fried | SIL OFL 1.1 | gothic |
+| [Jacquarda Bastarda 9](https://fonts.google.com/specimen/Jacquarda+Bastarda+9) | Sarah Cadigan-Fried | SIL OFL 1.1 | stitched |
 | [Micro 5](https://fonts.google.com/specimen/Micro+5) | Sarah Cadigan-Fried | SIL OFL 1.1 | compact |
 | [Monocraft](https://github.com/IdreesInc/Monocraft) | Idrees Hassan | SIL OFL 1.1 | game |
 | [Ark Pixel](https://github.com/TakWolf/ark-pixel-font) (10 and 12 px, its Latin letters) | TakWolf | SIL OFL 1.1 | clean |
