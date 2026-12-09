@@ -5,8 +5,11 @@ the panel itself: an Adafruit MatrixPortal S3 on our own firmware (firmware/led-
 
 A picture is kept only when they ask for that ("save it"), with what was asked for and the prompt sent for it
 (display/history): "show me the fox again" puts it back on the panel without painting it again. One that isn't saved
-is there until the next is drawn. "Off" darkens the panel, and so does ending a conversation
-("thanks", "that's all": lights_out).
+is there until the next is drawn. "Off" darkens the panel.
+
+It writes too: a few words in a pixel font, in colour (display_text.py), free and instant: TARS's own way to mark a
+moment, or when asked. They go dark after a few minutes, and so does the goodbye's line, written for a few seconds when
+a conversation ends ("thanks", "that's all": lights_out).
 
 Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
 the few words asked for (its own prompt expansion, left on). OpenAI's image model is the fallback, without a Retro
@@ -35,7 +38,7 @@ import numpy as np
 from . import usage
 from .conversations import FILE, SentItem
 from .files import atomic_write
-from .home import DELETE, DRAW, OFF, SAVE, SHOW, STATUS, Device, HomeError, Request
+from .home import DELETE, DRAW, OFF, SAVE, SHOW, STATUS, WRITE, Device, HomeError, Request
 
 SIZE = 64
 RETRO, OPENAI = "retrodiffusion", "openai"  # who paints ([[home.devices]] service)
@@ -50,6 +53,8 @@ FRAME_FILE = Path("display") / "last.png"
 LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, who painted it, when
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
 LISTED = 15  # pictures drawn before, newest first, in the status the model reads
+WORDS_MINUTES = 10.0  # words written stay this long unless told otherwise: they're for the moment
+GOODBYE_S = 6.0  # the goodbye's line stays this long, then the panel goes dark
 PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KEY
 PANEL_PORT = 8790
 PANEL_TIMEOUT_S = 5
@@ -410,19 +415,29 @@ def _words(text: str) -> set[str]:
 
 
 class Display(Device):
-    actions = (STATUS, DRAW, SHOW, SAVE, DELETE, OFF)
+    actions = (STATUS, WRITE, DRAW, SHOW, SAVE, DELETE, OFF)
 
     def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
         super().__init__(name)
         self.painter, self._root, self.panel = painter, root, panel
-        if not panel:  # nothing to darken
-            self.actions = tuple(x for x in self.actions if x != OFF)
+        if not panel:  # nothing to write on, nor to darken
+            self.actions = tuple(x for x in self.actions if x not in (WRITE, OFF))
         self._history_lock = threading.Lock()
+        self._shown = 0  # counts what the panel's been given: a timer darkens it only if nothing came since
+        self._shown_lock = threading.Lock()
 
     def what(self) -> str:
+        from . import display_text
+
+        writes = (
+            "write (goal: a few words; font: one of these; colors: one per line; minutes: how long, else a few) puts "
+            f"words on the panel in colour on black, free and instant. Fonts: {display_text.catalog()}. "
+            if self.panel
+            else ""
+        )
         return (
-            f"the {self.name}, a 64x64 LED panel: draw (goal: what to draw, in their own few words; the image model "
-            "fills in the details) paints it as pixel art, "
+            f"the {self.name}, a 64x64 LED panel: {writes}draw (goal: what to draw, in their own few words; the "
+            "image model fills in the details) paints it as pixel art, "
             + ("shows it on the panel, " if self.panel else "")
             + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; show (goal: "
             "which picture, the last drawn or one saved, as its status lists them) puts it back without painting it "
@@ -551,10 +566,70 @@ class Display(Device):
         many = f"all {len(gone)} pictures" if len(gone) > 1 else "the picture"
         return f"done: {many} of {gone[0]['goal']} deleted from those saved; what the panel shows is as it was"
 
+    def rules(self) -> str:
+        if not self.panel:
+            return ""
+        return (
+            "An LED panel is yours to write on: when a moment calls for it (someone home again, offering the news, a "
+            "goodnight, a joke that landed, a good morning), you may write a few words on it with write, unasked, "
+            "alongside what you say: two or three words in a font and colours that suit the moment. Sparingly, so it "
+            "stays special: not every turn, and only words, never a drawing unless one's asked for."
+        )
+
     def slow(self, action: str, args: dict) -> bool:
         return action == DRAW
 
+    # What the panel shows
+
+    def _put(self, frame: np.ndarray, seconds: float | None = None) -> None:
+        """The frame on the panel; with `seconds`, dark again after, unless something else is shown by then.
+        Raises HomeError when the panel doesn't take it."""
+        with self._shown_lock:
+            self._shown += 1
+            mine = self._shown
+        self.panel.show(frame)
+        if seconds:
+            timer = threading.Timer(seconds, self._darken_if, args=(mine,))
+            timer.daemon = True
+            timer.start()
+
+    def _darken(self) -> None:
+        with self._shown_lock:
+            self._shown += 1
+        self.panel.clear()
+
+    def _darken_if(self, mine: int) -> None:
+        """Once the words' time is up, quietly: nobody's waiting to hear about it."""
+        with self._shown_lock:
+            if self._shown != mine:
+                return
+        try:
+            self._darken()
+            print(f"(display: {self.name} dark, the words' time is up)")
+        except HomeError as e:
+            print(f"(display: couldn't darken the panel: {e})")
+
+    def _write(self, args: dict) -> str:
+        from . import display_text
+
+        if not self.panel:
+            raise HomeError(f"the {self.name} has no panel set (host), so there's nothing to write on")
+        words = str(args.get("goal") or args.get("title") or "").strip()
+        font = str(args.get("font") or "clean").strip().lower()
+        colours = [c for c in str(args.get("colors") or "").split(",") if c.strip()]
+        minutes = args.get("minutes")
+        minutes = WORDS_MINUTES if minutes is None else float(minutes)
+        try:
+            frame = display_text.render(words, font, colours or display_text.DEFAULT_COLOURS)
+        except display_text.TextError as e:
+            raise HomeError(str(e)) from None
+        self._put(frame, minutes * 60 if minutes > 0 else None)
+        stays = f"for {minutes:g} minutes" if minutes > 0 else "until turned off"
+        return f"done: the panel shows {words!r} in {font}, {stays}"
+
     def call(self, action: str, args: dict, request: Request) -> str:
+        if action == WRITE:
+            return self._write(args)
         if action in (SHOW, DELETE):
             which = str(args.get("goal") or args.get("title") or "").strip()  # a model may take it for a title
             return self._again(which, request) if action == SHOW else self._delete(which)
@@ -563,7 +638,7 @@ class Display(Device):
         if action == OFF:
             if not self.panel:
                 raise HomeError(f"the {self.name} has no panel set (host)")
-            self.panel.clear()
+            self._darken()
             return f"done: the {self.name} is dark"
         if action != DRAW:
             raise HomeError(f"the {self.name} can't {action}")
@@ -582,7 +657,7 @@ class Display(Device):
         if not self.panel:
             return "sent: " + sent
         try:
-            self.panel.show(frame)
+            self._put(frame)
         except HomeError as e:
             return f"not confirmed: the panel didn't show it ({e}); {sent}"
         return f"done: the panel shows {goal}, and {sent}"
@@ -599,7 +674,7 @@ class Display(Device):
         goal = entry["goal"]
         if self.panel:
             try:
-                self.panel.show(frame)
+                self._put(frame)
                 return f"done: the panel shows {goal} again, drawn {entry['when'][:10]}"
             except HomeError as e:
                 if request.emit is None:
@@ -615,26 +690,37 @@ class Display(Device):
         return f"not confirmed: {why}{said}" if why else f"sent: {said}"
 
 
-def lights_out(home) -> Callable[[], None] | None:
-    """What ending a conversation does: every display's panel dark, in the background, as `home` (a HomeTools) has
-    them when it's said (devices can come up after the start). None without a house. By what each device says it is
-    and can do, and through its own off: behind the hub (hub.py), none of them is a Display itself."""
+def lights_out(home) -> Callable[[str], None] | None:
+    """What ending a conversation does: every display's panel says the goodbye's line ("You're welcome.") for a few
+    seconds, then goes dark, in the background, as `home` (a HomeTools) has them when it's said (devices can come up
+    after the start). None without a house. By what each device says it is and can do, and through its own write and
+    off: behind the hub (hub.py), none of them is a Display itself."""
     if home is None:
         return None
 
-    def off(device) -> None:
+    def part(device, line: str) -> None:
+        from . import display_text
+
         try:
-            said = device.call(OFF, {}, Request())
+            said = ""
+            if line and WRITE in device.actions:
+                font, colour = display_text.goodbye_look(line)
+                args = {"goal": line, "font": font, "colors": colour, "minutes": GOODBYE_S / 60}
+                said = device.call(WRITE, args, Request())
+            if not said.startswith("done"):  # nothing to write, or it wasn't: just dark
+                dark = device.call(OFF, {}, Request())
+                said = f"{said}; {dark}" if said else dark
         except Exception as e:  # noqa: BLE001 - nobody's waiting to hear about it
             said = f"error: {e}"
-        print(f"(home: {device.name} off, the conversation's over: {said})")
+        print(f"(home: {device.name}, the conversation's over: {said})")
 
-    def darken() -> None:
+    def goodbye(line: str = "") -> None:
         for d in list(home.devices.values()):
             if getattr(d, "kind", type(d).__name__) == Display.__name__ and OFF in d.actions:
-                threading.Thread(target=off, args=(d,), daemon=True, name=f"dark-{d.name}").start()
+                args = (d, line.strip())
+                threading.Thread(target=part, args=args, daemon=True, name=f"goodbye-{d.name}").start()
 
-    return darken
+    return goodbye
 
 
 def make(name: str, spec: dict, context) -> Display:

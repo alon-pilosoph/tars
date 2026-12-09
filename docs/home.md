@@ -317,8 +317,20 @@ The panel itself, with `host` set to its address: an Adafruit MatrixPortal S3 pl
 panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each picture goes to it as well as to the
 page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
 panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
-the firmware's `secrets.h`). **off** darkens it, and so does ending a conversation: "Hey TARS... thanks" (or "that's all")
-after a picture puts the panel out, in the background, while TARS says its goodbye.
+the firmware's `secrets.h`). **off** darkens it.
+
+**write** puts a few words on the panel, in colour on black, free and at once: TARS's own way to mark a moment, unasked
+and sparingly ("Welcome back" when someone comes in, "News time" when it offers the news, "Good night"), or asked
+("write Dinner's ready on the display"). Two or three words, so they read from across the room. `font` is one of nine
+pixel fonts, each named for its look (arcade, sporty, woven, storybook...) and described to the model, which picks one
+and the colours (`colors`, one per line) to suit the moment; the words are wrapped, set in the font's biggest size that
+fits (some come in several, drawn apart or doubled) and centred (`display_text.py`). They go dark after `minutes` (a
+few minutes by default), unless something else went up since. The fonts are bitmaps of open-licensed pixel fonts
+(`display_fonts.json`, made by `tools/display_fonts.py`; the credits are in ATTRIBUTION.md and the licences in
+`display_fonts.LICENSES.md`).
+
+Ending a conversation ("Hey TARS... thanks", "that's all") writes TARS's goodbye line ("You're welcome.") on the panel
+for a few seconds, in a legible font and a bright colour, then puts it out, in the background, while TARS says it.
 
 A picture is kept only when someone asks: "save it" (**save**) puts the last one drawn in `display/history`, a PNG each,
 and `history.jsonl` with what was asked, the prompt sent for it, who painted it and when. One nobody saved is gone from

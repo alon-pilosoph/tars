@@ -42,8 +42,12 @@ PLAY, DO = "play", "do"
 HISTORY = "history"
 SHOW, WATCH = "show", "watch"
 DRAW, SAVE, DELETE = "draw", "save", "delete"  # a display: paint something, keep it, drop one kept (display.py)
+WRITE = "write"  # a display: a few words on its panel (display_text.py)
 # The actions every device kind together can take, in the order the tool lists them; a plugin may add its own.
-ACTIONS = (STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH, DRAW, SAVE, DELETE)
+ACTIONS = (
+    *(STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH),
+    *(DRAW, SAVE, DELETE, WRITE),
+)
 # The actions that only read: they go through at once, change nothing, and are fine after a web search.
 READS = (STATUS, HISTORY)
 # The settings an action may take, as the tool's arguments; each device uses the ones it needs.
@@ -58,6 +62,8 @@ SETTINGS = (
     "app",
     "title",
     "goal",
+    "font",
+    "colors",
     "since",
     "until",
     "every",
@@ -350,7 +356,13 @@ def home_tool(devices: dict[str, Device]) -> dict:
     actions = [a for a in ACTIONS if any(a in d.actions for d in devices.values())]
     actions += sorted({a for d in devices.values() for a in d.actions} - set(actions))
     nullable = {
-        "minutes": ("number", "on: for this long, where the device has a timer; null: until turned off."),
+        "minutes": (
+            "number",
+            (
+                "on: for this long, where the device has a timer; write: how long the words stay; null: until turned "
+                "off, or a few minutes for words."
+            ),
+        ),
         "temperature": ("number", "degrees Celsius; null: as it is."),
         "mode": ("string", "a heating or cooling mode the device lists; null: as it is."),
         "fan": ("string", "a fan speed the device lists; null: as it is."),
@@ -361,8 +373,13 @@ def home_tool(devices: dict[str, Device]) -> dict:
         "title": ("string", 'play: the film or series, as "Ratatouille (2007)" or "Wednesday S1E3".'),
         "goal": (
             "string",
-            "do: what they asked, in their words; draw: what to draw; show, save, delete: which picture.",
+            (
+                "do: what they asked, in their words; draw: what to draw; show, save, delete: which picture; "
+                "write: the words."
+            ),
         ),
+        "font": ("string", "write: a font the display lists; null: a plain one."),
+        "colors": ("string", "write: a colour per line, comma-separated (names or #rrggbb); null: warm amber."),
         "since": ("string", "history: from when, local time, as 2026-10-30T22:00 or 2026-10-01; null: a day ago."),
         "until": ("string", "history: until when, the same way; null: now."),
         "every": ("string", "history: hour, day, week or month; null: as fine as fits the span."),
