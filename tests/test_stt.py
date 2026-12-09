@@ -12,7 +12,14 @@ import pytest
 from voice_assistant import stt
 from voice_assistant.audio import decode_recording
 from voice_assistant.errors import ServiceError
-from voice_assistant.stt import BufferedSession, DeepgramSession, FallbackTranscriber, FluxSession, TurnState
+from voice_assistant.stt import (
+    BufferedSession,
+    DeepgramSession,
+    FallbackTranscriber,
+    FluxSession,
+    HedgedTranscriber,
+    TurnState,
+)
 
 from .conftest import ScriptedTranscriber
 
@@ -382,6 +389,63 @@ def test_a_whole_recording_deepgram_cant_take_goes_to_the_backup():
     assert stt.transcribe_recording(FallbackTranscriber(deepgram, ScriptedTranscriber(["heard"])), pcm) == "heard"
 
 
+class Says:
+    """A service for whole recordings that answers `text` (or raises it) once `when` is set."""
+
+    def __init__(self, text, when=None):
+        self.text, self.when, self.heard = text, when, []
+
+    def session(self, expect=()):
+        return BufferedSession(self._transcribe)
+
+    def _transcribe(self, pcm):
+        self.heard.append(pcm)
+        if self.when:
+            assert self.when.wait(5)
+        if isinstance(self.text, Exception):
+            raise self.text
+        return self.text
+
+
+def test_a_service_that_hangs_on_a_spoken_request_has_the_backup_asked_too():
+    never = threading.Event()
+    main, backup = Says("too late", never), Says("turn it off")
+    try:
+        assert stt.transcribe_recording(HedgedTranscriber(main, backup, after_s=0.01), b"1234") == "turn it off"
+        assert main.heard == backup.heard == [b"1234"]
+    finally:
+        never.set()
+
+
+def test_a_slow_service_still_wins_when_it_answers_before_the_backup_or_the_backup_fails():
+    asked, never = threading.Event(), threading.Event()
+
+    class Asked(Says):
+        def _transcribe(self, pcm):
+            asked.set()
+            return super()._transcribe(pcm)
+
+    try:
+        slow = HedgedTranscriber(Says("slow", asked), Asked("never", never), after_s=0.01)
+        assert stt.transcribe_recording(slow, b"12") == "slow"
+    finally:
+        never.set()
+    asked.clear()
+    slow = HedgedTranscriber(Says("slow", asked), Asked(ServiceError("down")), after_s=0.01)
+    assert stt.transcribe_recording(slow, b"12") == "slow"
+
+
+def test_a_prompt_service_never_has_the_backup_asked_and_one_that_fails_has_it_at_once():
+    backup = Says("backup")
+    assert stt.transcribe_recording(HedgedTranscriber(Says("prompt"), backup, after_s=5), b"12") == "prompt"
+    assert backup.heard == []
+    down = Says(ServiceError("down"))
+    assert stt.transcribe_recording(HedgedTranscriber(down, backup, after_s=60), b"12") == "backup"
+    with pytest.raises(ServiceError, match="backup down"):
+        both = HedgedTranscriber(down, Says(ServiceError("backup down")), after_s=60)
+        stt.transcribe_recording(both, b"12")
+
+
 def test_a_recording_is_read_as_16_khz_samples_whatever_it_was():
     import io
 
@@ -440,6 +504,9 @@ def test_voice_messages_go_to_deepgram_then_openai_as_requests_at_home_do(tmp_pa
     assert heard({"OPENAI_API_KEY"}, openai) == "by OpenAI" and asked[-1] == "openai"
     deepgram_up[0] = True
     assert heard({"DEEPGRAM_API_KEY"}, None) == "by Deepgram"
+    # A request said aloud has someone waiting: the backup is asked as soon as Deepgram is slow, not only if it fails.
+    cfg, _ = with_keys(shipped, both | {"CARTESIA_API_KEY", "CEREBRAS_API_KEY"})
+    assert isinstance(make_recording_transcriber(cfg, env, openai, spoken=True), HedgedTranscriber)
 
 
 def test_the_choices_just_offered_go_to_deepgram_as_keyterms(monkeypatch):

@@ -33,8 +33,10 @@ DEEPGRAM_URL = "wss://{host}/v1/listen"
 DEEPGRAM_FILE_URL = "https://{host}/v1/listen"
 # A whole recording takes Deepgram about a tenth of its length; this is for a few minutes of it, with room.
 FILE_TIMEOUT_S = 30.0
-# A request said aloud ([home] local_first): seconds of audio, back in well under one.
+# A request said aloud ([home] local_first, a voice picked out over the TV): seconds of audio, back in well under one.
 SPOKEN_FILE_TIMEOUT_S = 10.0
+# With someone waiting for that, the backup is asked too once the first service has taken this long.
+BACKUP_AFTER_S = 1.5
 FLUX_URL = "wss://{host}/v2/listen"
 FLUX_MODEL = "flux-general-en"
 
@@ -742,3 +744,56 @@ class _FallbackSession:
     def close(self) -> None:
         self._main.close()
         self._backup.close()
+
+
+class HedgedTranscriber:
+    """For a finished recording someone's waiting on: `transcriber`'s words, and `backup` asked for them too once it
+    has failed or taken `after_s`, whichever answers first. A service that hangs costs `after_s`, not its whole
+    timeout. The slower one's answer is dropped when it comes."""
+
+    def __init__(self, transcriber: Transcriber, backup: Transcriber, after_s: float = BACKUP_AFTER_S):
+        self._transcriber, self._backup, self._after_s = transcriber, backup, after_s
+
+    def session(self, expect: tuple[str, ...] = ()) -> Session:
+        return BufferedSession(lambda pcm: self._transcribe(pcm, expect))
+
+    def _transcribe(self, pcm: bytes, expect: tuple[str, ...]) -> str:
+        answers: queue.Queue[tuple[bool, str | None, Exception | None]] = queue.Queue()
+
+        def ask(transcriber: Transcriber, is_backup: bool) -> None:
+            def run() -> None:
+                try:
+                    session = transcriber.session(expect)
+                    try:
+                        session.feed(pcm)
+                        session.finish()
+                        answers.put((is_backup, session.transcript(), None))
+                    finally:
+                        session.close()
+                except Exception as e:  # noqa: BLE001 - raised below, if the other one has no answer either
+                    answers.put((is_backup, None, e))
+
+            # carried: what it costs is still counted for whoever's turn this is
+            threading.Thread(target=usage.carried(run), daemon=True, name="stt-hedge").start()
+
+        ask(self._transcriber, False)
+        try:
+            _, text, error = answers.get(timeout=self._after_s)
+            if error is None:
+                return text
+            print(f"(speech to text failed: {error!r}; using the backup)")
+            waiting = 1
+        except queue.Empty:
+            print(f"(speech to text: no answer in {self._after_s:g} s; asking the backup too)")
+            waiting = 2
+        ask(self._backup, True)
+        failed: dict[bool, Exception] = {}
+        for _ in range(waiting):
+            is_backup, text, error = answers.get()  # each service has a timeout of its own
+            if error is None:
+                if waiting == 2:
+                    print(f"(speech to text: {'the backup' if is_backup else 'the first one'} answered first)")
+                return text
+            print(f"(speech to text failed: {error!r})")
+            failed[is_backup] = error
+        raise failed[True]
