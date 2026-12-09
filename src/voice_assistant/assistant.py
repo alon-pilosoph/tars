@@ -292,7 +292,7 @@ class Assistant:
         elsewhere: Callable[[dict], bool] | None = None,
         skill_clock: SkillClock | None = None,
         commands: HouseCommands | None = None,
-        goodbye: Callable[[], None] | None = None,
+        goodbye: Callable[[str], None] | None = None,
         rooms: Rooms | None = None,
         room: str = MAIN,
         web: bool = False,
@@ -338,7 +338,7 @@ class Assistant:
         self._elsewhere = elsewhere
         self._skill_clock = skill_clock
         self.commands = commands
-        self._goodbye = goodbye  # what ending a conversation does in the house too: the LED panel dark
+        self._goodbye = goodbye  # what ending a conversation does in the house too: the LED panel says it, then dark
         self.reminder_tools: ReminderTools | None = None
         self._reminder_clock: Clock | None = None
         self.use_reminders(reminders)
@@ -1404,7 +1404,7 @@ class Assistant:
                 return
             if self._goodbye:
                 try:
-                    self._goodbye()
+                    self._goodbye(line)
                 except Exception as e:  # noqa: BLE001 - the goodbye is said regardless
                     print(f"(couldn't do the goodbye's part in the house: {e!r})")
             self.brain.remember_exchange(prompt, line)

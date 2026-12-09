@@ -391,7 +391,7 @@ def test_off_darkens_the_panel(tmp_path):
     assert panel.cleared == 1
 
 
-def test_lights_out_darkens_every_panel_quietly(tmp_path):
+def test_lights_out_without_a_line_darkens_every_panel_quietly(tmp_path):
     import time
 
     on, off = SeenPanel(), SeenPanel(off=True)
@@ -473,7 +473,7 @@ def test_lights_out_reaches_a_panel_behind_the_hub(tmp_path, capsys):
     while "over" not in said and time.monotonic() < deadline:
         time.sleep(0.01)
         said += capsys.readouterr().out
-    assert panel.cleared == 1 and said == "(home: display off, the conversation's over: done: the display is dark)\n"
+    assert panel.cleared == 1 and said == "(home: display, the conversation's over: done: the display is dark)\n"
 
 
 def two_painted(tmp_path) -> Display:
@@ -514,3 +514,73 @@ def test_saving_one_thats_gone_says_so_and_saves_nothing(tmp_path):
     with pytest.raises(HomeError, match="that's a castle, not the fox"):
         d.call("save", {"goal": "the fox"}, Collected().request)
     assert kept(d) == []
+
+
+def wait_for(cond, seconds=2.0):
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not cond() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return cond()
+
+
+def test_words_go_on_the_panel_in_the_font_and_colours_asked(tmp_path):
+    panel = SeenPanel()
+    d = Display("display", OpenAIImages(Images()), tmp_path, panel)
+    answer = d.call("write", {"goal": "News time", "font": "sporty", "colors": "#ff0000, cyan"}, Collected().request)
+    assert answer.startswith("done: the panel shows 'News time' in sporty, for 10 minutes")
+    (frame,) = panel.frames
+    lit = {tuple(c) for c in frame.reshape(-1, 3) if c.any()}
+    assert lit == {(255, 0, 0), (0, 255, 255)}  # a line each
+
+
+def test_words_go_dark_after_their_minutes_unless_something_came_since(tmp_path):
+    panel = SeenPanel()
+    d = Display("display", OpenAIImages(Images()), tmp_path, panel)
+    d.call("write", {"goal": "Hi", "minutes": 0.002}, Collected().request)  # about a tenth of a second
+    assert wait_for(lambda: panel.cleared == 1)
+    d.call("write", {"goal": "Hi", "minutes": 0.002}, Collected().request)
+    d.call("write", {"goal": "Still here", "minutes": 0}, Collected().request)  # until turned off
+    import time
+
+    time.sleep(0.3)
+    assert panel.cleared == 1  # the first words' timer didn't darken the later ones
+
+
+def test_bad_words_are_said_back(tmp_path):
+    d = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
+    with pytest.raises(HomeError, match="no font called 'comic'.*sporty"):
+        d.call("write", {"goal": "Hi", "font": "comic"}, Collected().request)
+    with pytest.raises(HomeError, match="isn't a colour"):
+        d.call("write", {"goal": "Hi", "colors": "sparkly"}, Collected().request)
+    with pytest.raises(HomeError, match="too much to fit in woven"):
+        d.call("write", {"goal": "Welcome back to the house", "font": "woven"}, Collected().request)
+    with pytest.raises(HomeError, match="nothing to write on"):
+        Display("display", OpenAIImages(Images()), tmp_path).call("write", {"goal": "Hi"}, Collected().request)
+
+
+def test_the_goodbye_is_written_then_dark_behind_the_hub_too(tmp_path, monkeypatch, capsys):
+    from voice_assistant.hub import behind_hub
+
+    monkeypatch.setattr(display, "GOODBYE_S", 0.05)
+    panel = SeenPanel()
+    home = SimpleNamespace(devices={"display": Display("display", OpenAIImages(Images()), tmp_path, panel)}, ha=None)
+    behind_hub(home)
+    display.lights_out(home)("You're welcome.")
+    assert wait_for(lambda: panel.cleared == 1)
+    (frame,) = panel.frames
+    assert frame.any()
+    said = capsys.readouterr().out
+    assert "the conversation's over: done: the panel shows \"You're welcome.\"" in said
+
+
+def test_the_model_is_told_the_fonts_and_that_the_panel_is_its_own(tmp_path):
+    with_panel = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
+    assert "sporty (" in with_panel.what() and "woven (" in with_panel.what()
+    assert "yours to write on" in with_panel.rules()
+    without = Display("display", OpenAIImages(Images()), tmp_path)
+    assert "write (" not in without.what() and without.rules() == ""
+    spec = home_tool({"display": with_panel})
+    assert {"font", "colors"} <= set(spec["parameters"]["properties"])
+    assert "write" in spec["parameters"]["properties"]["action"]["enum"]
