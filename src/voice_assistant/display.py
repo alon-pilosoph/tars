@@ -3,8 +3,9 @@ something, TARS has an image model paint it as pixel art, puts that art on the p
 of how the panel shows it to the asker's TARS page and chat. With the panel's address (host), the frame also goes to
 the panel itself: an Adafruit MatrixPortal S3 on our own firmware (firmware/led-panel), over the house's Wi-Fi.
 
-Every picture is kept, with what was asked for and the prompt sent for it (display/history): "show me the fox again"
-puts it back on the panel without painting it again. "Off" darkens the panel, and so does ending a conversation
+A picture is kept only when they ask for that ("save it"), with what was asked for and the prompt sent for it
+(display/history): "show me the fox again" puts it back on the panel without painting it again. One that isn't saved
+is there until the next is drawn. "Off" darkens the panel, and so does ending a conversation
 ("thanks", "that's all": lights_out).
 
 Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
@@ -34,7 +35,7 @@ import numpy as np
 from . import usage
 from .conversations import FILE, SentItem
 from .files import atomic_write
-from .home import DELETE, DRAW, OFF, SHOW, STATUS, Device, HomeError, Request
+from .home import DELETE, DRAW, OFF, SAVE, SHOW, STATUS, Device, HomeError, Request
 
 SIZE = 64
 RETRO, OPENAI = "retrodiffusion", "openai"  # who paints ([[home.devices]] service)
@@ -46,6 +47,7 @@ MODEL = "gpt-image-2.6-sunburst"  # it kept to the asked grid where chatgpt-imag
 QUALITY = "medium"
 TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
 FRAME_FILE = Path("display") / "last.png"
+LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, who painted it, when
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
 LISTED = 15  # pictures drawn before, newest first, in the status the model reads
 PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KEY
@@ -408,7 +410,7 @@ def _words(text: str) -> set[str]:
 
 
 class Display(Device):
-    actions = (STATUS, DRAW, SHOW, DELETE, OFF)
+    actions = (STATUS, DRAW, SHOW, SAVE, DELETE, OFF)
 
     def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
         super().__init__(name)
@@ -423,10 +425,11 @@ class Display(Device):
             "fills in the details) paints it as pixel art, "
             + ("shows it on the panel, " if self.panel else "")
             + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; show (goal: "
-            "which picture drawn before, as its status lists them) puts one back without painting it again, free; "
-            "delete (goal: which, as its status lists them, one a call) drops a picture from those kept, for good, "
-            "only when they ask for that; off darkens the panel. Asked to show something again, show it rather than "
-            "draw it anew"
+            "which picture, the last drawn or one saved, as its status lists them) puts it back without painting it "
+            "again, free; save keeps the last picture drawn, only when they ask to save or keep it: no other is kept, "
+            "and you never offer; delete (goal: which, as its status lists them, one a call) drops a saved picture "
+            "for good, only when they ask for that; off darkens the panel. Asked to show something again, "
+            "show it rather than draw it anew"
         )
 
     def status(self) -> str:
@@ -437,14 +440,18 @@ class Display(Device):
             if self.panel
             else "no panel set (host), so pictures go to the TARS page and chat only"
         )
-        drawn = self.history()[:LISTED]
-        listed = "; ".join(f"{e['goal']} ({e['when'][:10]})" for e in drawn)
-        return f"{self.name}: {last}; {where}" + (f"; drawn before, newest first: {listed}" if drawn else "")
+        unsaved, saved = self._unsaved(), self.history()[:LISTED]
+        listed = "; ".join(f"{e['goal']} ({e['when'][:10]})" for e in saved)
+        return (
+            f"{self.name}: {last}; {where}"
+            + (f"; the last one drawn, not saved: {unsaved['goal']}" if unsaved else "")
+            + (f"; saved, newest first: {listed}" if saved else "; none saved")
+        )
 
     # The history
 
     def history(self) -> list[dict]:
-        """Every picture drawn, newest first: goal, prompt, painter, when, file (under display/history)."""
+        """Every picture saved, newest first: goal, prompt, painter, when, file (under display/history)."""
         path = self._root / HISTORY_DIR / "history.jsonl"
         try:
             lines = path.read_text().splitlines()
@@ -458,25 +465,52 @@ class Display(Device):
                 continue  # a line cut short by a crash: the rest still count
         return entries[::-1]
 
-    def _keep(self, goal: str, frame: np.ndarray) -> None:
-        when = datetime.now().astimezone()
-        slug = "-".join(re.findall(r"[a-z0-9]+", goal.lower())[:6]) or "picture"
-        folder = self._root / HISTORY_DIR
-        name = f"{when:%Y%m%d-%H%M%S}-{slug}.png"
-        entry = {"when": when.isoformat(timespec="seconds"), "goal": goal, "prompt": self.painter.prompt(goal),
-                 "painter": self.painter.name, "file": name}  # fmt: skip
+    def _drew(self, goal: str, frame: np.ndarray) -> None:
+        """The last picture and what it is, in place of the one before: gone with the next, unless it's saved."""
+        entry = {"when": datetime.now().astimezone().isoformat(timespec="milliseconds"), "goal": goal,
+                 "prompt": self.painter.prompt(goal), "painter": self.painter.name}  # fmt: skip
         with self._history_lock:
-            folder.mkdir(parents=True, exist_ok=True)
-            atomic_write(folder / name, png(frame))
+            atomic_write(self._root / FRAME_FILE, png(frame))
+            atomic_write(self._root / LAST_FILE, json.dumps(entry))
+
+    def last(self) -> dict | None:
+        """The last picture drawn, saved or not; None if there's none, or nothing says what it is."""
+        try:
+            entry = json.loads((self._root / LAST_FILE).read_text())
+        except FileNotFoundError, ValueError:
+            return None
+        return entry if (self._root / FRAME_FILE).exists() else None
+
+    def _unsaved(self) -> dict | None:
+        last = self.last()
+        return last if last and all(e["when"] != last["when"] for e in self.history()) else None
+
+    def _save(self, asked: str) -> str:
+        """The last picture drawn, kept with those saved. `asked`: which they said, if they did: another one is gone."""
+        with self._history_lock:
+            last = self.last()
+            if last is None:
+                raise HomeError("there's no picture to save: nothing's been drawn")
+            goal = last["goal"]
+            if _words(asked) and not _words(asked) & _words(goal):
+                raise HomeError(f"only the last picture drawn can be saved, and that's {goal}, not {asked}")
+            if self._unsaved() is None:
+                return f"done: {goal} was saved already"
+            slug = "-".join(re.findall(r"[a-z0-9]+", goal.lower())[:6]) or "picture"
+            folder = self._root / HISTORY_DIR
+            name = f"{datetime.fromisoformat(last['when']):%Y%m%d-%H%M%S}-{slug}.png"
+            atomic_write(folder / name, (self._root / FRAME_FILE).read_bytes())
             with open(folder / "history.jsonl", "a") as f:
-                f.write(json.dumps(entry) + "\n")
+                f.write(json.dumps(last | {"file": name}) + "\n")
+        return f"done: {goal} is saved"
 
     def _find(self, asked: str) -> dict:
-        """The picture drawn before that `asked` means: its goal exactly, else the most words in common, newest on a
-        tie."""
-        drawn = self.history()
+        """The picture `asked` means, the last drawn or one saved: its goal exactly, else the most words in common,
+        newest on a tie."""
+        unsaved = self._unsaved()
+        drawn = ([unsaved] if unsaved else []) + self.history()
         if not drawn:
-            raise HomeError("nothing's been drawn yet")
+            raise HomeError("no picture is saved, and nothing's been drawn since")
         said = asked.strip().lower()
         for e in drawn:
             if e["goal"].strip().lower() == said:
@@ -485,11 +519,11 @@ class Display(Device):
         best = max(drawn, key=lambda e: len(words & set(re.findall(r"[a-z0-9]+", e["goal"].lower()))))
         if not words & set(re.findall(r"[a-z0-9]+", best["goal"].lower())):
             listed = "; ".join(e["goal"] for e in drawn[:LISTED])
-            raise HomeError(f"nothing drawn like {asked!r}; drawn before: {listed}")
+            raise HomeError(f"no picture like {asked!r} is kept; there are: {listed}")
         return best
 
     def _delete(self, asked: str) -> str:
-        """The pictures kept as `asked`, gone for good: by what was asked for them exactly, else by its words when
+        """The pictures saved as `asked`, gone for good: by what was asked for them exactly, else by its words when
         only one picture has them all. Never a best guess, as showing one is: nothing brings a picture back."""
         if not asked:
             raise HomeError("say which picture, as goal")
@@ -499,7 +533,7 @@ class Display(Device):
             said = asked.strip().lower()
             found = [g for g in goals if g == said] or [g for g in goals if _words(said) and _words(said) <= _words(g)]
             if not found:
-                raise HomeError(f"nothing drawn like {asked!r}; drawn before: {'; '.join(goals[:LISTED]) or 'nothing'}")
+                raise HomeError(f"none saved like {asked!r}; saved: {'; '.join(goals[:LISTED]) or 'none'}")
             if len(found) > 1:
                 raise HomeError(f"{asked!r} could be any of these, so ask which: {'; '.join(found[:LISTED])}")
             gone = [e for e in drawn if e["goal"].strip().lower() == found[0]]
@@ -512,9 +546,10 @@ class Display(Device):
                 path = folder / Path(e["file"]).name
                 if last.exists() and path.exists() and last.read_bytes() == path.read_bytes():
                     last.unlink()
+                    (self._root / LAST_FILE).unlink(missing_ok=True)
                 path.unlink(missing_ok=True)
         many = f"all {len(gone)} pictures" if len(gone) > 1 else "the picture"
-        return f"done: {many} of {gone[0]['goal']} deleted from those kept; what the panel shows is as it was"
+        return f"done: {many} of {gone[0]['goal']} deleted from those saved; what the panel shows is as it was"
 
     def slow(self, action: str, args: dict) -> bool:
         return action == DRAW
@@ -523,6 +558,8 @@ class Display(Device):
         if action in (SHOW, DELETE):
             which = str(args.get("goal") or args.get("title") or "").strip()  # a model may take it for a title
             return self._again(which, request) if action == SHOW else self._delete(which)
+        if action == SAVE:
+            return self._save(str(args.get("goal") or args.get("title") or "").strip())
         if action == OFF:
             if not self.panel:
                 raise HomeError(f"the {self.name} has no panel set (host)")
@@ -538,8 +575,7 @@ class Display(Device):
         if usage.capped():
             raise HomeError("this month's spending cap is reached, so no picture: each one costs money")
         frame = fit(self.painter.paint(goal))
-        atomic_write(self._root / FRAME_FILE, png(frame))
-        self._keep(goal, frame)
+        self._drew(goal, frame)
         name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
         request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
         sent = f"a picture of {goal} as the panel shows it is on the TARS page and in the chat"
@@ -552,13 +588,14 @@ class Display(Device):
         return f"done: the panel shows {goal}, and {sent}"
 
     def _again(self, asked: str, request: Request) -> str:
-        """A picture drawn before, back on the panel (or, without one, in the chat): nothing painted, nothing paid."""
+        """The last picture or a saved one, back on the panel (or, with none, in the chat): nothing painted or paid."""
         if not asked:
             raise HomeError("say which picture, as goal")
         from PIL import Image
 
         entry = self._find(asked)
-        frame = np.asarray(Image.open(self._root / HISTORY_DIR / entry["file"]).convert("RGB"))
+        path = self._root / HISTORY_DIR / entry["file"] if "file" in entry else self._root / FRAME_FILE
+        frame = np.asarray(Image.open(path).convert("RGB"))
         goal = entry["goal"]
         if self.panel:
             try:
