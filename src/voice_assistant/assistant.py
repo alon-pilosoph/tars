@@ -57,7 +57,7 @@ from .stt import BufferedSession, Session, Transcriber
 from .takes import MUTED, Take, TakeDesk, level
 from .tts import Voice
 from .tvwatch import TvWatch
-from .verify import ASK
+from .verify import ANSWER, ASK
 from .wake import DUE
 
 CAPPED_LINE = usage.CAPPED_LINE
@@ -214,6 +214,15 @@ class Utterance:
     echo_of: str | None = None  # what TARS was saying, with the mic open, while this was recorded
 
 
+# A follow-up that's TARS's name and no more ("Hey, TARS.", "A tars."), and one said to TARS by name.
+_ONLY_NAME = re.compile(r"(?:(?:say|hey|hi|ok|okay|a|yo|oh)\s+)*tars")
+_BY_NAME = re.compile(r"(?:hey|hi|ok|okay)\s+tars\s+\S")
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
 @dataclass
 class Answer:
     """A request, transcribed, and the reply being made to it, not yet heard by anyone."""
@@ -229,6 +238,7 @@ class Answer:
     sentences: list[tuple[float, str]] = field(default_factory=list)  # (when it was written, the sentence)
     on_pi: bool = False  # a house command, done without the model (commands.py)
     closes: bool = False  # "thanks", "that's all": answered with a line made ahead, and the conversation ends
+    called: bool = False  # a follow-up that was only TARS's name: a call, to be greeted like one
 
 
 class _MadeAhead:
@@ -314,6 +324,7 @@ class Assistant:
         self.error_lines = ERROR_LINES["dry" if humor >= DRY_FROM_HUMOR else "plain"]
         self.closing_lines = closing.LINES["dry" if humor >= DRY_FROM_HUMOR else "plain"]
         self.timings: dict[str, float] = {}  # the last answer's latency by stage, in seconds
+        self._called: Wake | None = None  # its name was said during a follow-up: a call to be greeted
         self._woke_at: float | None = None  # when the wake word was confirmed, for how soon TARS greeted it
         self._greet_s: float | None = None
         self._only_echo = False  # the last request heard was nothing but a trace of TARS's own greeting
@@ -975,6 +986,17 @@ class Assistant:
         else:
             session = BufferedSession(_over_the_cap) if usage.capped() else self.transcriber.session(expect)
         draft: Draft[Answer] | None = None
+        # Its name said during a follow-up is a call, whatever else is being said: nothing else listens for it then.
+        watch_name = getattr(self.body, "watch_name", None) if follow_up and tag is None else None
+        watch = watch_name() if watch_name else None
+
+        def hear(pcm: bytes) -> None:
+            session.feed(pcm)
+            if watch:
+                watch.feed(pcm)
+
+        def stopped() -> bool:
+            return self._stop.is_set() or bool(watch and watch.called.is_set())
 
         def paused(pcm: bytes) -> None:
             nonlocal draft
@@ -992,12 +1014,12 @@ class Assistant:
         try:
             recorded = self.body.record(
                 start_timeout_s=start_timeout_s,
-                on_audio=session.feed,
+                on_audio=hear,
                 # Local first, nothing is heard until the turn is over: no answer is started in a pause.
                 on_pause=None if self.commands and self.commands.local_first else paused,
                 on_resume=resumed,
                 turn_state=session.turn_state,
-                stop=self._stop.is_set,
+                stop=stopped,
                 max_s=max_s,
                 lead=_found(after_name),
                 **({"speech": focus} if focus else {}),
@@ -1007,6 +1029,12 @@ class Assistant:
             resumed()
             session.close()
             raise
+        finally:
+            if watch:
+                watch.close()
+        if watch and watch.called.is_set() and not self._stop.is_set():
+            self._called = Wake(ANSWER, watch.audio, watch.after_name)
+            recorded = None
         if recorded is None:
             resumed()
             session.close()
@@ -1062,17 +1090,27 @@ class Assistant:
         wake: Wake,
         asked: str,
     ) -> None:
-        heard, pardoned, self._last_reply = first, False, asked
-        if heard is None:
+        heard, pardoned, self._last_reply, self._called = first, False, asked, None
+
+        def first_request(wake: Wake) -> Utterance | None:
             if greet == ALWAYS:
-                heard = self.greet_and_listen(wake)
-            elif greet == PAUSE and greet_after_s:
+                return self.greet_and_listen(wake)
+            if greet == PAUSE and greet_after_s:
                 heard = self.listen(start_timeout_s=greet_after_s + self._behind(), after_name=wake.after_name)
                 if heard is None:
                     self.greet()
                     heard = self.listen()
-            else:
-                heard = self.listen(after_name=wake.after_name)
+                return heard
+            return self.listen(after_name=wake.after_name)
+
+        def called_again() -> Utterance | None:
+            """What's asked after TARS's name was said in a follow-up, greeted as after any wake."""
+            wake, self._called, self._woke_at = self._called, None, time.monotonic()
+            print("(called by name during a follow-up)")
+            return first_request(wake)
+
+        if heard is None:
+            heard = first_request(wake)
         if heard is None:
             print("(didn't hear anything)")
             self.journal.nobody_spoke()
@@ -1097,6 +1135,11 @@ class Assistant:
             if self._stop.is_set():
                 print("(stopped)")
                 return
+            if self._called:
+                heard = called_again()
+                if heard is None:
+                    return
+                continue
             if not answered and heard.echo_of and self._only_echo:
                 # All it heard was a trace of its own greeting: the request is still to come.
                 heard = self.listen()
@@ -1130,6 +1173,8 @@ class Assistant:
             else:
                 print(f"(listening {follow_up_s:.0f}s for a follow-up)")
                 heard = self.listen(start_timeout_s=follow_up_s, follow_up=True, expect=offered(self._last_reply))
+            if heard is None and self._called:
+                heard = called_again()
             if heard is None:
                 return
 
@@ -1173,6 +1218,10 @@ class Assistant:
             self._only_echo = not answer.text
             if not answer.text:
                 heard.draft.keep()
+                return False
+            if answer.called:
+                heard.draft.keep()
+                self._called = Wake(ANSWER, None, None)
                 return False
             if answer.error:
                 raise answer.error
@@ -1278,6 +1327,11 @@ class Assistant:
         if not text or draft.cancelled:
             return answer
         self._show("you", text)
+        if follow_up and tag is None:
+            if _ONLY_NAME.fullmatch(_plain(text)):
+                answer.called = True
+                return answer
+            follow_up = not _BY_NAME.match(_plain(text))  # "hey TARS, ..." is meant for TARS: never skipped
         prompt = self._prompt(text, answer.who.name, follow_up, tag)
         room = "" if self.rooms.single else self.room
         request = Request(

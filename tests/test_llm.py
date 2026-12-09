@@ -343,11 +343,12 @@ def test_send_runs_the_tool_then_speaks_the_confirmation():
     output = "sent: 'Pasta al pomodoro' is on the TARS page; it needs sending only once"
     assert second["input"][-1] == {"type": "function_call_output", "call_id": "call_1_0", "output": output}
     "".join(brain.stream_reply("thanks"))
-    assert client.requests[2]["input"][:3] == [  # the exchange is remembered, its tool calls aren't
-        {"role": "user", "content": "send me a pasta recipe"},
-        {"role": "assistant", "content": "Sent it. It's on the TARS page."},
-        {"role": "user", "content": "thanks"},
-    ]
+    asked, call, answered, said, thanks = client.requests[2]["input"][:5]  # the exchange is remembered, and what it did
+    assert asked == {"role": "user", "content": "send me a pasta recipe"}
+    assert (call["type"], call["name"]) == ("function_call", "send") and '"body"' not in call["arguments"]
+    assert answered == {"type": "function_call_output", "call_id": call["call_id"], "output": output}
+    assert said == {"role": "assistant", "content": "Sent it. It's on the TARS page."}
+    assert thanks == {"role": "user", "content": "thanks"}
 
 
 def test_a_bad_send_is_explained_to_the_model_not_sent():
@@ -1240,6 +1241,9 @@ def test_a_reply_that_ends_on_a_promise_goes_to_openai():
         ("Got it. I'm looking into it.", True),
         ("It's 21 degrees. Let me check", True),
         ("It's 21 degrees.", False),
+        ("Let me put it back.", True),
+        ("That was my mistake. Doing it now.", True),
+        ("Let me know if you want more.", False),
         ("Give me one second to say it's sunny.", False),
         ("Which one, the first or the second?", False),
         ("", False),
@@ -1712,3 +1716,56 @@ def test_planning_is_never_what_the_quick_model_says_it_can_t_do_when_it_can_han
     assert f"never what you can't do: {PONDER}." in said and "a party" in NEEDS_THINKING
     web_only = [(LOOK_UP, "Another model can.", ["the weather"], ["what's the weather?"])]
     assert "never what you can't do" not in abilities(["say the time"], web_only, ["make phone calls"])
+
+
+@pytest.mark.parametrize(
+    "reply, kept",
+    [
+        ("One moment. The fox is on the panel.", "One moment. "),
+        ("Let me put it back. There it is.", "Let me put it back. "),
+        ("No, I didn't. Doing it now. There it is.", "No, I didn't. Doing it now. "),
+    ],
+)
+def test_a_promise_with_nothing_done_never_goes_on_to_say_its_done(reply, kept):
+    """With no tool called, what follows "One moment." is made up: the turn is OpenAI's from there."""
+    brain, openai, _ = cerebras_brain(lambda m: reply)
+    assert "".join(brain.stream_reply("draw a fox")) == f"{kept}From OpenAI."
+    assert brain.answered_by == llm.LOOKED_UP and len(openai.requests) == 1
+
+
+def test_a_promise_cut_anywhere_in_the_stream_is_still_seen():
+    pieces = iter(["One mom", "ent.", " ", "The f", "ox is on."])
+    assert "".join(llm.until_an_empty_promise(pieces, [])) == "One moment. "
+
+
+def test_after_a_tool_call_a_promise_is_only_words():
+    said = "One moment. The fox is on the panel."
+    assert "".join(llm.until_an_empty_promise(iter([said]), [("home", "{}", "done")])) == said
+
+
+def test_the_quick_model_sees_what_it_did_in_earlier_turns(tmp_path):
+    brain, _, cerebras, _ = quick_with_tools(tmp_path, [("remind", REMIND)])
+    "".join(brain.stream_reply("pasta timer"))
+    "".join(brain.stream_reply("and another"))
+    _, asked, call, answered, said, again, *_ = next(
+        r["messages"] for r in cerebras.requests if r["messages"][-1].get("content") == "and another"
+    )
+    assert asked["content"] == "pasta timer" and again["content"] == "and another"
+    assert call["tool_calls"][0]["function"]["name"] == "remind" and call["role"] == "assistant"
+    assert answered["role"] == "tool" and answered["tool_call_id"] == call["tool_calls"][0]["id"]
+    assert said == {"role": "assistant", "content": "Pasta timer, twelve minutes."}
+
+
+def test_tars_own_waiting_line_isnt_kept_as_the_models_words():
+    brain, _, _ = cerebras_brain(lambda m: "ok")
+    writing = llm._Writing()
+    writing.did.append(("home", "{}", "done: the panel shows a fox"))
+    brain._remember(f"{llm.ONE_MOMENT} The fox is on the panel.", writing)
+    assert brain._history[-1]["content"] == "The fox is on the panel."
+
+
+def test_a_model_with_no_tools_isnt_shown_calls():
+    call = {"type": "function_call", "call_id": "c", "name": "home", "arguments": "{}"}
+    output = {"type": "function_call_output", "call_id": "c", "output": "done"}
+    words = {"role": "user", "content": "hi"}
+    assert llm._as_chat([call, output, words], tools=False) == [words]

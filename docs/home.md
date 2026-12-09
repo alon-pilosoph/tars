@@ -320,11 +320,15 @@ panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_P
 the firmware's `secrets.h`). **off** darkens it, and so does ending a conversation: "Hey TARS... thanks" (or "that's all")
 after a picture puts the panel out, in the background, while TARS says its goodbye.
 
-Every picture is kept in `display/history`: a PNG each, and `history.jsonl` with what was asked, the prompt sent for
-it, who painted it and when. The display's status lists them, newest first, so "show me the fox again" (**show**)
-puts the one asked for back on the panel without painting it again or paying for it; without the panel it goes to the
-chat instead. Brightness is the board's Up and Down buttons, nine steps from off, capped so one USB-C
-supply runs it all. The last lit step is kept across restarts; off is for now, and the next picture lights it again.
+A picture is kept only when someone asks: "save it" (**save**) puts the last one drawn in `display/history`, a PNG each,
+and `history.jsonl` with what was asked, the prompt sent for it, who painted it and when. One nobody saved is gone from
+there once the next is drawn (the copy posted to the page and chat stays in them). The display's status lists the last
+one and those saved, newest first, so "show me the fox again" (**show**) puts the one asked for back on the panel
+without painting it again or paying for it; without the panel it goes to the chat instead. "Delete the fox" (**delete**)
+drops a saved one, its PNG too, for good: the one saved in those words, or the only one they fit; when they fit several,
+TARS asks which and deletes nothing. Brightness is the board's Up and Down buttons, nine steps from off, capped so one
+USB-C supply runs it all. The last lit step is kept across restarts; off is for now, and the next picture lights it
+again.
 
 Putting it together:
 

@@ -323,6 +323,11 @@ PROMISES = frozenset(
         "i'm looking into it", "i'm on it",
     }
 )  # fmt: skip
+# "Let me put it back.", "Doing it now.": something about to be done, whatever it is. Not "let me know", "let me guess".
+_ABOUT_TO = re.compile(
+    r"let me (?!know\b|guess\b|think\b|explain\b|say\b|tell\b|rephrase\b|put it (?:this|another) way)|"
+    r"(?:doing|trying) (?:it|that|this)?\s*(?:now|again)\b|i'll (?:try|do) (?:it|that|again)\b"
+)
 _LAST_SENTENCE = re.compile(r"(?:^|[.!?…]\s+)([^.!?…]+)[.!?…\s]*$")
 
 
@@ -331,8 +336,22 @@ def ends_on_promise(text: str) -> bool:
     last = _LAST_SENTENCE.search(text.strip())
     if not last:
         return False
-    sentence = last[1].strip().lower()
-    return sentence in PROMISES or sentence.rsplit(",", 1)[-1].strip() in PROMISES  # "Okay, one moment"
+    sentence = last[1].strip().lower().replace("’", "'")
+    parts = (sentence, sentence.rsplit(",", 1)[-1].strip())  # "Okay, one moment"
+    return any(p in PROMISES or _ABOUT_TO.match(p) for p in parts)
+
+
+def until_an_empty_promise(pieces: Iterable[str], did: list) -> Iterator[str]:
+    """`pieces`, stopped where the reply goes on after a promise ("One moment.") with no tool called (`did` is empty):
+    what it says next is what it would have said had it done it ("It's on the panel.")."""
+    said = ""
+    for piece in pieces:
+        for word in re.findall(r"\s+|\S+", piece):
+            over = said[-1:].isspace() and said.rstrip()[-1:] in tuple(".!?…")
+            if over and not word.isspace() and not did and ends_on_promise(said):
+                return
+            said += word
+            yield word
 
 
 FILE_TYPES = {".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".ics": "text/calendar"}
@@ -820,6 +839,8 @@ class _Writing:
         # The quick model's tool calls and their results, as Responses API items, for a model it hands over to.
         self.quick_calls: list[dict] = []
         self.request = Request()  # the turn it answers, for the home tool
+        # Every tool call of either model's and what came back, for the conversation (_did).
+        self.did: list[tuple[str, str, str]] = []
         # Its tool calls that failed, by (name, arguments): the error, and how many times.
         self.failed: dict[tuple[str, str], tuple[str, int]] = {}
         self.repeated = False  # it made one that failed twice again
@@ -827,6 +848,47 @@ class _Writing:
         self.redone = False  # written again without the web, after a change was held back for it (REDO_WITHOUT_WEB)
         self.quick = False  # the quick model is answering: its tool calls go through QuickChat._call_tool
         self.hand_over = False  # a tool call of the quick model's needs OpenAI's tools: it stops, and hands over
+
+
+DID = "did"  # a reply's tool calls, in the history: never sent as it is (_with_what_it_did)
+DID_CHARS = 200  # how much of what a tool answered stays in the conversation
+
+
+def _short(value):
+    """A long text (a file it sent, a list of everything on) cut to what the conversation needs of it."""
+    return value[:DID_CHARS] + "…" if isinstance(value, str) and len(value) > DID_CHARS else value
+
+
+def _with_what_it_did(history: list[dict]) -> list[dict]:
+    """The history as the models get it: each reply's tool calls and their answers before its words, as Responses API
+    items. Without them a model reads "The fox is on the panel." with nothing done for it, and learns to only say so."""
+    items, n = [], 0
+    for item in history:
+        for name, arguments, output in item.get(DID, ()):
+            n += 1
+            call = {"call_id": f"call_past_{n}"}
+            items.append({"type": "function_call", **call, "name": name, "arguments": arguments})
+            items.append({"type": "function_call_output", **call, "output": output})
+        items.append({k: v for k, v in item.items() if k != DID})
+    return items
+
+
+def _as_chat(context: list[dict], tools: bool) -> list[dict]:
+    """Responses API items as Chat Completions messages; with no `tools` to call, what was done is left out."""
+    messages = []
+    for item in context:
+        kind = item.get("type")
+        if kind not in ("function_call", "function_call_output"):
+            messages.append(item)
+        elif not tools:
+            continue
+        elif kind == "function_call":
+            function = {"name": item["name"], "arguments": item["arguments"]}
+            call = {"id": item["call_id"], "type": "function", "function": function}
+            messages.append({"role": "assistant", "content": None, "tool_calls": [call]})
+        else:
+            messages.append({"role": "tool", "tool_call_id": item["call_id"], "content": item["output"]})
+    return messages
 
 
 class OpenAIChat:
@@ -917,7 +979,7 @@ class OpenAIChat:
                     request, emit=self._emit, held_for_web=lambda: setattr(writing, "held_for_web", True)
                 )
             # Set up now rather than on the first read, so an interrupt() in between isn't lost.
-            return self._stream_reply(list(self._history), writing)
+            return self._stream_reply(_with_what_it_did(self._history), writing)
 
     def _stream_reply(
         self, context: list, writing: _Writing, said_first: str = "", think: bool = False
@@ -1082,7 +1144,12 @@ class OpenAIChat:
     def _remember(self, answer: str, writing: _Writing) -> None:
         with self._lock:
             _check(writing)
-            self._history.append({"role": "assistant", "content": answer.strip()})
+            said = {"role": "assistant", "content": answer.strip()}
+            if writing.did:
+                # ONE_MOMENT is TARS's own line before a slow call, not the model's: kept, it's copied without the call.
+                said["content"] = said["content"].removeprefix(ONE_MOMENT).strip() or said["content"]
+                said[DID] = writing.did
+            self._history.append(said)
             self._history = self._history[-MAX_TURNS * 2 :]
 
     def _emit(self, item: object) -> None:
@@ -1110,7 +1177,21 @@ class OpenAIChat:
             if output.startswith("error"):
                 writing.failed[key] = (output, times + 1)
         print(f"(tool {call.name} {_clip(call.arguments or '')}: {_clip(output)})")
+        writing.did.append(self._did(call, output))
         return output
+
+    def _did(self, call, output: str) -> tuple[str, str, str]:
+        """A tool call as the conversation keeps it: its settings that were set, and the start of what came back, but
+        for words from anywhere (a web page's), which later replies, free to change the house, aren't to read."""
+        try:
+            args = json.loads(call.arguments or "{}")
+            arguments = json.dumps({k: _short(v) for k, v in args.items() if v is not None}, ensure_ascii=False)
+        except ValueError, AttributeError:
+            arguments = "{}"
+        tool = self._toolbox.get(call.name)
+        if tool is None or tool.outside:
+            output = "(answered then; not kept)"
+        return call.name, arguments, _short(output)
 
     def _call_tool(self, call, no_links: str, writing: _Writing) -> str:
         """Called with the lock held, whichever model made it, through the toolbox. `no_links`: what this model should
@@ -1403,8 +1484,11 @@ class QuickChat(OpenAIChat):
             # Usually the whole reply is the marker; now and then it comes after a sentence ("I can't check that.
             # <look-up>").
             reply = _UpTo(quick, tuple(self._watch))
+            told = _cased(_until_it_loops(reply, service.name)) if service.at_home else reply
+            if LOOK_UP in self._markers:  # with nobody to hand it to, its words are all there is
+                told = until_an_empty_promise(told, writing.did)
             try:
-                for piece in _cased(_until_it_loops(reply, service.name)) if service.at_home else reply:
+                for piece in told:
                     answer += piece
                     yield piece
                 found = self._watch.get(reply.found)
@@ -1499,7 +1583,8 @@ class QuickChat(OpenAIChat):
         return [{**system, "content": self._quick_instructions}, *rest, {"role": "system", "content": changing}]
 
     def _quick_messages(self, context: list) -> list:
-        return [{"role": "system", "content": f"{self._quick_instructions}\n\n{self._now()}"}, *context]
+        system = {"role": "system", "content": f"{self._quick_instructions}\n\n{self._now()}"}
+        return [system, *_as_chat(context, bool(self._quick_tools))]
 
     def _quick_tools_for(self, round_: int, writing: _Writing | None = None) -> dict:
         tools = {"tools": self._quick_tools} if self._quick_tools else {}

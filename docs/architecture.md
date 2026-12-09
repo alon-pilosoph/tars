@@ -83,7 +83,12 @@ One mic stream, read in 80 ms blocks from one queue, so nothing fights over the 
    as no words, once. Once said (or typed back, or posted), that line is part of the conversation, so what comes next
    is taken as the answer to it, not as an untethered follow-up to skip. What nobody heard isn't part of it: a reply,
    or a skill's line, that couldn't be said or posted is forgotten. The conversation is sent to the LLM until it's
-   been quiet for `memory_minutes`.
+   been quiet for `memory_minutes`, each reply with the tool calls behind it and the start of what they answered (not
+   a web page's or a feed's words): shown only "the fox is on the panel", a model learns to say so and draw nothing.
+   "Hey TARS" said during a follow-up is a call like any other: the wake model and its double-check listen to what's
+   being recorded (`verify.NameWatch`), and once they hear the name the recording is dropped and TARS greets, however
+   much talk there is around it. A follow-up transcribed as only the name is one too, and one that starts with "hey
+   TARS" is never taken for overheard.
 
 The conversation (`assistant.py`) reaches the room only through its **body** (`body.py`), which does a few things
 for it: wait for a wake, and say what woke it (its name, a near miss, or something due), with the audio that woke it,
@@ -235,7 +240,8 @@ and what would make it possible, and notes it as a wish (below). Qwen hands over
 A reply from Qwen that ends on a promise with no tool call behind it ("Hebrew ones, is that it? Give me one second.",
 "Let me check", "Hang on") is handed over too, as if it had written `<look-up>`: its turn is over when its reply is, so
 otherwise nothing would follow (`llm.ends_on_promise`). Not after its own tools did something: "Done. One moment." is
-then the whole reply.
+then the whole reply. One that goes on after the promise ("One moment. The fox is on the panel.") is cut there and
+handed over the same way: with nothing done, what follows is made up (`llm.until_an_empty_promise`).
 
 With `[llm] quick_tools` on, Qwen has the reminder tools and the send tool (notes, lists and files, but not links, which
 need web search) and uses them itself, saving those turns the hand-off. A request with a part of each ("set a timer, and

@@ -335,7 +335,7 @@ def other_art() -> np.ndarray:
     return ART[::-1].copy()
 
 
-def test_every_picture_is_kept_with_what_was_asked_and_the_prompt(tmp_path):
+def test_a_saved_picture_is_kept_with_what_was_asked_and_the_prompt(tmp_path):
     painted = iter([drawn(ART), drawn(other_art())])
     model = Images()
     model.generate = lambda **kw: SimpleNamespace(
@@ -343,13 +343,15 @@ def test_every_picture_is_kept_with_what_was_asked_and_the_prompt(tmp_path):
     )
     d = Display("display", OpenAIImages(model), tmp_path, SeenPanel())
     d.call("draw", {"goal": "a red fox"}, Collected().request)
+    d.call("save", {}, Collected().request)
     d.call("draw", {"goal": "a blue whale"}, Collected().request)
+    d.call("save", {}, Collected().request)
     first, _ = d.history()[::-1]
     assert first["goal"] == "a red fox" and "a red fox" in first["prompt"] and "64x64" in first["prompt"]
     assert first["painter"] == f"OpenAI, {display.MODEL}" and first["when"]
     kept = np.asarray(Image.open(tmp_path / display.HISTORY_DIR / first["file"]))
     assert (kept == ART).all()
-    assert "drawn before, newest first: a blue whale" in d.status() and "a red fox" in d.status()
+    assert "saved, newest first: a blue whale" in d.status() and "a red fox" in d.status()
 
 
 def test_a_picture_drawn_before_comes_back_without_painting(tmp_path):
@@ -375,10 +377,10 @@ def test_show_again_without_the_panel_sends_it_to_the_chat(tmp_path):
 
 def test_show_again_says_what_there_is_when_nothing_matches(tmp_path):
     d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
-    with pytest.raises(HomeError, match="nothing's been drawn"):
+    with pytest.raises(HomeError, match="nothing's been drawn since"):
         d.call("show", {"goal": "the fox"}, Collected().request)
     d.call("draw", {"goal": "a red fox"}, Collected().request)
-    with pytest.raises(HomeError, match="drawn before: a red fox"):
+    with pytest.raises(HomeError, match="there are: a red fox"):
         d.call("show", {"goal": "a castle"}, Collected().request)
 
 
@@ -402,3 +404,113 @@ def test_lights_out_darkens_every_panel_quietly(tmp_path):
         time.sleep(0.01)
     assert on.cleared == 1  # and the one that's off didn't raise
     assert display.lights_out(None) is None
+
+
+def with_pictures(tmp_path, *goals) -> Display:
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    for goal in goals:
+        d.call("draw", {"goal": goal}, Collected().request)
+        d.call("save", {}, Collected().request)
+    return d
+
+
+def kept(d: Display) -> list[str]:
+    return [e["goal"] for e in d.history()]
+
+
+def test_a_picture_is_deleted_for_good_and_the_others_stay(tmp_path):
+    d = with_pictures(tmp_path, "a red fox", "a castle", "a blue whale")
+    file = tmp_path / display.HISTORY_DIR / d.history()[1]["file"]
+    assert file.exists()
+    assert d.call("delete", {"goal": "the castle"}, Collected().request).startswith("done: the picture of a castle")
+    assert kept(d) == ["a blue whale", "a red fox"] and not file.exists()
+    assert d.call("show", {"goal": "a red fox"}, Collected().request).startswith("done")
+    assert d.panel.cleared == 0
+
+
+def test_deleting_one_drawn_twice_deletes_both(tmp_path):
+    d = with_pictures(tmp_path, "a castle", "a red fox", "A castle")
+    assert "all 2 pictures" in d.call("delete", {"goal": "a castle"}, Collected().request)
+    assert kept(d) == ["a red fox"]
+
+
+def test_a_delete_that_could_mean_several_asks_and_deletes_nothing(tmp_path):
+    d = with_pictures(tmp_path, "a red fox", "a fox in the snow")
+    with pytest.raises(HomeError, match="ask which: a fox in the snow; a red fox"):
+        d.call("delete", {"goal": "the fox"}, Collected().request)
+    assert len(kept(d)) == 2
+    d.call("delete", {"goal": "a red fox"}, Collected().request)  # its own words exactly: that one
+    assert kept(d) == ["a fox in the snow"]
+
+
+@pytest.mark.parametrize("asked", ["", "a castle", "the fox and the castle", "the picture"])
+def test_a_delete_that_matches_nothing_deletes_nothing(tmp_path, asked):
+    d = with_pictures(tmp_path, "a red fox")
+    with pytest.raises(HomeError):
+        d.call("delete", {"goal": asked}, Collected().request)
+    assert kept(d) == ["a red fox"]
+
+
+def test_a_picture_named_as_a_title_is_shown_too(tmp_path):
+    d = with_pictures(tmp_path, "a red fox")
+    assert d.call("show", {"goal": None, "title": "the fox"}, Collected().request).startswith("done")
+
+
+def test_lights_out_reaches_a_panel_behind_the_hub(tmp_path, capsys):
+    """As a real house has it (wiring.make_home): the brain's side holds a HubDevice, never the Display itself."""
+    import time
+
+    from voice_assistant.hub import behind_hub
+
+    panel = SeenPanel()
+    devices = {"display": Display("display", OpenAIImages(Images()), tmp_path, panel),
+               "bare": Display("bare", OpenAIImages(Images()), tmp_path)}  # fmt: skip
+    home = SimpleNamespace(devices=devices, ha=None)
+    behind_hub(home)
+    assert not any(isinstance(d, Display) for d in home.devices.values())
+    display.lights_out(home)()
+    said, deadline = "", time.monotonic() + 2
+    while "over" not in said and time.monotonic() < deadline:
+        time.sleep(0.01)
+        said += capsys.readouterr().out
+    assert panel.cleared == 1 and said == "(home: display off, the conversation's over: done: the display is dark)\n"
+
+
+def two_painted(tmp_path) -> Display:
+    model, painted = Images(), iter([drawn(ART), drawn(other_art())])
+    model.generate = lambda **kw: SimpleNamespace(
+        data=[SimpleNamespace(b64_json=base64.b64encode(next(painted)).decode())], usage=None
+    )
+    return Display("display", OpenAIImages(model), tmp_path, SeenPanel())
+
+
+def test_a_picture_nobody_asked_to_save_is_gone_with_the_next(tmp_path):
+    d = two_painted(tmp_path)
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    assert d.history() == [] and not (tmp_path / display.HISTORY_DIR).exists()
+    assert "not saved: a red fox" in d.status() and "none saved" in d.status()
+    assert d.call("show", {"goal": "the fox"}, Collected().request).startswith("done")  # until then it's there
+    d.call("draw", {"goal": "a castle"}, Collected().request)
+    with pytest.raises(HomeError, match="no picture like 'the fox'"):
+        d.call("show", {"goal": "the fox"}, Collected().request)
+
+
+def test_save_keeps_the_last_picture_once(tmp_path):
+    d = two_painted(tmp_path)
+    d.call("draw", {"goal": "a red fox"}, Collected().request)
+    assert d.call("save", {"goal": "the fox"}, Collected().request) == "done: a red fox is saved"
+    assert "saved already" in d.call("save", {}, Collected().request)
+    d.call("draw", {"goal": "a castle"}, Collected().request)
+    assert kept(d) == ["a red fox"]
+    d.call("show", {"goal": "the fox"}, Collected().request)
+    assert (d.panel.frames[-1] == ART).all()  # the fox as it was drawn, not the castle drawn since
+
+
+def test_saving_one_thats_gone_says_so_and_saves_nothing(tmp_path):
+    d = with_pictures(tmp_path)
+    with pytest.raises(HomeError, match="no picture to save"):
+        d.call("save", {}, Collected().request)
+    d.call("draw", {"goal": "a castle"}, Collected().request)
+    with pytest.raises(HomeError, match="that's a castle, not the fox"):
+        d.call("save", {"goal": "the fox"}, Collected().request)
+    assert kept(d) == []

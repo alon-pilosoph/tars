@@ -1107,3 +1107,57 @@ def test_on_the_talk_page_the_person_signed_in_is_who_spoke_and_it_never_counts_
     request = brain.requests[0]
     assert brain.asked[0].startswith("[Speaker: stacey]")
     assert (request.speaker, request.by_web, request.by_voice) == ("stacey", True, False)
+
+
+@pytest.mark.parametrize("said", ["Hey, TARS.", "A tars.", "Say hey, TARS.", "TARS?"])
+def test_its_name_alone_in_a_follow_up_is_a_call(said):
+    assistant, brain = make_assistant([b"a", b"b", b"c", None], ["draw a fox", said, "turn it off"])
+    assistant.converse(follow_up_s=4.0, greet="always")
+    assert brain.asked == ["draw a fox", "turn it off"]  # greeted, then heard as a request: no follow-up tag
+    assert brain.forgotten == 0
+
+
+def test_a_follow_up_to_tars_by_name_is_never_taken_for_overheard():
+    assistant, brain = make_assistant([b"a", b"b", None], ["draw a fox", "Hey TARS, turn it off"])
+    assistant.converse(follow_up_s=4.0)
+    assert brain.asked == ["draw a fox", "Hey TARS, turn it off"]
+
+
+def test_talk_about_tars_is_still_a_follow_up():
+    assistant, brain = make_assistant([b"a", b"b", None], ["draw a fox", "TARS is slow tonight"])
+    assistant.converse(follow_up_s=4.0)
+    assert brain.asked[1] == f"{FOLLOW_UP_TAG} TARS is slow tonight"
+
+
+class CalledWatch:
+    """A name watch that hears the name as soon as it's fed."""
+
+    def __init__(self):
+        self.called, self.audio, self.after_name, self.closed = threading.Event(), None, None, False
+
+    def feed(self, pcm):
+        self.called.set()
+
+    def close(self):
+        self.closed = True
+
+
+def test_its_name_heard_while_people_talk_on_ends_the_recording_and_is_greeted():
+    assistant, brain = make_assistant([b"a", b"chatter", b"c", None], ["draw a fox", "turn it off"])
+    watches, record = [], assistant.body.record
+
+    def watch_name():
+        watches.append(CalledWatch() if not watches else types.SimpleNamespace(
+            called=threading.Event(), feed=lambda pcm: None, close=lambda: None))  # fmt: skip
+        return watches[-1]
+
+    def recording(**kw):
+        heard = record(**kw)
+        if heard is not None:
+            kw["on_audio"](b"\0\0")
+        return None if kw["stop"]() else heard
+
+    assistant.body.watch_name, assistant.body.record = watch_name, recording
+    assistant.converse(follow_up_s=4.0, greet="always")
+    assert brain.asked == ["draw a fox", "turn it off"]  # the chatter went to nobody
+    assert watches[0].closed and len(watches) == 2  # none for the two requests, which were said to it

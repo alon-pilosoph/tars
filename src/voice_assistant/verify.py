@@ -5,6 +5,7 @@ phrases, has to pick which one it heard, so it can.
 """
 
 import json
+import queue
 import tempfile
 import threading
 import zipfile
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .audio import BLOCK_SECONDS, SAMPLE_RATE, Microphone
+from .audio import BLOCK_SAMPLES, BLOCK_SECONDS, SAMPLE_RATE, Microphone
 from .models import fetch
 from .versions import INSTALLED
 from .wake import DUE, Due, WakeModel, wake_word_trigger
@@ -324,6 +325,56 @@ EARLY_BLOCKS = 2
 EARLY_SURE = 0.8
 
 
+class NameWatch:
+    """The name, listened for while a follow-up is recorded: said then, it's a call like any other, and what's being
+    recorded (people talking, the TV) is no longer what matters. On its own thread, so the recording never waits on
+    the models. `called` is set once the double-check confirms it, with `audio` and `after_name` as a wake's."""
+
+    def __init__(self, trigger: VerifiedTrigger):
+        self._trigger, self._blocks = trigger, queue.SimpleQueue()
+        self._closed, self._thread = threading.Event(), None
+        self.called = threading.Event()
+        self.audio: np.ndarray | None = None
+        self.after_name: Future[np.ndarray] | None = None
+
+    def feed(self, pcm: bytes) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, daemon=True, name="name-watch")
+            self._thread.start()
+        self._blocks.put(pcm)
+
+    def close(self) -> None:
+        self._closed.set()
+        self._blocks.put(b"")
+
+    def _run(self) -> None:
+        try:
+            with self._trigger._busy:
+                self._listen()
+        except Exception as e:  # noqa: BLE001 - the follow-up is heard as ever
+            print(f"(couldn't listen for the name in a follow-up: {e!r})")
+
+    def _listen(self) -> None:
+        t = self._trigger
+        t._fired = True  # whatever comes of this, the model is reset before it listens again
+        t._trigger.reset()
+        recent, held = RecentAudio(t.pair.check_window_s), b""
+        size = BLOCK_SAMPLES * 2
+        while not self._closed.is_set():
+            held += self._blocks.get()
+            while len(held) >= size and not self._closed.is_set():
+                block, held = np.frombuffer(held[:size], dtype=np.int16), held[size:]
+                recent.add(block)
+                score = t._trigger.score(block)
+                if score < t._trigger.threshold:
+                    continue
+                if t.confirm(audio := recent.audio(), score, again=False) == ANSWER:
+                    self.audio, self.after_name = audio, t.after_name
+                    self.called.set()
+                    return
+                t._trigger.reset()
+
+
 class VerifiedTrigger:
     last_audio: np.ndarray | None = None  # what woke it, for hearing that voice alone over others
     # On a confirmed wake, what followed the name in the wake window: found while TARS gets on with it.
@@ -352,12 +403,21 @@ class VerifiedTrigger:
         self._make_trigger, self._make_verifier = make_trigger, make_verifier
         self._stamp, self.pair, self._verifier = None, None, None
         self._fired = False  # a wake was answered and the model not reset since
+        self._busy = threading.Lock()  # the models are one listener's at a time: wait()'s, or a NameWatch's
         self._follow_versions(quiet=True)
         self.phrase = self._trigger.phrase
 
     def wait(self, mic: Microphone, due: Due | None = None) -> str:
         """Returns ANSWER for a confirmed wake, ASK when it sounded close but not quite, DUE when `due` says a
         reminder is due."""
+        with self._busy:
+            return self._wait(mic, due)
+
+    def watch(self) -> NameWatch:
+        """Listens for the name in audio someone else reads: a follow-up, being recorded."""
+        return NameWatch(self)
+
+    def _wait(self, mic: Microphone, due: Due | None) -> str:
         self.after_name = None
         if self._fired:  # the last wake's reset, put off until now: nobody waits on it here
             self._trigger.reset()
@@ -420,12 +480,13 @@ class VerifiedTrigger:
         journal=None,
         wake_model: str = "",
         decided: tuple[str, str] | None = None,
+        again: bool = True,
     ) -> str:
         """The double-check of a wake the model scored `score` on `audio` (the check window that ends on it): ANSWER,
         ASK or IGNORE, kept in the journal. Not IGNORE: `last_audio` is `audio`, and on ANSWER `after_name` is being
         found. Also for a network body that ran only the wake model itself (bodylink.RemoteTrigger), which keeps the
         wake in its room's `journal`, under its own `wake_model`. `decided`: the check's (outcome, heard) on `audio`,
-        when it's already been run."""
+        when it's already been run. `again`: whether a wake turned down gets its second chance, which takes longer."""
         outcome, heard = decided or self._verifier.decide(audio)
         if outcome == ASK and not self._ask:
             outcome = IGNORE
@@ -435,7 +496,7 @@ class VerifiedTrigger:
         if outcome == IGNORE and own and self._sure and self.pair.version == INSTALLED and score >= self._sure:
             outcome = ANSWER if heard_nothing(heard) else IGNORE
             why = "the wake model was sure" if outcome == ANSWER else ""
-        if outcome == IGNORE and self._second_chance:
+        if outcome == IGNORE and again and self._second_chance:
             outcome, heard = self._again(audio, heard)
         journal = journal or self._journal
         check, room = self._verifier.last_confidence, getattr(journal, "room", None)
