@@ -413,6 +413,8 @@ class Display(Device):
     def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
         super().__init__(name)
         self.painter, self._root, self.panel = painter, root, panel
+        if not panel:  # nothing to darken
+            self.actions = tuple(x for x in self.actions if x != OFF)
         self._history_lock = threading.Lock()
 
     def what(self) -> str:
@@ -575,27 +577,25 @@ class Display(Device):
         said = f"{goal} again, drawn {entry['when'][:10]}, is on the TARS page and in the chat"
         return f"not confirmed: {why}{said}" if why else f"sent: {said}"
 
-    def dark(self) -> None:
-        """The panel dark, quietly: the end of a conversation, when nobody's waiting to hear about it."""
-        if not self.panel:
-            return
-        try:
-            self.panel.clear()
-            print(f"({self.name}: the conversation's over, and the panel says it's cleared)")
-        except HomeError as e:
-            print(f"({self.name}: couldn't darken the panel: {e})")
-
 
 def lights_out(home) -> Callable[[], None] | None:
     """What ending a conversation does: every display's panel dark, in the background, as `home` (a HomeTools) has
-    them when it's said (devices can come up after the start). None without a house."""
+    them when it's said (devices can come up after the start). None without a house. By what each device says it is
+    and can do, and through its own off: behind the hub (hub.py), none of them is a Display itself."""
     if home is None:
         return None
 
+    def off(device) -> None:
+        try:
+            said = device.call(OFF, {}, Request())
+        except Exception as e:  # noqa: BLE001 - nobody's waiting to hear about it
+            said = f"error: {e}"
+        print(f"(home: {device.name} off, the conversation's over: {said})")
+
     def darken() -> None:
         for d in list(home.devices.values()):
-            if isinstance(d, Display) and d.panel:
-                threading.Thread(target=d.dark, daemon=True, name=f"dark-{d.name}").start()
+            if getattr(d, "kind", type(d).__name__) == Display.__name__ and OFF in d.actions:
+                threading.Thread(target=off, args=(d,), daemon=True, name=f"dark-{d.name}").start()
 
     return darken
 

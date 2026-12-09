@@ -451,3 +451,23 @@ def test_a_delete_that_matches_nothing_deletes_nothing(tmp_path, asked):
 def test_a_picture_named_as_a_title_is_shown_too(tmp_path):
     d = with_pictures(tmp_path, "a red fox")
     assert d.call("show", {"goal": None, "title": "the fox"}, Collected().request).startswith("done")
+
+
+def test_lights_out_reaches_a_panel_behind_the_hub(tmp_path, capsys):
+    """As a real house has it (wiring.make_home): the brain's side holds a HubDevice, never the Display itself."""
+    import time
+
+    from voice_assistant.hub import behind_hub
+
+    panel = SeenPanel()
+    devices = {"display": Display("display", OpenAIImages(Images()), tmp_path, panel),
+               "bare": Display("bare", OpenAIImages(Images()), tmp_path)}  # fmt: skip
+    home = SimpleNamespace(devices=devices, ha=None)
+    behind_hub(home)
+    assert not any(isinstance(d, Display) for d in home.devices.values())
+    display.lights_out(home)()
+    said, deadline = "", time.monotonic() + 2
+    while "over" not in said and time.monotonic() < deadline:
+        time.sleep(0.01)
+        said += capsys.readouterr().out
+    assert panel.cleared == 1 and said == "(home: display off, the conversation's over: done: the display is dark)\n"
