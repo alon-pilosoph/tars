@@ -548,6 +548,22 @@ def test_words_go_dark_after_their_minutes_unless_something_came_since(tmp_path)
     assert panel.cleared == 1  # the first words' timer didn't darken the later ones
 
 
+@pytest.mark.parametrize(
+    ("asked", "rgb"),
+    [
+        ("warm amber", (255, 191, 0)),  # a word CSS doesn't know, before a colour it has no name for
+        ("soft blue", (0, 0, 255)),
+        ("Sky Blue", (135, 206, 235)),  # two words that are one CSS name
+        ("warm white", (255, 217, 168)),
+        (" #FFcc66 ", (255, 204, 102)),
+    ],
+)
+def test_a_loose_colour_name_is_the_colour_it_ends_in(asked, rgb):
+    from voice_assistant import display_text
+
+    assert display_text._colour(asked) == rgb
+
+
 def test_bad_words_are_said_back(tmp_path):
     d = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
     with pytest.raises(HomeError, match="no font called 'comic'.*bold"):
