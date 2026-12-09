@@ -62,11 +62,11 @@ FAMILIES = {
         "thick letters, the heaviest here; about 8 a line",
         [("jersey10.ttf", 20, 1), ("jersey15.ttf", 27, 1), ("jersey20.ttf", 34, 1)],
     ),
-    "blackletter": (
-        "large, heavy, ornate blackletter, as in cross-stitch; about 7 a line",
+    "gothic": (
+        "large, heavy, ornate gothic letters; about 7 a line",
         [("jacquard12.ttf", 21, 1)],
     ),
-    "gothic script": ("thin, ornate blackletter with curls; about 9 a line", [("bastarda.ttf", 13, 1)]),
+    "stitched": ("thin, curly old-style letters, like cross-stitch; about 9 a line", [("bastarda.ttf", 13, 1)]),
     "game": (
         "thin, evenly spaced letters, as in Minecraft; about 10 a line",
         [("monocraft.ttf", 9, 1), ("monocraft.ttf", 9, 2)],
