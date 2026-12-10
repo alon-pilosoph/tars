@@ -548,6 +548,40 @@ def test_words_go_dark_after_their_minutes_unless_something_came_since(tmp_path)
     assert panel.cleared == 1  # the first words' timer didn't darken the later ones
 
 
+@pytest.mark.parametrize(
+    ("asked", "rgb"),
+    [
+        ("warm amber", (255, 191, 0)),  # a word CSS doesn't know, before a colour it has no name for
+        ("soft blue", (0, 0, 255)),
+        ("Sky Blue", (135, 206, 235)),  # two words that are one CSS name
+        ("warm white", (255, 217, 168)),
+        (" #FFcc66 ", (255, 204, 102)),
+    ],
+)
+def test_a_loose_colour_name_is_the_colour_it_ends_in(asked, rgb):
+    from voice_assistant import display_text
+
+    assert display_text._colour(asked) == rgb
+
+
+@pytest.mark.parametrize(
+    ("heard", "minutes", "stays"),
+    [
+        ("Good night.", 10, "for 1 minute"),  # the model's own idea
+        ("Good night.", 0, "for 1 minute"),
+        ("Good night.", 0.5, "for 0.5 minutes"),
+        ("write Dinner's ready for ten minutes", 10, "for 10 minutes"),
+        ("write Welcome and leave it up", 0, "until turned off"),
+        ("", 10, "for 10 minutes"),  # a skill's own turn: its instructions say, nobody spoke
+    ],
+)
+def test_words_stay_longer_than_a_minute_only_when_asked(tmp_path, heard, minutes, stays):
+    from voice_assistant.home import Request
+
+    d = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
+    assert d.call("write", {"goal": "Hi", "minutes": minutes}, Request(heard=heard)).endswith(stays)
+
+
 def test_bad_words_are_said_back(tmp_path):
     d = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
     with pytest.raises(HomeError, match="no font called 'comic'.*bold"):

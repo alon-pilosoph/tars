@@ -21,6 +21,18 @@ FALLBACK = {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "
 GOODBYE_FAMILIES = ("clean", "round", "bold", "game", "compact", "arcade", "caps", "stitched")
 GOODBYE_COLOURS = ("#ffb84d", "#ff7a9c", "#7ad7ff", "#9dff8a", "#c9a2ff", "#ffe066", "#ff9966")
 
+# Colours a model asks for by name that CSS has no name for.
+MORE_COLOURS = {
+    "amber": "#ffbf00",
+    "apricot": "#ffb07c",
+    "cream": "#fff1c9",
+    "lilac": "#c8a2ff",
+    "mint": "#98ffc8",
+    "peach": "#ffb48a",
+    "rose": "#ff6f91",
+    "warm white": "#ffd9a8",
+}
+
 
 class TextError(ValueError):
     """Why the words can't be written: said back to the model."""
@@ -71,13 +83,21 @@ def _wrap(variant: dict, text: str, width: int) -> list[str] | None:
 
 
 def _colour(c: str) -> tuple[int, int, int]:
+    """A colour by name or #rrggbb, or the one a loose name ends in: "sky blue" is CSS's skyblue, and "warm amber"
+    is amber."""
     from PIL import ImageColor
 
-    try:
-        r, g, b = ImageColor.getrgb(c.strip())[:3]
-    except ValueError:
-        raise TextError(f"{c!r} isn't a colour: a name or #rrggbb") from None
-    return r, g, b
+    words = c.lower().split()
+    for first in range(len(words)):
+        rest = words[first:]
+        for name in (MORE_COLOURS.get(" ".join(rest)), "".join(rest)):
+            try:
+                if name:
+                    r, g, b = ImageColor.getrgb(name)[:3]
+                    return r, g, b
+            except ValueError:
+                continue
+    raise TextError(f"{c.strip()!r} isn't a colour: a name or #rrggbb")
 
 
 def layout(text: str, family: str) -> tuple[dict, list[str]]:

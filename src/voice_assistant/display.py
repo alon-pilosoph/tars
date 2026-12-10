@@ -54,6 +54,11 @@ LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, 
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
 LISTED = 15  # pictures drawn before, newest first, in the status the model reads
 WORDS_MINUTES = 1.0  # words written stay this long unless told otherwise: they're for the moment
+# What someone says when they want them up longer ("for ten minutes", "leave it up", "all night").
+ASKS_HOW_LONG = re.compile(
+    r"\b(seconds?|minutes?|mins?|hours?|until|till|stays?|keep|leave|longer|forever|all (day|night|evening|morning))\b",
+    re.IGNORECASE,
+)
 GOODBYE_S = 6.0  # the goodbye's line stays this long, then the panel goes dark
 PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KEY
 PANEL_PORT = 8790
@@ -430,8 +435,9 @@ class Display(Device):
         from . import display_text
 
         writes = (
-            "write (goal: a few words; font: one of these; colors: one per line; minutes: how long, else one) puts "
-            f"words on the panel in colour on black, free and instant. Fonts: {display_text.catalog()}. "
+            "write (goal: a few words; font: one of these; colors: one per line; minutes: only if they say how "
+            f"long, else one) puts words on the panel in colour on black, free and instant. "
+            f"Fonts: {display_text.catalog()}. "
             if self.panel
             else ""
         )
@@ -609,7 +615,7 @@ class Display(Device):
         except HomeError as e:
             print(f"(display: couldn't darken the panel: {e})")
 
-    def _write(self, args: dict) -> str:
+    def _write(self, args: dict, request: Request) -> str:
         from . import display_text
 
         if not self.panel:
@@ -619,6 +625,9 @@ class Display(Device):
         colours = [c for c in str(args.get("colors") or "").split(",") if c.strip()]
         minutes = args.get("minutes")
         minutes = WORDS_MINUTES if minutes is None else float(minutes)
+        longer = minutes > WORDS_MINUTES or minutes <= 0  # 0: until turned off
+        if longer and request.heard and not ASKS_HOW_LONG.search(request.heard):
+            minutes = WORDS_MINUTES  # the model's own idea: nobody asked for it
         try:
             frame = display_text.render(words, font, colours or display_text.DEFAULT_COLOURS)
         except display_text.TextError as e:
@@ -629,7 +638,7 @@ class Display(Device):
 
     def call(self, action: str, args: dict, request: Request) -> str:
         if action == WRITE:
-            return self._write(args)
+            return self._write(args, request)
         if action in (SHOW, DELETE):
             which = str(args.get("goal") or args.get("title") or "").strip()  # a model may take it for a title
             return self._again(which, request) if action == SHOW else self._delete(which)
