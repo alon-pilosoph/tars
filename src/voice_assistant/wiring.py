@@ -1181,7 +1181,7 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
     """Speech to text for a whole recording (a voice message), with the services make_pipeline picks for the voice at
     home: Deepgram's endpoint for whole recordings, with OpenAI's `client` as the backup, or whichever of the two
     there's a key for. `spoken`: a request said aloud ([home] local_first), with a spoken turn's waits rather than a
-    voice message's. `cfg` has been through with_keys."""
+    voice message's, and the backup asked too when Deepgram is slow to answer. `cfg` has been through with_keys."""
     import httpx
 
     from .stt import (
@@ -1190,6 +1190,7 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
         SPOKEN_FILE_TIMEOUT_S,
         DeepgramFileTranscriber,
         FallbackTranscriber,
+        HedgedTranscriber,
         LocalTranscriber,
         OpenAITranscriber,
     )
@@ -1208,9 +1209,8 @@ def make_recording_transcriber(cfg: Config, env: Path, client, spoken: bool = Fa
     deepgram = DeepgramFileTranscriber(api_key(env, DEEPGRAM_KEY), cfg.stt, http)
     if client is None:
         return deepgram
-    return FallbackTranscriber(
-        deepgram, OpenAITranscriber(client, dataclasses.replace(cfg.stt, model=OPENAI_STT_MODEL))
-    )
+    backup = OpenAITranscriber(client, dataclasses.replace(cfg.stt, model=OPENAI_STT_MODEL))
+    return HedgedTranscriber(deepgram, backup) if spoken else FallbackTranscriber(deepgram, backup)
 
 
 def make_myself(cfg: Config, root: Path, events, wishes=None):
