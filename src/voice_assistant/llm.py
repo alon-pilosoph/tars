@@ -1126,6 +1126,11 @@ class OpenAIChat:
                 parts.append(self._reminders.note())
             except Exception as e:  # noqa: BLE001 - a reminder list that can't be read never costs a reply
                 print(f"(couldn't read the reminders: {e!r})")
+        if self._home:
+            try:
+                parts.append(self._home.note())
+            except Exception as e:  # noqa: BLE001 - a device that can't be asked never costs a reply
+                print(f"(couldn't read the devices' notes: {e!r})")
         if self._skills:
             try:  # whoever this reply is for: their skills and what they like
                 parts.append(self._skills.note(self._writing.request.speaker))

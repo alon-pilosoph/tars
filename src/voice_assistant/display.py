@@ -29,6 +29,7 @@ import json
 import re
 import socket
 import threading
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -64,6 +65,7 @@ PANEL_KEY = "DISPLAY_PANEL_KEY"  # the panel's firmware has the same, as TARS_KE
 PANEL_PORT = 8790
 PANEL_TIMEOUT_S = 5
 FLOOR = 34  # the dimmest a coloured cell is drawn: below about 8 the panel lights nothing, and the curve eats more
+LOOKS = 3  # how many of the last words' looks the model is told, the goodbyes' among them
 MIN_GRID = 0.7  # how well a grid must rebuild the image for it to count as pixel art
 # How much worse than the best grid the asked-for 64x64 may rebuild the image and still be read. A model paints a few
 # details (an eye's glint) on half cells, so a finer grid always explains a little more; but shrinking that finer
@@ -430,13 +432,14 @@ class Display(Device):
         self._history_lock = threading.Lock()
         self._shown = 0  # counts what the panel's been given: a timer darkens it only if nothing came since
         self._shown_lock = threading.Lock()
+        self._looks: deque[str] = deque(maxlen=LOOKS)  # what the last words looked like, newest first (note)
 
     def what(self) -> str:
         from . import display_text
 
         writes = (
-            "write (goal: a few words; font: one of these; colors: one per line; minutes: only if they say how "
-            f"long, else one) puts words on the panel in colour on black, free and instant. "
+            "write (goal: a few words; font: one of these; colors: one per line; both always given; minutes: only if "
+            "they say how long, else one) puts words on the panel in colour on black, free and instant. "
             f"Fonts: {display_text.catalog()}. "
             if self.panel
             else ""
@@ -578,9 +581,18 @@ class Display(Device):
         return (
             "An LED panel is yours to write on: when a moment calls for it (someone home again, offering the news, a "
             "goodnight, a joke that landed, a good morning), you may write a few words on it with write, unasked, "
-            "alongside what you say: two or three words in a font and colours that suit the moment. Sparingly, so it "
-            "stays special: not every turn, and only words, never a drawing unless one's asked for."
+            "alongside what you say: two or three words. Sparingly, so it stays special: not every turn, and only "
+            "words, never a drawing unless one's asked for. Whenever you write, asked to or not, choose the font and "
+            "the colours yourself, every time, to suit the words, even when it's only a name: what they ask for wins, "
+            "and otherwise make it look different from the last ones."
         )
+
+    def note(self) -> str:
+        """The looks the panel's words had last, so the next one can differ."""
+        looks = list(self._looks)
+        if not looks:
+            return ""
+        return f"Words on the {self.name} last looked like this, newest first: {'; '.join(looks)}."
 
     def slow(self, action: str, args: dict) -> bool:
         return action == DRAW
@@ -622,17 +634,19 @@ class Display(Device):
             raise HomeError(f"the {self.name} has no panel set (host), so there's nothing to write on")
         words = str(args.get("goal") or args.get("title") or "").strip()
         font = str(args.get("font") or "clean").strip().lower()
-        colours = [c for c in str(args.get("colors") or "").split(",") if c.strip()]
+        colours = [c.strip() for c in str(args.get("colors") or "").split(",") if c.strip()]
+        colours = colours or list(display_text.DEFAULT_COLOURS)
         minutes = args.get("minutes")
         minutes = WORDS_MINUTES if minutes is None else float(minutes)
         longer = minutes > WORDS_MINUTES or minutes <= 0  # 0: until turned off
         if longer and request.heard and not ASKS_HOW_LONG.search(request.heard):
             minutes = WORDS_MINUTES  # the model's own idea: nobody asked for it
         try:
-            frame = display_text.render(words, font, colours or display_text.DEFAULT_COLOURS)
+            frame = display_text.render(words, font, colours)
         except display_text.TextError as e:
             raise HomeError(str(e)) from None
         self._put(frame, minutes * 60 if minutes > 0 else None)
+        self._looks.appendleft(f"{font} in {', '.join(colours)}")
         stays = f"for {minutes:g} minute{'s' * (minutes != 1)}" if minutes > 0 else "until turned off"
         return f"done: the panel shows {words!r} in {font}, {stays}"
 

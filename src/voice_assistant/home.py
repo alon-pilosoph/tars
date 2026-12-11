@@ -234,6 +234,11 @@ class Device:
         """Anything the model must know to use this kind of device well; the same text is given once."""
         return ""
 
+    def note(self) -> str:
+        """What the model should know of it now that changes as it's used, told on every request; "" for nothing.
+        Quick and never off the device itself: it's read before each reply."""
+        return ""
+
     def glance(self) -> str | None:
         """How it is, in a few words for a person reading the whole house at once (a chat's /home), without its
         name: "locked · battery 80%". None leaves it out (nothing can tell). By default, its status."""
@@ -378,8 +383,11 @@ def home_tool(devices: dict[str, Device]) -> dict:
                 "write: the words."
             ),
         ),
-        "font": ("string", "write: a font the display lists; null: a plain one."),
-        "colors": ("string", "write: a colour per line, comma-separated (names or #rrggbb); null: warm amber."),
+        "font": ("string", "write: a font the display lists, always given; null: not writing."),
+        "colors": (
+            "string",
+            "write: a colour per line, comma-separated (names or #rrggbb), always given; null: not writing.",
+        ),
         "since": ("string", "history: from when, local time, as 2026-10-30T22:00 or 2026-10-01; null: a day ago."),
         "until": ("string", "history: until when, the same way; null: now."),
         "every": ("string", "history: hour, day, week or month; null: as fine as fits the span."),
@@ -516,6 +524,10 @@ class HomeTools:
             said.append(self.ha.rules)
         said += [t.rules for t in self._plugin_tools if t.rules]
         return "\n".join(said)
+
+    def note(self) -> str:
+        """What the devices say that changes as they're used, told on every request: rules() is told once."""
+        return "\n".join(n for d in self.devices.values() if (n := d.note()))
 
     def call_ha(self, args: dict, request: Request) -> str:
         """The home_assistant tool. Its changes are made one at a time with the home tool's, under the same lock."""
