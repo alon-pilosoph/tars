@@ -104,18 +104,21 @@ function demoSkills(now: number): SkillsInfo {
         runs_by_itself: "",
         say: "aloud",
         paused: false,
+        before: "",
       },
       {
         id: 2,
         name: "news",
         instructions:
-          "Unless the Fire TV is already on Kan or 12+, ask whether they want the news on, Channel 11 or 12. Put on the one they pick.",
+          "Unless the Fire TV is already on Kan or 12+, ask whether they want the news on. If they do, put on Channel 12.",
         when: "they want the news on",
         owner: "household",
         household: true,
         runs_by_itself: "at 19:55 every day",
         say: "aloud",
         paused: false,
+        before:
+          "Unless the Fire TV is already on Kan or 12+, ask whether they want the news on, Channel 11 or 12. Put on the one they pick.",
       },
       {
         id: 3,
@@ -127,6 +130,7 @@ function demoSkills(now: number): SkillsInfo {
         runs_by_itself: "when Stacey comes home",
         say: "aloud",
         paused: true,
+        before: "",
       },
       {
         id: 4,
@@ -138,6 +142,7 @@ function demoSkills(now: number): SkillsInfo {
         runs_by_itself: "at 07:30 on Sun, Mon, Tue, Wed, Thu",
         say: "chat",
         paused: false,
+        before: "",
       },
     ],
     runs: [
@@ -1315,6 +1320,11 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
   if ((m = p.match(/^\/api\/skills\/(\d+)\/pause$/))) {
     const sk = d.skills.skills.find(x => x.id === Number(m![1]));
     if (sk) sk.paused = body.paused;
+    return ok;
+  }
+  if ((m = p.match(/^\/api\/skills\/(\d+)\/put-back$/))) {
+    const sk = d.skills.skills.find(x => x.id === Number(m![1]));
+    if (sk?.before) Object.assign(sk, { instructions: sk.before, before: "" });
     return ok;
   }
   if ((m = p.match(/^\/api\/skills\/(\d+)$/)) && method === "DELETE") {

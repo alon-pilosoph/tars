@@ -336,6 +336,7 @@ export interface Skill {
   runs_by_itself: string; // "at 19:55 every day", "when stacey comes home"; "" for only when asked
   say: "aloud" | "chat";
   paused: boolean;
+  before: string; // as it was taught, once TARS dropped a question always answered the same; "" when it hasn't
 }
 
 /** Something TARS knows about a person or the household (memory.Memory.page). */

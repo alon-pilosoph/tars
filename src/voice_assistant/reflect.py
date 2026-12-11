@@ -25,6 +25,7 @@ from datetime import datetime
 
 from . import usage
 from .events import person_key
+from .habits import Habits
 from .memory import KINDS, LOOK_BACK, MOST_CHARS, THREAD, Memory, _line, same_note
 from .store import Store
 
@@ -138,7 +139,8 @@ SCHEMA = {
 
 class LookBack:
     """Looks back on the conversations that have gone quiet. `ask(instructions, text)`: the model's answer, as JSON
-    text matching SCHEMA. `quiet_s`: how long a conversation is quiet before it's looked back on. `clock`: seconds."""
+    text matching SCHEMA. `quiet_s`: how long a conversation is quiet before it's looked back on. `clock`: seconds.
+    `habits`: the nightly look at what the skills ask; None without skills."""
 
     def __init__(
         self,
@@ -147,8 +149,10 @@ class LookBack:
         ask: Callable[[str, str], str],
         quiet_s: float,
         clock: Callable[[], float] = time.time,
+        habits: Habits | None = None,
     ):
         self.store, self.memory, self._ask, self._quiet_s, self._clock = store, memory, ask, quiet_s, clock
+        self._habits = habits
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self._forever, daemon=True, name="look-back")
@@ -184,7 +188,8 @@ class LookBack:
         self.nightly()
 
     def nightly(self) -> None:
-        """Once a day, after WHOLE_HOUR: each person who said something to TARS lately, their whole picture."""
+        """Once a day, after WHOLE_HOUR: each person who said something to TARS lately, their whole picture; then
+        what the skills needn't ask any more (habits.py)."""
         now = datetime.fromtimestamp(self._clock()).astimezone()
         today = now.strftime("%Y-%m-%d")
         done = self.store.row("SELECT value FROM meta WHERE key=?", (WHOLE_DONE,))
@@ -196,6 +201,8 @@ class LookBack:
         )
         for person in self.lately():
             self.whole_picture(person)
+        if self._habits:
+            self._habits.look()
 
     def lately(self) -> list[str]:
         """Everyone TARS knows who said something to it in the last WHOLE_DAYS."""

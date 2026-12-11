@@ -171,13 +171,15 @@ def test_only_so_many_are_told_and_the_rest_are_recalled(memory, now):
 
 def test_preferences_become_likes_when_the_database_is_upgraded(tmp_path):
     db = tmp_path / "db"
-    Store(db)  # the latest version, then put back two steps, with a preference kept the old way
+    Store(db)  # the latest version, then put back three steps, with a preference kept the old way
     path = next(db.glob("*.db")) if db.is_dir() else db
     with sqlite3.connect(path) as raw:
         version = raw.execute("PRAGMA user_version").fetchone()[0]
         raw.execute("DROP TABLE memories")
         raw.execute("DROP TABLE looked_back")
         raw.execute("DROP TABLE never_learn")
+        raw.execute("ALTER TABLE skills DROP COLUMN before")
+        raw.execute("ALTER TABLE skills DROP COLUMN keep_asking")
         raw.execute(
             "CREATE TABLE preferences (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL, "
             "about TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, guessed INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL)"
@@ -186,7 +188,7 @@ def test_preferences_become_likes_when_the_database_is_upgraded(tmp_path):
             "INSERT INTO preferences (person, about, text, guessed, at) VALUES ('alon', 'news', 'No esports.', 1, ?)",
             (NOW,),
         )
-        raw.execute(f"PRAGMA user_version = {version - 2}")
+        raw.execute(f"PRAGMA user_version = {version - 3}")
     memory = Memory(Store(db), clock=lambda: NOW)
     assert "- #1 (news) No esports. [a guess 2026-11-19]" in memory.note("Alon")
 
@@ -201,6 +203,36 @@ def test_every_request_is_told_what_tars_knows_of_whoever_is_asking_and_has_the_
     assert any(t.get("name") == "memory" for t in request["tools"])
     assert "Calls the nursery Ari's room." in request["instructions"] and "Vegetarian" not in request["instructions"]
     assert "never 'as you told me'" in request["instructions"]  # used, never recited, whichever model answers
+
+
+def test_a_voice_tars_isnt_sure_of_is_told_what_people_here_mean_and_nothing_of_their_lives(memory):
+    told(memory, kind="style", text="When Alon says the cartoons, he means channel one.")
+    told(memory, kind="style", text="Wants a birthday poem kept quiet.", private=True, by_chat=True)
+    told(memory, text="Has a standup at 9:30.")
+    told(memory, kind="like", text="Likes jazz.")
+    told(memory, speaker="Stacey", text="The car is a 2019 Corolla.", household=True)
+    note = memory.note(None, at_home=True)
+    assert "he means channel one" in note and "Corolla" in note and "never leave to do something" in note
+    assert "standup" not in note and "jazz" not in note and "poem" not in note
+    assert "channel one" not in memory.note(None)
+    assert "he means channel one" not in memory.note("Stacey", at_home=True)  # sure who it is: theirs only
+
+
+@pytest.mark.parametrize(
+    ("request_", "knows"),
+    [
+        (Request(by_voice=True, heard="put the cartoons on"), True),
+        (Request(), True),  # a household skill's own turn
+        (Request(by_web=True, heard="put the cartoons on"), False),  # a call, or the Talk page: anyone
+        (Request(by_chat=True, heard="put the cartoons on"), False),
+    ],
+)
+def test_only_at_home_is_someone_unknown_understood_by_everyones_words(memory, request_, knows):
+    told(memory, kind="style", text="When Alon says the cartoons, he means channel one.")
+    client = fake_openai_chat(lambda m: "Done.")
+    brain = OpenAIChat(client, LLMConfig(web_search=False, send=False), memory=memory)
+    "".join(brain.stream_reply("put the cartoons on", request_))
+    assert ("he means channel one" in client.requests[-1]["instructions"]) == knows
 
 
 def test_a_note_that_cant_be_read_never_costs_a_reply(memory, capsys):

@@ -64,10 +64,17 @@ recall, history included. The model is told to:
 - use it unprompted whenever it makes the answer better, and never say it knows, how, or that it's adapting ("as you
   told me", "I noticed", "I'll keep that in mind"); asked how it knows, it says plainly;
 - change how it says things, never what's true: what it knows of someone's views never makes it agree with them;
+- leave out a question it answers, its own or one a skill says to ask: someone whose cartoons are always on the first
+  channel isn't asked which;
 - ask about a thread that's due once, when the conversation allows;
 - answer "what do you know about me?" honestly, guesses as guesses.
 
-**Who hears what.** A person's own only when TARS knows who's asking; otherwise only the household's. The household
+**Who hears what.** A person's own only when TARS knows who's asking; otherwise only the household's, with one
+exception. At home, when it isn't sure of the voice, or a household skill runs by itself, it's also told everyone's
+*style* memories (what they mean by their words, how they like things), so "the news" is the same channel whether or not
+the voice was recognized. Only to understand, or to skip a question: never as leave to act without asking, and never
+facts, likes, people or what's coming up. Not on a call or the Talk page, where an unknown voice may be anyone's. The
+household
 hears each other's: what Stacey told TARS may come up when Alon asks, aloud. Something someone asks to keep private
 (a surprise) is only ever in their own chat.
 

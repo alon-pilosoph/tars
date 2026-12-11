@@ -1260,11 +1260,14 @@ def start_look_back(cfg: Config, root: Path, household) -> None:
             "still used)"
         )
         return
+    from . import habits
     from .reflect import LookBack, openai_asker
 
-    ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort)
-    store = household.events.store
-    LookBack(store, household.memory, ask, cfg.memory.look_back_minutes * 60).start()
+    client, model, effort = make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort
+    ask, ask_habits = openai_asker(client, model, effort), openai_asker(client, model, effort, habits.SCHEMA, "habits")
+    store, memory = household.events.store, household.memory
+    looking = habits.Habits(household.skills, memory, ask_habits, time.time)
+    LookBack(store, memory, ask, cfg.memory.look_back_minutes * 60, habits=looking).start()
 
 
 def start_ideas(cfg: Config, root: Path, household) -> None:
