@@ -18,7 +18,9 @@ Forgetting deletes it, and its history, for good.
 
 Every request is told what's kept for whoever is asking, and the household's (note()); a person's own only when TARS
 knows who's asking (their chat, their signed-in page, or speaker ID sure of their voice), and a private one only in
-their own chat. The household hears each other's otherwise: that's the owner's choice (2026-11-19).
+their own chat. One exception, at home: a voice TARS isn't sure of, or a household skill's own turn, is told everyone's
+STYLE memories, so "the news" means the same channel whether or not the voice was recognised.
+The household hears each other's otherwise: that's the owner's choice (2026-11-19).
 
 Writing, in a turn, is the memory tool's: what they ask TARS to remember, correct or forget, and nothing else, so a
 reply never waits on a save it wasn't asked for. What TARS picks up by itself (facts, likes, how they talk, threads)
@@ -117,7 +119,10 @@ NEEDS_MEMORY = "remembering, correcting or forgetting something about them or th
 # With what's kept, on every request, for whichever model answers: how to use it.
 USE = (
     "Use what you know about them, unprompted, whenever it makes the answer better: their words for things, how they "
-    "like answers, who people are, what's coming up. Answer as someone who knows them would, without saying you know "
+    "like answers, who people are, what's coming up. When it answers a question you were about to ask, or one a "
+    "skill's instructions say to ask, leave that question out and go by it: someone who always has the cartoons on "
+    "the first channel is never asked which channel, unless they say something else this time. "
+    "Answer as someone who knows them would, without saying you know "
     "it, how, or that you're adapting: never 'as you told me', 'I remember', 'I noticed', 'I'll keep that in mind'. "
     "Asked how you know, say plainly. How they like to be answered changes how you say things, never what's true: "
     "don't agree with them, or shade an answer, because of what you know of their views. A thread marked 'ask once' "
@@ -130,7 +135,14 @@ RULES = (
     "Answer in a few words ('Got it.'). Everything else you pick up is remembered later by itself: don't call the "
     "tool for it, and don't say you'll remember it. \"What do you know about me?\": tell them plainly, guesses as "
     "guesses; they can correct or remove any of it. When you don't know who's asking, you're told only the "
-    "household's; don't guess who it is."
+    "household's, and at home what people here mean by what they say; don't guess who it is."
+)
+# At home, when a voice wasn't recognised, or a skill of the household's runs by itself: no one is surely asking, and
+# what's asked still means what it always does.
+ANYONES = (
+    "What people here mean, and how they like things. You're not sure who this is for, so use these only to "
+    "understand what's asked, and to leave out a question they answer, where no two of them disagree. They're never "
+    "leave to do something without asking first, and never something to mention"
 )
 FORGOTTEN_TOO = "error: there's no memory #{id} of theirs or the household's; list or recall shows them"
 
@@ -157,9 +169,19 @@ class Memory:
         )
         return [r for r in rows if private or not r["private"]]
 
-    def note(self, person: str | None, private: bool = False) -> str:
+    def anyones(self) -> list[dict]:
+        """Everyone's STYLE memories, their words for things and how they like them done: never a private one, nor the
+        household's (current has those)."""
+        return self.store.rows(
+            "SELECT * FROM memories WHERE replaced IS NULL AND kind = ? AND person != ? AND NOT private "
+            "AND (until IS NULL OR until > ?) ORDER BY changed DESC LIMIT ?",
+            (STYLE, HOUSEHOLD, self._clock(), MOST_HOUSEHOLD),
+        )
+
+    def note(self, person: str | None, private: bool = False, at_home: bool = False) -> str:
         """For the model, on each request: what's kept about whoever is asking, and the household's. `person`: who
-        it surely is; None when TARS isn't sure."""
+        it surely is; None when TARS isn't sure: then, `at_home` (said in a room, or a household skill's own turn),
+        it's told what everyone here means by their words (anyones), never what's known of their lives."""
         rows = self.current(person, private)
         now = self._clock()
         mine = [r for r in rows if r["person"] != HOUSEHOLD][:MOST_TOLD]
@@ -169,6 +191,8 @@ class Memory:
             parts.append(f"What you know about {person}:\n" + _by_kind(mine, now))
         if ours:
             parts.append("What you know about the household:\n" + _by_kind(ours, now))
+        if at_home and not person_key(person) and (words := self.anyones()):
+            parts.append(f"{ANYONES}:\n" + "\n".join(_line(r, now) for r in words))
         if not parts:
             return ""
         more = len([r for r in rows if r["person"] != HOUSEHOLD]) - len(mine)

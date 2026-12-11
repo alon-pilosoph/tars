@@ -10,6 +10,13 @@ export const pauseSkill = (sk: Skill, paused: boolean) =>
     { fail: paused ? "Couldn't pause it" : "Couldn't resume it" },
   );
 
+export const putSkillBack = (sk: Skill) =>
+  saveThenReload(
+    () => post(`/api/skills/${sk.id}/put-back`, {}),
+    `${cap(sk.name)} is as it was taught, and TARS won't change it.`,
+    { fail: "Couldn't put it back" },
+  );
+
 export async function deleteSkill(sk: Skill) {
   const ok = await confirm({
     title: `Delete ${cap(sk.name)}?`,

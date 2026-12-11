@@ -274,7 +274,9 @@ TABLES = {
     updated_by TEXT NOT NULL,        -- who taught it, or last changed it
     trigger TEXT,                    -- JSON: something happening it runs on (skills.trigger); NULL: none
     once REAL,                       -- when it runs, the one time, then it's gone; NULL: not a one-off
-    tries TEXT                       -- JSON: a one-off's tries so far, and who has one in hand (skills.OneOffs)
+    tries TEXT,                      -- JSON: a one-off's tries so far, and who has one in hand (skills.OneOffs)
+    before TEXT,                     -- as it was taught, once TARS dropped a question from it (habits.py); else NULL
+    keep_asking INTEGER NOT NULL DEFAULT 0 -- put back by someone: TARS never changes it by itself
 )""",
     "skill_runs": """CREATE TABLE skill_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -623,6 +625,10 @@ MIGRATIONS = [
         LOOKED_BACK,
     ],
     [NEVER_LEARN],  # what the Memory page was told never to learn again
+    [  # what TARS learned a skill needn't ask (habits.py)
+        "ALTER TABLE skills ADD COLUMN before TEXT",
+        "ALTER TABLE skills ADD COLUMN keep_asking INTEGER NOT NULL DEFAULT 0",
+    ],
 ]
 
 

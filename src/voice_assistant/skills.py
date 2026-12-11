@@ -206,16 +206,20 @@ CAN_SKILLS = (
     "be taught skills by them (named things to do, maybe at set times), and do things later (once, at a time), with "
     "the skills tool"
 )
+# With the skills, on every request: the quick model has no skills tool, so RULES never reach it, and it's the one that
+# usually carries a skill out.
+USE = (
+    'When they ask for one of these by name ("put on cartoons" is the skill cartoons), or what they ask is what one is '
+    "for, do what its instructions say, with your tools, as if they'd asked for all of it themselves; ask only what's "
+    "left open. Their asking is the yes: where the instructions ask whether they want it, or check whether to offer "
+    "it, that's only for when it runs by itself, so skip that and do it. Asked to put the cartoons on, with "
+    'instructions that say to check the TV and ask "Kids, want cartoons? One or two?", ask only "One or two?", and '
+    "nothing at all if they said which, or what you know of the people here says it."
+)
 NEEDS_SKILLS = "doing something later, or teaching TARS a skill, changing or removing one"
 RULES = (
     "Skills: you're taught them by talking, with the skills tool, and each request lists those of "
     "whoever is asking.\n"
-    '- Using a skill: when they ask for one by name ("put on cartoons" is the skill cartoons), or what they ask is '
-    "what one is for, do what its instructions say, with your tools, as if they'd asked for all of it themselves; "
-    "ask only what they leave open. Their asking is the yes: where the instructions ask whether they want it, or check "
-    "whether to offer it, that's for when it runs by itself, so skip it and do it. Asked to put the cartoons on, with "
-    'instructions that say to check the TV and ask "Kids, want cartoons? One or two?", ask only "One or two?", and '
-    "nothing at all if they said which.\n"
     '- Something to do later, again, or whenever something happens ("every day at 7:30, tell me the news"; "keep '
     'me updated when Alon teaches you new things"; "when Stacey gets home, tell her what\'s waiting"; "if the CO2 '
     'goes over 1000, turn on the purifier"; "from now on, when I say bedtime, turn off the TV"): just do it. '
@@ -531,7 +535,7 @@ class Skills:
         if not (skills := self.visible(person)):
             return ""
         whose = f"{person}'s and the household's" if person else "the household's (TARS isn't sure who's asking)"
-        return f"Skills ({whose}):\n" + "\n".join(line(s) for s in skills)
+        return f"{USE}\n\nSkills ({whose}):\n" + "\n".join(line(s) for s in skills)
 
     # The tool.
 
@@ -598,7 +602,7 @@ class Skills:
             if had:
                 db.execute(
                     "UPDATE skills SET instructions=?, purpose=?, at=?, days=?, trigger=?, once=?, say=?, updated=?, "
-                    "updated_by=?, paused=0, tries=NULL WHERE id=?",
+                    "updated_by=?, paused=0, tries=NULL, before=NULL, keep_asking=0 WHERE id=?",
                     (*values, had["id"]),
                 )
             else:
@@ -658,6 +662,7 @@ class Skills:
     def page(self) -> dict:
         """Every skill, everyone's likes (memory.py's, until the memory page) and the latest runs, for the web UI
         (types.ts SkillsInfo)."""
+        before = {r["id"]: r["before"] for r in self.store.rows("SELECT id, before FROM skills")}
         skills = [
             {
                 "id": s.id,
@@ -669,6 +674,7 @@ class Skills:
                 "runs_by_itself": runs_by_itself(s),
                 "say": s.say,
                 "paused": s.paused,
+                "before": before.get(s.id) or "",
             }
             for s in self.all()
         ]
@@ -685,6 +691,29 @@ class Skills:
 
     def delete(self, skill_id: int) -> bool:
         return self._by_id("DELETE FROM skills WHERE id=?", (skill_id,))
+
+    # What TARS learned a skill needn't ask (habits.py).
+
+    def learned(self, skill: Skill, instructions: str) -> bool:
+        """`skill`'s instructions without a question whose answer is always the same; as they were taught, they're
+        kept, to be put back. False if it was changed, or put back, meanwhile."""
+        return self._by_id(
+            "UPDATE skills SET before=COALESCE(before, instructions), instructions=?, updated=? "
+            "WHERE id=? AND instructions=? AND NOT keep_asking",
+            (instructions, self._clock(), skill.id, skill.instructions),
+        )
+
+    def put_back(self, skill_id: int) -> bool:
+        """Its instructions as they were taught, which TARS then never changes by itself."""
+        return self._by_id(
+            "UPDATE skills SET instructions=before, before=NULL, keep_asking=1, updated=? "
+            "WHERE id=? AND before IS NOT NULL",
+            (self._clock(), skill_id),
+        )
+
+    def keeps_asking(self, skill_id: int) -> bool:
+        row = self.store.row("SELECT keep_asking FROM skills WHERE id=?", (skill_id,))
+        return bool(row and row["keep_asking"])
 
     def _by_id(self, sql: str, args: tuple) -> bool:
         with self.store.transaction() as db:

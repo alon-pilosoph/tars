@@ -1134,7 +1134,8 @@ class OpenAIChat:
         if self._memory:
             request = self._writing.request
             try:  # what's known of whoever this reply is for, and the household; their private things in their chat
-                parts.append(self._memory.note(request.speaker, private=request.by_chat))
+                at_home = not (request.by_chat or request.by_web)
+                parts.append(self._memory.note(request.speaker, private=request.by_chat, at_home=at_home))
             except Exception as e:  # noqa: BLE001 - what TARS knows that can't be read never costs a reply
                 print(f"(couldn't read what TARS knows: {e!r})")
         return "\n\n".join(p for p in parts if p)

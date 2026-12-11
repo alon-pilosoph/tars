@@ -20,6 +20,7 @@ from voice_assistant.skills import (
     HOUSEHOLD,
     ONCE_RETRY_S,
     PROCESS,
+    USE,
     Clock,
     Due,
     OneOffs,
@@ -67,6 +68,20 @@ def teach(skills, speaker="Alon", **args):
 # Taught by talking.
 
 
+def test_the_quick_model_which_has_no_skills_tool_is_told_how_to_use_one(skills):
+    from voice_assistant.llm import QuickChat, QuickService
+
+    from .test_llm import fake_cerebras
+
+    teach(skills, name="cartoons", instructions='Ask "Kids, want cartoons?", then put them on.', household=True)
+    cerebras = fake_cerebras(lambda m: "On it.")
+    quick = [QuickService("Cerebras", cerebras, "qwen")]
+    brain = QuickChat(fake_openai_chat(lambda m: "From OpenAI."), LLMConfig(), quick, skills=skills)
+    "".join(brain.stream_reply("put the cartoons on"))
+    told = "".join(str(m["content"]) for m in cerebras.requests[0]["messages"])
+    assert "Their asking is the yes" in told and "Kids, want cartoons?" in told
+
+
 def test_a_skill_taught_is_kept_and_told_to_whoever_may_use_it(skills):
     said = teach(skills, name="Bedtime", instructions="Turn the TV  off, and the AC to 24.", household=True)
     assert said == (
@@ -74,7 +89,7 @@ def test_a_skill_taught_is_kept_and_told_to_whoever_may_use_it(skills):
     )
     teach(skills, name="morning", instructions="Tell me the news.", at="7:30", days="sun, Monday", say=CHAT)
     note = skills.note("Alon")
-    assert note.startswith("Skills (Alon's and the household's):")
+    assert note.startswith(USE) and "Skills (Alon's and the household's):" in note
     assert "- morning (Alon's; runs by itself at 07:30 on mon, sun, in their chat): Tell me the news." in note
     assert "- bedtime (household): Turn the TV off, and the AC to 24." in note
     assert "morning" not in skills.note("Stacey") and "bedtime" in skills.note("Stacey")
@@ -643,12 +658,19 @@ def test_the_skills_page_shows_everything_taught_and_done_and_changes_it(log, cl
         "runs_by_itself": "",
         "say": "aloud",
         "paused": False,
+        "before": "",
     }
     assert by_name["welcome"]["runs_by_itself"] == "when Stacey comes home"
     assert [(r["name"], r["why"]) for r in page["runs"]] == [("welcome", "Stacey just came home")]
     panda = by_name["panda"]["id"]
     assert client.post(f"/api/skills/{panda}/pause", json={"paused": True}).json() == {"ok": True}
     assert [s.paused for s in skills.all() if s.name == "panda"] == [True]
+    (had,) = [s for s in skills.all() if s.name == "panda"]
+    assert client.post(f"/api/skills/{panda}/put-back").status_code == 404  # as it was taught already
+    assert skills.learned(had, "Play it, quietly.")
+    assert [s["before"] for s in client.get("/api/skills").json()["skills"] if s["id"] == panda] == ["Play it."]
+    assert client.post(f"/api/skills/{panda}/put-back").json() == {"ok": True}
+    assert [s.instructions for s in skills.all() if s.name == "panda"] == ["Play it."]
     assert client.delete(f"/api/skills/{panda}").json() == {"ok": True}
     assert client.delete(f"/api/skills/{panda}").status_code == 404
 

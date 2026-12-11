@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { personName, stamp } from "../format";
-import { deleteSkill, pauseSkill, useStore } from "../store";
+import { deleteSkill, pauseSkill, putSkillBack, useStore } from "../store";
 import type { Skill, SkillRun } from "../types";
 import { Empty, PageHead, SecHead } from "./Blocks";
 
@@ -71,11 +71,22 @@ function SkillRow({ sk }: { sk: Skill }) {
           {sk.paused && <span className="skill-paused">Paused. </span>}
           {when || "When asked for by name."}
         </div>
+        {sk.before && (
+          <details className="r-meta skill-before">
+            <summary>TARS learned an answer, and stopped asking for it</summary>
+            <p>{`As it was taught: ${sk.before}`}</p>
+          </details>
+        )}
       </div>
       <div className="btns">
         {sk.runs_by_itself && (
           <button className="btn" onClick={() => pauseSkill(sk, !sk.paused)}>
             {sk.paused ? "Resume" : "Pause"}
+          </button>
+        )}
+        {sk.before && (
+          <button className="btn" onClick={() => putSkillBack(sk)}>
+            Put it back
           </button>
         )}
         <button className="btn ghost" onClick={() => deleteSkill(sk)}>

@@ -654,13 +654,20 @@ def create_app(
     @app.get("/api/skills")
     def list_skills():
         """The Skills page: what TARS was taught by talking and what skills did by themselves.
-        Taught and changed by talking to TARS; here, only paused and deleted."""
+        Taught and changed by talking to TARS; here, only paused, deleted, and put back as it was taught."""
         return skills.page()
 
     @app.post("/api/skills/{skill_id}/pause")
     def pause_skill(skill_id: int, body: Paused):
         if not skills.set_paused(skill_id, body.paused):
             raise HTTPException(404, "no such skill")
+        return {"ok": True}
+
+    @app.post("/api/skills/{skill_id}/put-back")
+    def put_skill_back(skill_id: int):
+        """As it was taught, before TARS dropped a question from it (habits.py), and never changed by itself again."""
+        if not skills.put_back(skill_id):
+            raise HTTPException(404, "it's as it was taught")
         return {"ok": True}
 
     @app.delete("/api/skills/{skill_id}")

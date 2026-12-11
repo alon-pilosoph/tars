@@ -77,6 +77,15 @@ the model, which carries them out with the tools it already has.
   happened while TARS was down; one just saved only notes the version it starts from.
 - **What it did** is kept: each run by itself, when, why, and what it said (`skill_runs`), so "what did you do
   today?" has an answer; a one-off that didn't happen is kept as failed, with what its asker was told.
+- **It stops asking what it knows**: once a night, after the look at each person's
+  [whole picture](memory.md#how-it-learns), TARS reads the skills that ask something against the last 30 days'
+  conversations ([`habits.py`](../src/voice_assistant/habits.py)). A question always answered the same is written out of
+  the skill, with the answer in its place: "Kids, want cartoons? One or two?", with one picked every time, becomes
+  "Kids, want cartoons?", then channel one. Code checks it first: the answer came from people TARS recognized, on at
+  least 3 different days, and the new text says nothing that isn't in the old text or those answers, and never anything
+  new about locks, orders, calls or messages. When it runs, and whose it is, are never touched. Nobody is told; the
+  Skills page shows the change and puts it back, and a skill put back is never changed by itself again until it's
+  taught anew. About a third of a cent a night; off with `[memory] look_back = false`.
 - **The tools keep their own rules**, whatever a skill says: unlocking needs the words said, by a voice trusted with
   it, so no skill opens the door; an order still waits for its tap on Telegram. A skill set off by someone opening
   the front door's lock ("Stacey just came home, opening the front door") reads the house but changes nothing in it,
@@ -84,7 +93,7 @@ the model, which carries them out with the tools it already has.
   ([the front door](presence.md#the-front-door)).
 
 The web UI's **Skills** page shows all of it, and what skills did by themselves lately; a skill can be paused,
-resumed or deleted there ([the web UI](web-ui.md)).
+resumed, deleted, or put back as it was taught there ([the web UI](web-ui.md)).
 
 Kept in the event database: the `skills` and `skill_runs` tables, backed
 up with the rest.
