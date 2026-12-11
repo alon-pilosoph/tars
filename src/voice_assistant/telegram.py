@@ -72,6 +72,7 @@ from .reminders import (
     twelve_hour,
 )
 from .stt import Transcriber, transcribe_recording
+from .telegram_menu import CARDS, TAP, Card, Menu
 from .threads import Continuity
 from .volume import DEVICE as SPEAKER
 
@@ -100,6 +101,7 @@ MISSED_POLLS = 2
 TYPING_EVERY_S = 4.0  # "typing..." shows for 5 s
 # The longest a "typing..." may take, and so the longest a reply waits for one on its way, so it can't come after.
 TYPING_TIMEOUT_S = 5.0
+LATE_TAP = "That tap only reached me now, so I did nothing. Tap it again if you still want it."
 SORRY = "That didn't work. Try again in a moment."
 CANT_READ = (
     "I can read what you write, see photos, read PDFs and text files, and listen to voice messages; not this kind of "
@@ -131,17 +133,7 @@ HELLO = (
     "the rest."
 )
 FRESH = "Starting fresh. What's up?"
-# The bot's menu of commands in Telegram's app. Each is done by code at once, with no model in between, but /new's.
-COMMANDS = [
-    {"command": "say", "description": "Say something aloud at home: /say dinner's ready"},
-    {"command": "home", "description": "How everything in the house is"},
-    {"command": "volume", "description": "TARS's volume at home: /volume 40, up, down"},
-    {"command": "mute", "description": "Mute TARS's microphone at home"},
-    {"command": "unmute", "description": "Unmute TARS's microphone at home"},
-    {"command": "spotify", "description": "Sign TARS in to Spotify"},
-    {"command": "new", "description": "Start a new conversation"},
-]
-AT_HOME = {"say", "volume", "mute", "unmute"}  # the commands about TARS's speaker and microphone at home
+AT_HOME = {"say", "volume", "mic", "mute", "unmute"}  # the commands about TARS's speaker and microphone at home
 HELLO_CHAT_ONLY = (
     "Hello, {name}. It's TARS. Ask me anything, have me set a timer or a reminder, work the house, or ask me to send "
     "you something. Send me a photo or a file and I'll take a look; the menu has the rest."
@@ -279,8 +271,10 @@ class Bot:
     def me(self) -> dict:
         return self.call("getMe")
 
-    def set_commands(self, commands: list[dict]) -> None:
-        self.call("setMyCommands", commands=commands)
+    def set_commands(self, commands: list[dict], chat_id: int | None = None) -> None:
+        """The menu in Telegram's app: one chat's, or everyone's who has none of their own."""
+        scope = {} if chat_id is None else {"scope": {"type": "chat", "chat_id": chat_id}}
+        self.call("setMyCommands", commands=commands, **scope)
 
     def updates(self, offset: int | None) -> list[dict]:
         """New messages and taps on TARS's buttons, waiting up to POLL_S for one. Asking with `offset` confirms
@@ -300,6 +294,19 @@ class Bot:
         return self.call("sendMessage", chat_id=chat_id, text=text[:MAX_TEXT], reply_markup=markup, **extra)[
             "message_id"
         ]
+
+    def send_card(self, chat_id: int, card: Card) -> None:
+        markup = {"reply_markup": _keyboard(card)} if card.rows else {}
+        self.call("sendMessage", chat_id=chat_id, text=card.text[:MAX_TEXT], **markup)
+
+    def edit_card(self, chat_id: int, message_id: int, card: Card) -> None:
+        """A card rewritten where it is. Telegram refuses one that would stay as it was, which is fine."""
+        try:
+            self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=card.text[:MAX_TEXT],
+                      reply_markup=_keyboard(card))  # fmt: skip
+        except TelegramError as e:
+            if "not modified" not in str(e):
+                raise
 
     def drop_buttons(self, chat_id: int, message_id: int) -> None:
         self.call(
@@ -333,6 +340,10 @@ class Bot:
         if response.status_code != 200:
             raise TelegramError(f"download: HTTP {response.status_code}", response.status_code)
         return response.content
+
+
+def _keyboard(card: Card) -> dict:
+    return {"inline_keyboard": [[{"text": t, "callback_data": data} for t, data in row] for row in card.rows]}
 
 
 def split_text(text: str, limit: int = MAX_TEXT) -> list[str]:
@@ -552,6 +563,7 @@ class TelegramTars:
         continuity: Continuity | None = None,
         aloud: bool = True,
         sees: bool = True,
+        menu: Menu | None = None,
     ):
         """`people`: name → chat id, the only chats answered. `make_brain`: a new brain, one for each person, so
         each has their own conversation. `conversations`: where chats are kept for the web UI.
@@ -559,6 +571,7 @@ class TelegramTars:
         voice messages (None: they're turned down). `env`: where the token is, for saying so when Telegram refuses it.
         `home`: the chat's house, for /home, /volume, /mute and /unmute. `say(text)`: has the assistant say it aloud
         at home, word for word, for /say; raises control.py's Unavailable or Refused when it can't.
+        `menu`: the commands that answer with a card of buttons, and which commands each person's menu has.
         `spotify_login(send)`: signs in to Spotify for /spotify, telling them with `send` (spotify.page_login).
         `skill_clock`: the skills due to run by themselves in their owner's chat (skills.Clock). `aloud`: this home
         has TARS's microphone and speaker ([audio] enabled); without, the commands about them say there are none, and
@@ -574,6 +587,7 @@ class TelegramTars:
         self._memory_s, self._send_items, self._clock, self._typing = memory_s, send_items, clock, typing
         self._sleep, self._transcriber, self._env, self._home, self._say = sleep, transcriber, env, home, say
         self._spotify_login = spotify_login
+        self._menu = menu or Menu(home)
         self._skill_clock, self._aloud, self._sees = skill_clock, aloud, sees
         self._keep_s, self._continuity = keep_s, continuity
         self._ignored: set[int] = set()
@@ -587,10 +601,11 @@ class TelegramTars:
         me = me or self._bot.me()
         names = ", ".join(c.person for c in self._chats.values())
         print(f"TARS is on Telegram as @{me.get('username')}, for {names}.", flush=True)
-        try:
-            self._bot.set_commands(COMMANDS if self._aloud else [c for c in COMMANDS if c["command"] not in AT_HOME])
-        except TelegramError as e:  # only the menu: /new works without it
-            print(f"(Telegram: couldn't set the commands menu: {e})")
+        for chat in self._chats.values():  # each their own: /status is the maintainers'
+            try:
+                self._bot.set_commands(self._menu.commands(chat.person, self._aloud), chat.chat_id)
+            except TelegramError as e:  # only the menu: the commands work without it
+                print(f"(Telegram: couldn't set {chat.person}'s commands menu: {e})")
         threading.Thread(target=self._deliver_forever, daemon=True, name="telegram-deliver").start()
         if self._transcriber is not None:  # a voice message's decoder loads in seconds on a Pi: not on the first one
             threading.Thread(target=warm_decoder, daemon=True, name="telegram-warm").start()
@@ -639,6 +654,9 @@ class TelegramTars:
     def handle(self, update: dict) -> None:
         if any(listener(update) for listener in self._listeners):
             return
+        if tap := update.get("callback_query"):
+            self._tapped(tap)
+            return
         message = update.get("message") or {}
         if (message.get("chat") or {}).get("type") != "private":
             return
@@ -652,6 +670,36 @@ class TelegramTars:
             return
         with usage.turn(chat.person, usage.TELEGRAM):  # what answering costs is counted for this chat's person
             self._from(chat, chat_id, message)
+
+    def _tapped(self, tap: dict) -> None:
+        """A tap on one of the menu's buttons, from the chat its card is in: done, and the card rewritten. One that
+        Telegram only brought once it was too old to answer (TARS was off) does nothing: the AC isn't turned on an hour
+        after they asked."""
+        chat, data = self._chats.get((tap.get("from") or {}).get("id")), str(tap.get("data") or "")
+        card_at = tap.get("message") or {}
+        if chat is None or not data.startswith(TAP) or (card_at.get("chat") or {}).get("id") != chat.chat_id:
+            return
+        try:
+            self._bot.answer_tap(tap["id"])
+        except TelegramError as e:
+            if e.for_good:
+                print(f"(Telegram: {chat.person}'s tap came too late, so nothing was done: {e})")
+                self._send(chat.chat_id, LATE_TAP)
+                return
+            print(f"(Telegram: couldn't answer the tap: {e})")  # only the button's spinner
+        print(f"(Telegram: {chat.person} tapped {data})", flush=True)
+        card = self._menu.tap(chat.person, data)
+        try:
+            self._bot.edit_card(chat.chat_id, card_at["message_id"], card)
+        except TelegramError as e:  # the card's gone, or too old to rewrite: what happened is still said
+            print(f"(Telegram: couldn't rewrite the card: {e})")
+            self._send(chat.chat_id, card.text)
+
+    def _post_card(self, chat_id: int, card: Card) -> None:
+        try:
+            self._bot.send_card(chat_id, card)
+        except TelegramError as e:
+            print(f"(Telegram: couldn't send a card: {e})")
 
     def _from(self, chat: Chat, chat_id: int, message: dict) -> None:
         """A message from one of the people TARS answers here."""
@@ -691,6 +739,14 @@ class TelegramTars:
         if command == "/say":
             self._send(chat_id, self.say_aloud(chat, rest))
             return
+        if command == "/draw":
+            self.draw(chat, rest)
+            return
+        if command in CARDS:
+            print(f"(Telegram: {chat.person} {command})", flush=True)
+            for card in self._menu.run(chat.person, command, rest):
+                self._post_card(chat_id, card)
+            return
         if command in ("/home", "/volume", "/mute", "/unmute"):
             self._send(chat_id, self.house_command(chat, command, rest))
             return
@@ -702,7 +758,7 @@ class TelegramTars:
 
     def _over_the_cap(self, chat_id: int) -> bool:
         """Past the month's cap ([usage] monthly_cap_usd): said in the chat, and nothing paid for is started. The
-        commands done by code (/home, /volume, /mute) still work."""
+        commands done by code (telegram_menu.py, /home, /volume) still work."""
         if not usage.capped():
             return False
         self._send(chat_id, usage.CAPPED_LINE)
@@ -719,6 +775,20 @@ class TelegramTars:
             self._send(chat_id, login(lambda text: self._send(chat_id, text)))
 
         threading.Thread(target=run, daemon=True, name="spotify-login").start()
+
+    def draw(self, chat: Chat, what: str) -> None:
+        """/draw: painted as the model's own drawings are, posted here and kept for the TARS page, and part of the
+        conversation, so "save it" next knows what "it" is."""
+        items: list[SentItem] = []
+        with chat.busy:
+            with _Typing(self._bot, chat.chat_id) if self._typing and what else nullcontext():
+                said, drew = self._menu.draw(chat.person, what, items.append)
+            for item in items:
+                delivered = self._post_item(chat.chat_id, item)
+                self._log(self._conversations.add_item, None, None, item, chat.person, delivered=delivered)
+            self._send(chat.chat_id, said)
+            if drew:
+                self._said(chat, f"(They sent /draw, and I drew: {what}.) {said}", self._clock())
 
     def say_aloud(self, chat: Chat, text: str) -> str:
         """/say: what they wrote, said aloud at home word for word, after a chime, between conversations (an
@@ -742,7 +812,7 @@ class TelegramTars:
         if self._home is None:
             return NO_HOUSE
         if command == "/home":
-            return self._home.glance()
+            return self._home.glance().replace(" · ", "; ")
         if command == "/volume":
             return self.volume(chat, rest)
         if MIC.lower() not in self._home.devices:

@@ -59,7 +59,7 @@ cap. Past it, until the month ends:
 - **Said aloud,** TARS answers "I've used up this month's budget for the services I think with, so that has to wait
   for next month." The recording isn't sent anywhere. The line was made ahead while there was budget, so saying it
   costs nothing. A house command it can hear on the Pi itself (`[home] commands_on_pi`) is still done.
-- **In a chat,** the same line is the answer. The commands done by code (`/home`, `/volume`, `/mute`) still work;
+- **In a chat,** the same line is the answer. The commands done by code (`/ac`, `/off`, `/home`) still work;
   `/say` doesn't, since its voice is paid for.
 - **Skills** don't run: a one-off is tried again or given up, as when its service fails.
 - **Reminders already set are still said**, from lines made ahead.

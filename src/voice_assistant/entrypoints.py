@@ -360,6 +360,7 @@ def telegram(cfg: Config, root: Path) -> None:
     from .conversations import ConversationLog
     from .speaker import voiceprint_names
     from .telegram import CHAT_REMIND_TOOLS, Bot, TelegramError, TelegramTars, channel_rules, refused_token_error
+    from .telegram_menu import Menu
 
     if not cfg.telegram.enabled:
         raise ConfigError(
@@ -441,6 +442,7 @@ def telegram(cfg: Config, root: Path) -> None:
         spotify_login=spotify_login(cfg, root, env),
         skill_clock=skill_clock(skills, "chat", home, presence, myself, cfg, root),
         aloud=aloud,
+        menu=Menu(home, household.reminders, skills, make_health(cfg, root, events), cfg.household.maintainers),
     )
     told.append(tars)
     if cfg.updates.enabled:

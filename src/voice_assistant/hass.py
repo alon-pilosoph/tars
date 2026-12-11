@@ -702,6 +702,13 @@ class Climate(Entity):
         degrees = f", {low:g} to {high:g} degrees" if low is not None and high is not None else ""
         return f"heating or cooling: status, on, off, set (mode {modes}{degrees}{f', fan {fans}' if fans else ''})"
 
+    def power(self) -> bool | None:
+        state = self._hass.state(self.entity).get("state", "")
+        return None if state in UNKNOWN else state != "off"
+
+    def modes(self) -> tuple[str, ...]:
+        return tuple(m for m in self._attributes().get("hvac_modes", []) if m != "off")
+
     def _extra(self, found: dict) -> list[str]:
         a = found.get("attributes") or {}
         parts = []

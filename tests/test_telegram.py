@@ -41,7 +41,6 @@ from voice_assistant.telegram import (
     CANT_READ,
     CANT_SEE,
     CHAT_REMIND_TOOLS,
-    COMMANDS,
     COULDNT_FETCH,
     COULDNT_LISTEN,
     FRESH,
@@ -84,6 +83,7 @@ class FakeBot:
         self.messages: list[tuple[int, str]] = []
         self.files: list[tuple[int, str, bytes, str, str]] = []
         self.failing = failing
+        self.commands_of, self.cards, self.edited, self.answered = [], [], [], []
 
     def _maybe_fail(self):
         if self.failing:
@@ -104,8 +104,25 @@ class FakeBot:
     def me(self):
         return {"username": "hey_tars_bot"}
 
-    def set_commands(self, commands):
+    def set_commands(self, commands, chat_id=None):
         self.commands = commands
+        self.commands_of.append(chat_id)
+
+    def send_card(self, chat_id, card):
+        self.messages.append((chat_id, card.text))
+        self.cards.append(card)
+
+    def edit_card(self, chat_id, message_id, card):
+        if self.cant_edit:
+            raise TelegramError("editMessageText: message can't be edited", 400)
+        self.edited.append((chat_id, message_id, card))
+
+    def answer_tap(self, tap_id):
+        if self.late_tap:
+            raise TelegramError("answerCallbackQuery: query is too old", 400)
+        self.answered.append(tap_id)
+
+    cant_edit = late_tap = False
 
     def said(self, chat_id=ALON) -> list[str]:
         return [text for to, text in self.messages if to == chat_id]
@@ -280,9 +297,10 @@ def test_the_commands_menu_is_set_and_a_failure_to_is_no_matter(monkeypatch):
     bot.updates = lambda offset: (_ for _ in ()).throw(KeyboardInterrupt)
     with pytest.raises(KeyboardInterrupt):
         tars(bot, [ScriptedBrain()], sleep=time.sleep).run_forever()
-    assert bot.commands == COMMANDS
+    assert [c["command"] for c in bot.commands] == ["say", "volume", "mic", "new"]  # a home with nothing else
+    assert bot.commands_of == [ALON]
 
-    def refuse(commands):
+    def refuse(commands, chat_id=None):
         raise TelegramError("setMyCommands: Bad Request", 400)
 
     bot.set_commands = refuse
@@ -1402,7 +1420,7 @@ def test_a_chat_only_home_says_hello_without_say():
     assert "/say" not in bot.said()[0] and "Hello, Alon" in bot.said()[0]
 
 
-@pytest.mark.parametrize("command", ["/say dinner's ready", "/volume 40", "/mute", "/unmute"])
+@pytest.mark.parametrize("command", ["/say dinner's ready", "/volume 40", "/mic", "/mute", "/unmute"])
 def test_a_chat_only_home_says_it_has_no_speaker_or_microphone(command):
     bot, said = FakeBot(), []
     tars(bot, [ScriptedBrain()], aloud=False, say=said.append).handle(message(command))
@@ -1434,12 +1452,7 @@ def test_a_chat_only_homes_menu_has_no_commands_about_the_speaker():
     t._bot.updates = lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt)  # the menu, then stop
     with pytest.raises(KeyboardInterrupt):
         t.run_forever({"username": "hey_tars_bot"})
-    assert {c["command"] for c in bot.commands} == {c["command"] for c in COMMANDS} - {
-        "say",
-        "volume",
-        "mute",
-        "unmute",
-    }
+    assert [c["command"] for c in bot.commands] == ["new"]
 
 
 def polled(bot, *rounds):

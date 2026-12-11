@@ -244,6 +244,23 @@ class Device:
         name: "locked · battery 80%". None leaves it out (nothing can tell). By default, its status."""
         return self.status().removeprefix(f"{self.name}: ")
 
+    def power(self) -> bool | None:
+        """Whether it's on, as far as TARS knows, for a chat's buttons (telegram_menu.py); None if it can't tell."""
+        return None
+
+    def power_button(self) -> str:
+        """The button that switches its power over, on or off alike, for something that has no on and off of its own
+        (an IR soundbar); "" by default."""
+        return ""
+
+    def modes(self) -> tuple[str, ...]:
+        """The modes `set` and `on` take (an AC's "cool", "heat"), for a chat's buttons; none by default."""
+        return ()
+
+    def mode(self) -> str:
+        """Which of its modes it was last set to, as far as TARS knows; "" if it can't tell."""
+        return ""
+
     def slow(self, action: str, args: dict) -> bool:
         """Whether the action takes long enough that TARS should say "One moment." first."""
         return False
@@ -655,9 +672,12 @@ class HomeTools:
         return None
 
     def glance(self) -> str:
-        """The whole house for a person to read: a line a device, "Front door: locked · battery 80%"."""
+        """The whole house for a person to read: who's home first, then a line a device, "Front door: locked ·
+        battery 80%"."""
+        from .presence import DEVICE as WHO
+
         lines = []
-        for device in self.devices.values():
+        for device in sorted(self.devices.values(), key=lambda d: d.name != WHO):
             try:
                 said = device.glance()
             except HomeError as e:

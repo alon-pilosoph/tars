@@ -472,6 +472,9 @@ class Display(Device):
             + (f"; saved, newest first: {listed}" if saved else "; none saved")
         )
 
+    def glance(self) -> None:
+        return None  # what it can show is for the model: nothing about it belongs in the house at a glance
+
     # The history
 
     def history(self) -> list[dict]:

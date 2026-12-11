@@ -95,3 +95,8 @@ def test_check_says_when_the_on_and_off_codes_were_never_tried(tmp_path):
 
 def test_nothing_can_tell_so_its_left_out_at_a_glance():
     assert Remote("tv", CODE_SETS["samsung-tv"], lambda pulses: None).glance() is None
+
+
+def test_only_a_set_with_no_on_code_of_its_own_has_a_power_button_to_switch_it_over():
+    assert Remote("soundbar", CODE_SETS["polk-re9641"], lambda pulses: None).power_button() == "power"
+    assert Remote("tv", CODE_SETS["samsung-tv"], lambda pulses: None).power_button() == ""

@@ -443,3 +443,36 @@ def test_at_a_glance_on_with_its_settings_and_how_tars_knows(tmp_path):
     assert unit.glance() == "on · cool 24, fan auto (as TARS last set it)"
     seen, _, _ = ac(tmp_path / "seen", sensor=lambda: "on")  # its light says so: nothing to add
     assert seen.glance() == "on · cool 24, fan auto"
+
+
+def test_a_chats_buttons_know_its_modes_and_whether_its_on(tmp_path):
+    unit, _, _ = ac(tmp_path)
+    assert unit.power() is False and {"cool", "heat"} <= set(unit.modes())
+    unit.call("on", NOTHING)
+    assert unit.power() is True
+    seen, _, _ = ac(tmp_path, sensor=lambda: "off")
+    assert seen.power() is False  # its light, over what TARS sent
+
+
+@pytest.mark.parametrize("really", [True, False])
+@pytest.mark.parametrize("button, want", [("heat", True), ("cool", True), ("off", False)])
+def test_a_chats_button_tapped_again_puts_right_an_ac_tars_has_wrong(tmp_path, really, button, want):
+    """Through the card itself: what's sent has the power bit only when it's needed, or the first tap didn't do it."""
+    from voice_assistant.config import HomeConfig
+    from voice_assistant.home import HomeTools
+    from voice_assistant.telegram_menu import Menu
+
+    clock = [START]
+    unit, sent, path = ac(tmp_path, clock=clock)
+    State(on=not really, settings=Settings("cool", 24, "auto"), how="sent", at=START - 3600).save(path)
+    menu = Menu(HomeTools(HomeConfig(), {"AC": unit}), clock=lambda: clock[0])
+    (card,) = menu.run("Alon", "/ac")
+    data = next(d for label, d in card.rows[0] if label.lower() == button)
+    on, taps = really, 0
+    while taps == 0 or on != want:
+        taps, before = taps + 1, len(sent.codes)
+        menu.tap("Alon", data)
+        on ^= sum(power for power, _ in sent.codes[before:]) % 2 == 1  # each power bit switches it over
+        clock[0] += 10
+        assert taps <= 2
+    assert State.load(path).on == want

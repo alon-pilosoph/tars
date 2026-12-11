@@ -162,6 +162,9 @@ class Remote(Device):
     def actions(self) -> tuple[str, ...]:
         return (STATUS, PRESS, ON, OFF) if self.codes.on else (STATUS, PRESS)
 
+    def power_button(self) -> str:
+        return "power" if not self.codes.on and "power" in self.codes.presses() else ""
+
     def rules(self) -> str:
         return IR_RULES
 
