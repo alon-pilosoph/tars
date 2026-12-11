@@ -1,12 +1,13 @@
-# Self-repair (plan)
+# Self-repair
 
-> **Status: plan, nothing built yet.** This page becomes the feature's documentation as each phase lands.
+> **Status:** phase 1 (noticing) is built: `[repair] enabled`. Phases 2 and 3 (the fixer) are planned.
 
 Today a maintainer finds out something went wrong by living through it, then describes it to a coding agent, which
 reads the log, finds the cause and writes the fix. TARS already has everything that agent reads: the service log,
 the event database, the audio of every request. Self-repair lets TARS do the first two steps itself, every day: go
-back over each conversation once it's over, say what went wrong and why, and, when a maintainer taps **Fix it**,
-have a coding agent on the machine TARS runs on write the fix and open a pull request. Nothing merges by itself.
+back over each conversation once it's over, say what went wrong and why, and (phase 2), when a maintainer taps
+**Worth fixing**, have a coding agent on the machine TARS runs on write the fix and open a pull request. Nothing
+merges by itself.
 
 ## The problem
 
@@ -19,35 +20,59 @@ have a coding agent on the machine TARS runs on write the fix and open a pull re
 - **A coding agent next to the house's secrets is a risk.** What it reads (a transcript, a wish) can come from anyone
   TARS heard: a guest, a caller, the TV.
 
-## Phase 1: noticing (free signals, one judge, a morning message)
+## Phase 1: noticing
 
-Once a conversation has been quiet for `[memory] look_back_minutes`, the same moment `reflect.py` looks back on it,
-it is checked for signs something went wrong. These need no model:
+Once a conversation has been quiet for 10 minutes it is checked for signs that something went wrong. These need no
+model:
 
 | Sign | From |
 |---|---|
-| asked again: the same request within a few minutes, or "no", "stop", "that's not what I said" | turns |
-| a tool failed, or TARS said it did something a tool never did | turns, the log |
-| slow: "Yes?" or the reply later than the [latency](latency.md) budget | the log |
-| cut off: TARS stopped mid-reply, or the conversation ended on a question nobody answered | turns, the log |
-| an exception or a warning in the log during the conversation | the log |
-| missed wakes: near-misses a real wake followed within 10 s (already labeled real by [self-learning](self-learning.md)) | events |
+| pushed back: a turn starting "no", "stop", "wrong", "that's not", "I said", "you didn't"... | turns |
+| asked again: much the same words as an earlier turn in it, within 5 minutes | turns |
+| an answer failed, or was rated bad in the web UI | turns |
+| slow: more than 4 s from the end of the request to TARS's first sound | turns |
+| trouble in the log while it went on: an error, a traceback, "couldn't", "failed", a timeout | the log |
 
-A conversation with no sign is done. One with a sign gets one request to `[llm] model`: the conversation, the log
-lines around it and the signs found, asking (structured output) whether something went wrong, what the person
-wanted, what TARS did instead and the likely cause. Each finding gets a short cause key ("tool-timeout:ha",
-"misheard-name"), so the same cause seen twice is one finding with two examples.
+A conversation with no sign is done, at no cost: most are. One with a sign gets one request to `[llm] model`
+(structured output) with the conversation, the signs, TARS's log from 15 s before it to 45 s after, and what the
+maintainers said was not a problem before. It says whether something really went wrong for the person, what they
+wanted, what TARS did instead, the likely cause, a short key for the cause (`home-assistant-timeout`), and whether it's
+outside the code (a device off, an outage). What went wrong is kept in the `mistakes` table.
 
-Every morning the maintainers get one Telegram message: what went wrong yesterday, a line each, newest cause first,
-and how many wakes were missed. Each line has two buttons: **Fix it** (phase 2) and **Not a problem**, which is kept
-and given to the judge next time so it stops flagging that kind of thing. A day with nothing wrong sends nothing.
+Each morning, in the four hours after `[repair] morning_hour`, the maintainers get one Telegram message: what went
+wrong since the last one, a line a cause (the same cause twice is one line, "2 times"), with the conversation's number
+for the web UI, and how many "hey TARS" were probably missed (a near-miss a real wake followed within 10 s, already
+labelled real by [self-learning](self-learning.md)). Each line has two buttons:
 
-Findings that aren't the code's to fix (a device unplugged, the network down, an outage at a provider) say so and get
-no Fix it button.
+- **Worth fixing**: kept, for phase 2 to build.
+- **Not a problem**: kept, and shown to the model from then on, so it stops finding that kind of thing.
+
+A tap marks every mistake with that cause so far, and takes that line's buttons away. A day with nothing wrong sends
+nothing.
+
+Held in code:
+
+- What was only overheard is never read, and a conversation about music is left out whole: Spotify's terms forbid
+  feeding what it gives TARS to a model. Chat messages written into the log are never read either.
+- Only conversations since it was turned on are checked: it never goes back over months at once.
+- It only tells: nothing in phase 1 changes TARS.
+
+### Turning it on
+
+Needs `[household] maintainers` on Telegram and an OpenAI key (as the look back does). In `config.local.toml`:
+
+```toml
+[repair]
+enabled = true
+morning_hour = 8   # local time
+```
+
+It runs in the process that looks back on conversations (the voice assistant, or Telegram in a chat-only home); the
+Telegram service takes the taps. Its log lines start with `(repair:`.
 
 ## Phase 2: the fixer, on the machine TARS runs on
 
-**Fix it** starts Claude Code (`claude -p`, headless) on the same machine, with the finding and its evidence. It
+**Worth fixing** starts Claude Code (`claude -p`, headless) on the same machine, with the finding and its evidence. It
 works the way the `what-just-happened` skill does, then writes the fix and a test that replays the incident, on a
 `claude/fix-N-...` branch, and opens a pull request. From there `wishes.follow()` takes over unchanged: CI green, the
 maintainers get the link; CI red, an `@claude` comment sends it back (on GitHub, since that needs only the code);
@@ -72,14 +97,12 @@ The wish granter's first build moves to the fixer too (`[wishes] builder = "home
 households without it): a wish is built better knowing what's actually in the house, like the names of the devices
 in Home Assistant. The `@claude` rounds stay on GitHub.
 
-## Config (planned)
+## Config planned for phase 2
 
 ```toml
 [repair]
-enabled = false        # phase 1: look for mistakes and send the morning message
-fix = false            # phase 2: a Fix it button that runs the fixer
+fix = false            # a Worth fixing tap runs the fixer
 monthly = 12           # fixer runs in 30 days, at most
-morning = "08:00"      # when the morning message goes out
 ```
 
 ## Cost
@@ -96,6 +119,7 @@ morning = "08:00"      # when the morning message goes out
 
 - The judge is a model judging a model: it will miss mistakes and flag non-mistakes. The free signals and the
   **Not a problem** button keep it honest, and phase 1 runs alone for a week to measure that before phase 2 exists.
+- It only sees what the signs catch: a wrong answer nobody pushed back on, with nothing in the log, goes unnoticed.
 - A fix written from one incident can overfit it, a prompt tweak especially. Each fix must come with a test that
   replays the incident, and a maintainer still reviews and merges.
 - The fixer runs on a Pi: slower than on GitHub, and only one at a time.

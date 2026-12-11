@@ -1300,6 +1300,36 @@ def start_ideas(cfg: Config, root: Path, household) -> None:
     ).start()
 
 
+def make_repair(cfg: Config, root: Path, store):
+    """Self-repair (repair.py), with [repair] on and an OpenAI key; None otherwise. Started by the process that looks
+    back on conversations; the Telegram service only takes the taps."""
+    if not cfg.repair.enabled:
+        return None
+    env = root / ".env"
+    if OPENAI_KEY not in env_keys(env):
+        print(f"(repair: no {OPENAI_KEY}, so TARS doesn't go back over its conversations for what went wrong)")
+        return None
+    from .health import PROCESSES
+    from .reflect import openai_asker
+    from .repair import SCHEMA, Repair, journal
+
+    ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "repair")
+    log = journal([unit for _, unit in PROCESSES.values()])
+    return Repair(
+        store,
+        ask,
+        log,
+        lambda text, rows: tell_maintainers(cfg, root, text, rows=rows),
+        cfg.repair.morning_hour,
+    )
+
+
+def start_repair(cfg: Config, root: Path, household) -> None:
+    """Self-repair (repair.py) on a thread of its own: the same process as the look back."""
+    if repair := make_repair(cfg, root, household.events.store):
+        repair.start()
+
+
 def own_mic(cfg: Config) -> str:
     """The room of this machine's own microphone (TARS's speakerphone), as speaker ID's voiceprints name mics."""
     from .rooms import MAIN
@@ -1590,9 +1620,12 @@ def maintainer_chats(cfg: Config) -> dict[str, int]:
     return dict(chats[m.strip().lower()] for m in cfg.household.maintainers if m.strip().lower() in chats)
 
 
-def tell_maintainers(cfg: Config, root: Path, text: str, buttons: list[tuple[str, str]] = ()) -> list[str]:
-    """Posts `text` (with buttons, if any) to each maintainer's Telegram chat, straight through Telegram's API: the
-    Telegram service may be what's restarting. A chat that can't be reached costs a line. The maintainers reached."""
+def tell_maintainers(
+    cfg: Config, root: Path, text: str, buttons: list[tuple[str, str]] = (), rows: list[list[tuple[str, str]]] = ()
+) -> list[str]:
+    """Posts `text` (with a row of `buttons`, or `rows` of them, if any) to each maintainer's Telegram chat, straight
+    through Telegram's API: the Telegram service may be what's restarting. A chat that can't be reached costs a line.
+    The maintainers reached."""
     from .telegram import Bot, TelegramError
 
     targets = maintainer_chats(cfg)
@@ -1607,7 +1640,12 @@ def tell_maintainers(cfg: Config, root: Path, text: str, buttons: list[tuple[str
     reached = []
     for name, chat in targets.items():
         try:
-            bot.send_buttons(chat, text, list(buttons)) if buttons else bot.send(chat, text)
+            if rows:
+                bot.send_rows(chat, text, [list(row) for row in rows])
+            elif buttons:
+                bot.send_buttons(chat, text, list(buttons))
+            else:
+                bot.send(chat, text)
         except TelegramError as e:
             print(f"(couldn't tell a maintainer on Telegram: {e})")
             continue

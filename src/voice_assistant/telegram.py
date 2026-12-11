@@ -308,6 +308,18 @@ class Bot:
             if "not modified" not in str(e):
                 raise
 
+    def send_rows(self, chat_id: int, text: str, rows: list[list[tuple[str, str]]]) -> int:
+        """`text` with rows of buttons under it, each (label, what a tap sends back); the message's id."""
+        return self.call(
+            "sendMessage", chat_id=chat_id, text=text[:MAX_TEXT], reply_markup=_keyboard(Card(text, rows))
+        )["message_id"]
+
+    def set_rows(self, chat_id: int, message_id: int, rows: list[list[tuple[str, str]]]) -> None:
+        """A message's buttons, replaced by `rows`; [] takes them all away."""
+        self.call(
+            "editMessageReplyMarkup", chat_id=chat_id, message_id=message_id, reply_markup=_keyboard(Card("", rows))
+        )
+
     def drop_buttons(self, chat_id: int, message_id: int) -> None:
         self.call(
             "editMessageReplyMarkup", chat_id=chat_id, message_id=message_id, reply_markup={"inline_keyboard": []}
