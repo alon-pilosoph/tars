@@ -36,8 +36,8 @@ client, which its terms forbid.
 
 ## What it does
 
-In a chat-only home (`[audio] enabled = false`), the commands about TARS at home (`/say`, `/volume`, `/mute`,
-`/unmute`) aren't in the menu, and answer that there's no speaker or microphone here; a reminder due aloud comes to
+In a chat-only home (`[audio] enabled = false`), the commands about TARS at home (`/say`, `/volume`, `/mic`) aren't
+in the menu, and answer that there's no speaker or microphone here; a reminder due aloud comes to
 the chat instead.
 
 | Sent in the chat | What happens |
@@ -58,15 +58,40 @@ the chat instead.
 | "send me a packing list for Rome" | the list is posted in the chat, and kept on the TARS page |
 | /say dinner's ready | said aloud at home, word for word, after a chime and never over a conversation; even while TARS is muted. For a message with who it's from, and word of when it was said, write "tell the house…" |
 | /volume 40, /volume up | TARS's speaker set, or turned a step (10%); /volume alone says the level |
-| /home | the house at a glance: a short line a device ("Front door: locked · battery 80%"); what nothing can tell (IR) is left out |
-| /mute, /unmute | TARS's microphone at home muted or unmuted, as its button does |
+| /home | who's home, then the house at a glance: a short line a device ("Front door: locked; battery 80%"); what nothing can tell (IR) is left out |
+| /ac, /on, /off, /reminders, /panel, /mic, /status | [the menu's cards](#the-menu), worked with buttons |
 | /new | starts a new conversation: TARS forgets this one |
 | "I took the pills" | acknowledges a reminder that was said aloud at home and is waiting for a "got it" |
 | "order the usual margherita from Wolt" | with [browser] on, an errand in TARS's browser ([browser.md](browser.md)): "On it.", then the order to approve here, and how it went |
 
-The commands are in the bot's menu, and done by code at once: no model reads them, so they're instant and
-can't be talked into anything else. A plain message does the same things too, more slowly ("tell the house dinner's
-ready", "mute yourself").
+### The menu
+
+The commands are in the bot's menu, and done by code at once ([`telegram_menu.py`](../src/voice_assistant/telegram_menu.py)):
+no model reads them, so they're instant, cost nothing (but `/draw`, whose painter is paid for, under the month's cap), and can't be talked into anything else. A plain message does
+the same things too, more slowly ("tell the house dinner's ready", "mute yourself"). Each chat's menu has only what
+this home has something for: no `/ac` without an AC, no `/panel` without a display's panel.
+
+Some answer with a card: a message with buttons, rewritten in place with what happened after each tap.
+
+| Command | Its card |
+|---|---|
+| /ac | how the AC is, with **Cool**, **Heat** and **Off** (the modes it has); any device that takes a temperature |
+| /on, /off | a button for each device that turns on and off. `/off boiler` does it at once. Something with only a power button (an IR soundbar) has it pressed, and the card says it switches either way |
+| /reminders | what's coming up, soonest first: timers, reminders, messages, and what TARS will do once ("AC on at 5:30"), each with **Cancel** |
+| /panel | `/panel dinner's ready` writes it on the LED panel for a minute, `/panel off` darkens it |
+| /draw | `/draw a fox in the snow` has the display's image model paint it ([a display](home.md#a-display)): the picture comes here and goes on the panel, in about 10 seconds. "Save it" keeps it |
+| /mic | whether TARS is listening at home, with **Mute** or **Unmute** |
+| /status | for the maintainers (`[household] maintainers`) only: what isn't right, or that everything's running, and the month's spend against the cap |
+
+`/mute`, `/unmute` and `/spotify` (signing in, done once) work too, but aren't in the menu.
+
+- **The AC's buttons believe whoever taps them.** An AC worked by IR can't be seen, and its power may be a toggle. Tap
+  what TARS thinks it's doing already (**Heat** on one that's heating, **Off** on one that's off) and TARS takes it that
+  it isn't, and sends the power. In the other mode, an AC that's on has its mode changed and its power left alone.
+- **Every change goes through the home tool,** as from the chat's person. A lock has no button, and no tap unlocks:
+  unlocking keeps to [its own rules](home.md#unlocking).
+- **A tap that reaches TARS late does nothing.** If TARS was off when it was made, the chat says so, rather than the
+  AC coming on an hour later. A button on an old card never works a different device after `[home]` changes.
 
 And from home: "hey TARS, send me the recipe" puts it on the TARS page and in the asker's chat. Things sent for the
 household (a shared shopping list) stay on the TARS page only.

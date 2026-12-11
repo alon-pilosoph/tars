@@ -691,3 +691,10 @@ def test_following_hands_on_new_states_whole_attributes_alone_included(monkeypat
         on_new=lambda state: whole.append(state["state"]),
     )  # fmt: skip
     assert whole == ["locked", "unavailable"] and states == []
+
+
+def test_a_chats_buttons_know_a_climates_modes_and_whether_its_on():
+    ac, _ = device({"name": "AC", "entity": "climate.living_room"}, {"ac": "cool"})
+    assert ac.power() is True and "off" not in ac.modes() and "cool" in ac.modes()
+    assert device({"name": "AC", "entity": "climate.living_room"}, {"ac": "off"})[0].power() is False
+    assert device({"name": "AC", "entity": "climate.living_room"}, {"ac": "unavailable"})[0].power() is None

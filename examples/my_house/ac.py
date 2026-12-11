@@ -248,6 +248,17 @@ class AC(Device):
             return f"off{how}"
         return f"on · {(state.settings or self._default()).said()}{how}"
 
+    def power(self) -> bool:
+        """What its light says, else what TARS last sent or was told."""
+        seen = self._seen()
+        return State.load(self._path).on if seen is None else seen
+
+    def modes(self) -> tuple[str, ...]:
+        return tuple(self.profile.values(MODE))
+
+    def mode(self) -> str:
+        return (State.load(self._path).settings or self._default()).mode
+
     def what(self) -> str:
         temps = self.profile.temperatures()
         degrees = f", {temps[0]} to {temps[1]} degrees" if temps else ""
