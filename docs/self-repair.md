@@ -86,7 +86,11 @@ morning = "08:00"      # when the morning message goes out
 
 - **Noticing:** free for a conversation with no sign; one request to `[llm] model` for one with a sign, a few
   thousand tokens. For a household with ten or twenty conversations a day, cents a day.
-- **Fixing:** one Claude Code run per tap, about $1-5 each on the Anthropic key, capped by `[repair] monthly`.
+- **Fixing:** one Claude Code run per tap, capped by `[repair] monthly`. It can run on a maintainer's Claude
+  subscription: `claude setup-token`, run once on a machine with a browser, prints a one-year token, kept as
+  `CLAUDE_CODE_OAUTH_TOKEN` readable only by `tars-fixer`. Runs then count against that plan's usage limits instead
+  of being billed per token (about $1-5 a run on an API key, the other option). TARS reminds the maintainers a few
+  weeks before the token ends. The fixer must not run with `--bare`, which ignores the token.
 
 ## Limitations
 
