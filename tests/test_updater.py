@@ -3,6 +3,7 @@ waiting for a maintainer's tap, sudo left to a person, and anything that fails t
 with it, and not tried again."""
 
 import dataclasses
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 
 from voice_assistant.config import HouseholdConfig, UpdatesConfig, load_config
 from voice_assistant.store import MIGRATIONS, Store
-from voice_assistant.updater import TAP, State, Updater, tap_listener
+from voice_assistant.updater import KEEP, KEPT, TAP, State, Updater, tap_listener
 
 GIT = ["-c", "user.name=T", "-c", "user.email=t@x"]
 
@@ -92,6 +93,18 @@ def test_whats_merged_is_installed_checked_silently_and_said(pi):
     assert ["deploy/install-pi.sh"] in pi.commands
     assert any("--check" in c and "--silent" in c for c in pi.commands)  # never says "TARS is ready" at night
     assert pi.told == [("I've updated myself: Maintainers: wishes reach their chats. Everything checks out.", [])]
+
+
+def test_only_the_newest_copies_to_go_back_to_stay(pi):
+    folder = pi.root / pi.cfg.learning.folder / KEPT
+    for n in range(KEEP + 3):  # the highest number is the newest
+        (folder / f"old{n}").mkdir(parents=True)
+        (folder / f"old{n}" / "events.db").write_bytes(b"x")
+        os.utime(folder / f"old{n}" / "events.db", (1000 + n, 1000 + n))
+    mine = pi.head()[:12]
+    pi.commit("Something new (#103)")
+    assert pi.updater().run_once().startswith("updated to ")
+    assert {d.name for d in folder.iterdir()} == {mine, *(f"old{n}" for n in range(4, KEEP + 3))}
 
 
 def test_it_waits_while_someone_is_talking_to_tars(pi):
