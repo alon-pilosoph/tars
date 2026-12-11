@@ -39,6 +39,7 @@ from .store import DB_FILE, MIGRATIONS
 
 STATE = "update.json"  # in the event log's folder: what's been asked, and what failed
 KEPT = "updates"  # in the event log's folder: what a pass keeps to go back to
+KEEP = 5  # how many updates' copies stay, the newest: each has the whole database
 QUIET_S = 180.0  # nobody spoke to TARS for this long
 SETTLE_S = 60.0  # after installing, how long every service must keep running
 UNITS = ("voice-assistant", "voice-assistant-telegram", "voice-assistant-web")
@@ -281,7 +282,23 @@ class Updater:
                 src.backup(copy)
         if (self._root / LOCAL_CONFIG).exists():
             shutil.copy2(self._root / LOCAL_CONFIG, kept / LOCAL_CONFIG)
+        self._drop_old(kept)
         return kept
+
+    def _drop_old(self, kept: Path) -> None:
+        """Every copy but the KEEP newest, `kept` (this update's) always among them. One that won't go costs a line,
+        never the update."""
+
+        def made(copy: Path) -> float:
+            found = [f.stat().st_mtime for f in (copy / DB_FILE, copy / LOCAL_CONFIG) if f.exists()]
+            return found[0] if found else 0.0  # the database's: the config's copy keeps the config's own time
+
+        others = sorted((d for d in kept.parent.iterdir() if d.is_dir() and d != kept), key=made, reverse=True)
+        for old in others[KEEP - 1 :]:
+            try:
+                shutil.rmtree(old)
+            except OSError as e:
+                print(f"(updates: couldn't remove the old copy {old.name}: {e})")
 
     def _go_back(self, plan: Plan, kept: Path) -> None:
         self._call(["systemctl", "--user", "stop", *UNITS])

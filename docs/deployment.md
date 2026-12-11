@@ -198,7 +198,7 @@ ten minutes ([`deploy/voice-assistant-update.timer`](../deploy/voice-assistant-u
    install it.
 3. **Waits for a quiet moment:** nobody's spoken to TARS for three minutes, and no errand is running.
 4. **Keeps what it would need to go back:** the database (through SQLite's backup API) and `config.local.toml`, under
-   `voice_data/events/updates/`.
+   `voice_data/events/updates/`. The five newest copies stay.
 5. **Installs:** fast-forwards the checkout and runs `deploy/install-pi.sh`, then `--check --silent` must find
    nothing ✗ (silent: the voice is made but not said, and nothing is listened to, since it may be the middle of the
    night), and every service must still be running a minute later.
