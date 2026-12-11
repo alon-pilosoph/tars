@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from voice_assistant.androidtv import POLL_S, STOP_WAIT_S, AndroidTV, open_app
+from voice_assistant.androidtv import POLL_S, STOP_WAIT_S, AndroidTV, open_app, still_on_it
 from voice_assistant.home import HomeError
 
 KESHET, KAN = "com.keshet.mako.VODAndroidTV", "com.applicaster.il.ch1"
@@ -62,10 +62,24 @@ class Tuner:
         self.box, self._announce, self._sleep, self._clock, self._ready = box, announce, sleep, clock, ready
         self._stopped = threading.Event()
         self._thread: threading.Thread | None = None
+        self._channel, self._began = "", 0.0
+
+    def working(self) -> tuple[str, float] | None:
+        """As the TV agent's: the channel being put on, and for how many seconds."""
+        thread = self._thread
+        if thread is None or not thread.is_alive() or self._stopped.is_set():
+            return None
+        return f"put on {self._channel}", self._clock() - self._began
+
+    def still(self, channel: Channel) -> str | None:
+        """What to answer when that channel is being put on already; None if it isn't."""
+        busy = self.working()
+        return still_on_it(busy[1]) if busy and self._channel == channel.name else None
 
     def start(self, channel: Channel) -> str:
         self.stop()
         self._stopped = stopped = threading.Event()
+        self._channel, self._began = channel.name, self._clock()
         self._thread = threading.Thread(target=self._run, args=(channel, stopped), daemon=True, name="tv-channel")
         self._thread.start()
         return "started: TARS will say when it's on, so say only that you're on it"

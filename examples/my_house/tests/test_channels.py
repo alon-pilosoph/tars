@@ -22,7 +22,7 @@ from examples.my_house.channels import (
 )
 from examples.my_house.direct_play import Catalog, FireTv, watch_link
 from voice_assistant.androidtv import AndroidTV
-from voice_assistant.home import HomeError
+from voice_assistant.home import HomeError, Request
 
 UIDS = {KAN: 10267, KESHET: 10121}
 WELCOME = f"[focused] login @[1,1]\n{GUEST} @[2,2]"
@@ -352,3 +352,25 @@ def test_the_youtube_app_is_used_unless_the_house_says_smarttube():
     device, _ = tv(box)
     device.play(LINK, "youtube")
     assert box.stopped_apps == [YOUTUBE]
+
+
+def test_a_channel_asked_for_again_while_its_coming_goes_on_and_another_takes_over():
+    box, coming, shown = Box(), threading.Event(), threading.Event()
+    device, said = tv(box)
+    ui = box.ui
+
+    def slowly():
+        coming.set()
+        assert shown.wait(5)
+        return ui()
+
+    box.ui = slowly
+    device.call("play", {"title": "channel 12"}, Request())
+    assert coming.wait(5)
+    assert "TARS is still working on it: put on Channel 12" in device.status()
+    assert "goes on, nothing started over" in device.call("play", {"title": "keshet"}, Request())
+    assert box.stopped_apps == [KESHET]  # not closed and opened again
+    threading.Timer(0.1, shown.set).start()
+    assert "goes on" not in device.call("play", {"title": "channel 11"}, Request())
+    device.tuner._thread.join(5)
+    assert said == ["Channel 11 is on."] and box.stopped_apps == [KESHET, KAN]
