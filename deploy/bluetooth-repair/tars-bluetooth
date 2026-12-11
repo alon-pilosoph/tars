@@ -1,0 +1,31 @@
+#!/bin/bash
+# Restarts this machine's Bluetooth when it has jammed, so Home Assistant hears the door's sensor again
+# (docs/presence.md#bluetooth-that-repairs-itself). Installed root-owned as /usr/local/sbin/tars-bluetooth by install.sh,
+# run by a person once, and run by the system's own tars-bluetooth.timer every five minutes: TARS can't run it, change
+# it, or ask for it.
+#
+# Jammed is only what Home Assistant says itself: that it can't start its Bluetooth scanner, since the last scan never
+# ended ("Operation already in progress"), which it then says every minute for as long as it lasts. Reloading Home
+# Assistant, or switching the adapter off and on, doesn't clear it; restarting bluetoothd does. One such line can be a
+# scan that started the next time, so it takes three in five minutes. Not again for half an hour: a restart that didn't
+# help won't a minute later either, and everything else on Bluetooth is cut off by each.
+set -euo pipefail
+
+CONTAINER=homeassistant  # as deploy/home-assistant/compose.yaml names it
+ENOUGH=3
+AGAIN_S=1800
+STAMP="${TARS_BLUETOOTH_STAMP:-/run/tars-bluetooth.last}"
+
+log=$(docker logs --since 5m "$CONTAINER" 2>&1) || exit 0  # Home Assistant isn't running: nothing to go by
+jammed=$(grep -c 'Failed to start Bluetooth.*org\.bluez\.Error\.InProgress' <<<"$log" || true)
+[ "$jammed" -ge "$ENOUGH" ] || exit 0
+
+now=$(date +%s)
+last=$(cat "$STAMP" 2>/dev/null || echo 0)
+if [ $((now - last)) -lt "$AGAIN_S" ]; then
+  echo "Bluetooth is still jammed ($jammed times in 5 minutes); restarted $(((now - last) / 60)) minutes ago, so waiting"
+  exit 0
+fi
+echo "$now" > "$STAMP"
+echo "Bluetooth is jammed: Home Assistant couldn't start scanning, $jammed times in 5 minutes. Restarting it"
+systemctl restart bluetooth
