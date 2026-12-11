@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from voice_assistant import display, usage
-from voice_assistant.config import HomeConfig, _home_problems
+from voice_assistant.config import HomeConfig, LLMConfig, _home_problems
 from voice_assistant.conversations import FILE, SentItem
 from voice_assistant.display import FRAME_FILE, SIZE, Display, OpenAIImages, Panel, RetroDiffusion, fit, preview
 from voice_assistant.home import HomeError, Request, home_tool
@@ -607,6 +607,36 @@ def test_the_goodbye_is_written_then_dark_behind_the_hub_too(tmp_path, monkeypat
     assert frame.any()
     said = capsys.readouterr().out
     assert "the conversation's over: done: the panel shows \"You're welcome.\"" in said
+
+
+def test_the_model_is_told_the_last_looks_on_every_request_behind_the_hub_too(tmp_path):
+    """So the next words can look different; the instructions are built once, so it isn't in the rules."""
+    from voice_assistant.home import HomeTools
+    from voice_assistant.hub import behind_hub
+    from voice_assistant.llm import OpenAIChat
+
+    home = HomeTools(HomeConfig(), {"display": Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())})
+    behind_hub(home)
+    llm = OpenAIChat(SimpleNamespace(), LLMConfig(), home=home)
+    assert "last looked like" not in llm._now()
+    write = home.devices["display"].call
+    write("write", {"goal": "Ada"}, Request())
+    write("write", {"goal": "Hi", "font": "gothic", "colors": "red, #00ffff"}, Request())
+    with pytest.raises(HomeError):
+        write("write", {"goal": "Hi", "font": "comic"}, Request())  # never shown, so not a look
+    assert "newest first: gothic in red, #00ffff; clean in #ffb84d." in llm._now()
+    for _ in range(display.LOOKS):
+        write("write", {"goal": "Hi", "font": "bold", "colors": "lime"}, Request())
+    assert "gothic" not in llm._now()  # only the last few
+
+
+def test_the_model_is_told_to_choose_a_look_every_time_and_offered_no_default(tmp_path):
+    d = Display("display", OpenAIImages(Images()), tmp_path, SeenPanel())
+    assert "asked to or not, choose the font and the colours" in d.rules()
+    told = home_tool({"display": d})["parameters"]["properties"]
+    for setting in ("font", "colors"):
+        assert "always given" in told[setting]["description"]
+        assert "plain" not in told[setting]["description"] and "amber" not in told[setting]["description"]
 
 
 def test_the_model_is_told_the_fonts_and_that_the_panel_is_its_own(tmp_path):

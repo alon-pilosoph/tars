@@ -327,8 +327,10 @@ the firmware's `secrets.h`). **off** darkens it.
 **write** puts a few words on the panel, in colour on black, free and at once: TARS's own way to mark a moment, unasked
 and sparingly ("Welcome back" when someone comes in, "News time" when it offers the news, "Good night"), or asked
 ("write Dinner's ready on the display"). Two or three words, so they read from across the room. `font` is one of nine
-pixel fonts, each named for its look (arcade, bold, gothic, clean...) and described to the model, which picks one
-and the colours (`colors`, one per line: #rrggbb or a name, and "warm amber" is taken as amber) to suit the moment; the words are wrapped, set in the font's biggest size that
+pixel fonts, each named for its look (arcade, bold, gothic, clean...) and described to the model, which is told to pick
+one and the colours (`colors`, one per line: #rrggbb or a name, and "warm amber" is taken as amber) every time, asked to
+write or not, to suit the words. It's also told, on every request, how the last three looked, so the next ones differ.
+Left out, they're `clean` and warm amber. The words are wrapped, set in the font's biggest size that
 fits (some come in several, drawn apart or doubled) and centred (`display_text.py`). They go dark after a
 minute, unless something else went up since; longer (`minutes`) only when the request says how long ("for ten minutes",
 "leave it up"), whatever the model picks. The fonts are bitmaps of open-licensed pixel fonts
