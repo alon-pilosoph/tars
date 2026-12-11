@@ -377,12 +377,18 @@ LOOK_UP = "<look-up>"
 # write their own reasoning between <think> tags.
 PONDER = "<ponder>"
 # The quick model sets reminders, but can't do things later itself (the skills tool is OpenAI's): asked to work the
-# house at five, it would set a reminder to be read out at five and say it's done. A reminder from it whose asker said
-# nothing of being reminded is refused, and the turn handed over.
+# house at five, it would set a reminder to be read out at five and say it's done; asked to in half an hour, a timer,
+# which then rings until someone stops it. A reminder from it whose asker said nothing of being reminded is refused, as
+# is a named timer ("turn off the AC") whose asker said nothing of a timer, and the turn handed over.
 ASKED_TO_BE_REMINDED = re.compile(r"\b(remind|forget|remember)", re.IGNORECASE)
+ASKED_FOR_A_TIMER = re.compile(
+    r"\b(timer|alarm|remind|forget|remember|count ?down|wake (me|us)|(tell|call|buzz|alert|ping) (me|us)|"
+    r"let (me|us) know)",
+    re.IGNORECASE,
+)
 DO_IT_LATER = (
-    "error: they didn't ask to be reminded: what they asked is for TARS to do later, which this tool can't do. "
-    "Nothing was set; the turn is handed over."
+    "error: they didn't ask for a reminder or a timer: what they asked is for TARS to do later, which this tool can't "
+    "do. Nothing was set; the turn is handed over."
 )
 # How Qwen starts a tool call when it writes one out as text instead of making it, now and then in a long reply. Its
 # words go to the voice as they come, so the reply is cut off there, unsaid, and OpenAI takes the turn.
@@ -1966,20 +1972,20 @@ class ClaudeQuickChat(QuickChat):
 
 
 def _not_a_reminder(call, request: Request) -> bool:
-    """Whether the quick model's remind `call` sets a reminder nobody asked for: the words heard say nothing of being
-    reminded ("turn the AC on at five"), so what they asked is for TARS to do itself, later. A timer or a message is
-    what it says; a turn with no words heard (a skill's own) is left alone."""
+    """Whether the quick model's remind `call` sets a reminder or a timer nobody asked for: the words heard say nothing
+    of one ("turn the AC on at five", "turn the AC off in half an hour"), so what they asked is for TARS to do itself,
+    later. A timer with no name can't be something to do, and a message is what it says; a turn with no words heard (a
+    skill's own) is left alone."""
     try:
         args = json.loads(call.arguments or "{}")
     except json.JSONDecodeError:
         return False
     heard = request.heard.strip()
-    return (
-        isinstance(args, dict)
-        and args.get("kind") == "reminder"
-        and bool(heard)
-        and not ASKED_TO_BE_REMINDED.search(heard)
-    )
+    if not isinstance(args, dict) or not heard:
+        return False
+    if args.get("kind") == "timer":
+        return bool(args.get("text")) and not ASKED_FOR_A_TIMER.search(heard)
+    return args.get("kind") == "reminder" and not ASKED_TO_BE_REMINDED.search(heard)
 
 
 def _chat_tool(tool: dict) -> dict:

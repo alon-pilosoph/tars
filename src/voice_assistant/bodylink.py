@@ -36,6 +36,7 @@ come from any thread. A body that goes away raises `BodyGone` in whichever call 
 import json
 import queue
 import secrets
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -48,7 +49,7 @@ from typing import Protocol
 import numpy as np
 
 from .audio import BLOCK_SAMPLES, BLOCK_SECONDS, ECHO_TAIL_S, MIC_STALL_S, SPEAKER_STALL_S, silent_bytes
-from .body import BodyGone, LocalBody
+from .body import BodyGone, LocalBody, Recorded
 from .bodykeys import verify
 from .verify import ANSWER, ASK, IGNORE
 from .wake import DUE, Due
@@ -64,6 +65,9 @@ MAX_LISTEN_S = 120.0  # welcome's max_listen_s: a conversation's cap on streamin
 PREROLL_MAX_MS = 5000  # a wake's pre-roll longer than this is cut to its last part
 FAIL_WAIT_S = 1.0  # after a failed hello from an address, each next one waits this much longer (up to FAIL_WAIT_MAX_S)
 FAIL_WAIT_MAX_S = 30.0
+# How long what's sent to a body may go unacknowledged before its connection is over. A body that loses its power says
+# no goodbye, and by the system's own limit a send to it can wait a quarter of an hour, its room with it.
+UNANSWERED_S = 10.0
 WAKE_POLL_S = BLOCK_SECONDS  # how often a wait for a wake asks whether something's due
 
 
@@ -398,11 +402,24 @@ class RemoteBody(LocalBody):
             except BodyGone:
                 pass  # the conversation finds out on its own
 
+    def record(self, **kw) -> Recorded | None:
+        """Nobody, at once, from a body that's asleep: TARS spoke first (a reminder, a timer), and a body streams only
+        after its own wake, so there's nothing to wait for. Its room goes back to waiting for the name."""
+        if not self.link.awake and not self.link.gone.is_set():
+            return None
+        return super().record(**kw)
+
     def play(self, audio, sample_rate, on_first_audio=None, listening=False) -> bool:
         if listening and self.hears_while_speaking:
             return bool(self.speaker.play_pcm_stream(audio, sample_rate, on_first_audio, listening=True))
         with self.mic.paused():
             return bool(self.speaker.play_pcm_stream(audio, sample_rate, on_first_audio))
+
+
+def _give_up_on_silence(sock: socket.socket) -> None:
+    """Has the system drop the connection once what's sent has gone unacknowledged for UNANSWERED_S (Linux only)."""
+    if hasattr(socket, "TCP_USER_TIMEOUT"):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, int(UNANSWERED_S * 1000))
 
 
 class BodyListener:
@@ -482,6 +499,7 @@ class BodyListener:
         if not self._allowed(address):
             ws.close()
             return
+        _give_up_on_silence(ws.socket)
         with self._lock:
             failed = self._failures.get(address, 0)
         if failed:
