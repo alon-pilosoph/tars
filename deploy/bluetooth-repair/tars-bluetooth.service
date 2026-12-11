@@ -1,0 +1,10 @@
+# The system's service (root's, not a user one) that restarts Bluetooth when it has jammed: see tars-bluetooth.
+# Started by tars-bluetooth.timer; `journalctl -u tars-bluetooth` shows each repair.
+
+[Unit]
+Description=Bluetooth restarted when Home Assistant can't scan
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tars-bluetooth
+TimeoutStartSec=2min

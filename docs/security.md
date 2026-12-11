@@ -689,7 +689,9 @@ Still open:
 **Root.** On the Pi, that user is in the `docker` group, so Home Assistant can run in Docker beside TARS; and a member
 of the `docker` group can start a container with the whole disk in it, which makes it effectively root. That's
 accepted, and written down here because it's easy to miss: anything that runs as TARS's user could take the machine.
-Besides that, the one thing TARS runs as root is `deploy/tars-system` (installed root-owned as
+The [Bluetooth repair](presence.md#bluetooth-that-repairs-itself), where a person has installed it, is the system's own
+timer and root-owned script, out of TARS's reach: it only ever restarts Bluetooth, when Home Assistant's log says it has
+jammed. Besides that, the one thing TARS runs as root is `deploy/tars-system` (installed root-owned as
 `/usr/local/sbin/tars-system`, with a sudoers rule for it alone, with no arguments): the packages
 `deploy/pi-packages.txt` lists, from the system's own signed repositories (names checked); TARS's two device rules,
 refused if one would run a program as root; and lingering. A change to it is installed only by a person running

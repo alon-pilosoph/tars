@@ -1,0 +1,13 @@
+# Runs tars-bluetooth.service every five minutes, from ten minutes after the machine starts (Home Assistant's own start
+# comes first).
+
+[Unit]
+Description=Bluetooth checked every five minutes
+
+[Timer]
+OnBootSec=10min
+OnActiveSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

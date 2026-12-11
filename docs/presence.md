@@ -200,7 +200,8 @@ in `doors.py`:
   a door nobody's touched. The lock letting someone in from outside is the moment the door should move: if the sensor
   then says nothing for five minutes, the maintainers are told in their chats, once, with what to check (Home
   Assistant's Bluetooth integration, and `sudo systemctl restart bluetooth` on its machine), and again when it's heard.
-  Auto Unlock opening the lock while its person turns back before the door is the one false alarm, said once.
+  Auto Unlock opening the lock while its person turns back before the door is the one false alarm, said once. It can
+  also [repair itself](#bluetooth-that-repairs-itself).
 - **Asks the routers at once** each time the door moves (or 10 seconds after the last time, if that was just now),
   then every 10 seconds for three minutes, so whoever's phone comes or goes with it is seen in seconds, not at the
   next round. Never more often than that however often it moves, and for no more than a quarter of any hour: a
@@ -251,6 +252,23 @@ TARS's log then says `(home: following binary_sensor.front_door_window)`, and `(
 `(doors: Stacey came in by the front door)`, then `(skill welcome home: Stacey just came in by the front door)`, as
 it happens. The same sensor can go on the lock in [the house](home.md) too
 (`door = ...` on its [[home.devices]]), so "is the front door open?" is answered and it won't lock an open door.
+
+### Bluetooth that repairs itself
+
+A Raspberry Pi's Bluetooth can jam: a scan that never ended keeps Home Assistant from starting another, so it hears
+no sensor, says so in its log every minute ("Operation already in progress"), and neither reloading it nor switching
+the adapter off and on helps. Restarting Bluetooth does. With Home Assistant running from
+[deploy/home-assistant](../deploy/home-assistant) on the same machine, have the machine do that by itself:
+
+```sh
+deploy/bluetooth-repair/install.sh            # once: asks for sudo
+deploy/bluetooth-repair/install.sh --remove
+```
+
+Every five minutes the system (not TARS) reads Home Assistant's last five minutes of log, and restarts Bluetooth if it
+said that three times; then not again for half an hour, since a restart that didn't help won't a minute later. It's
+root's own script and timer: TARS can't run or change it, and an update never installs a new one. `sudo journalctl -u
+tars-bluetooth` shows each repair.
 
 ## Where it's used
 
