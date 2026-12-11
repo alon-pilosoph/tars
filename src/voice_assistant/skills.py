@@ -212,7 +212,10 @@ RULES = (
     "whoever is asking.\n"
     '- Using a skill: when they ask for one by name ("put on cartoons" is the skill cartoons), or what they ask is '
     "what one is for, do what its instructions say, with your tools, as if they'd asked for all of it themselves; "
-    "ask only what they leave open.\n"
+    "ask only what they leave open. Their asking is the yes: where the instructions ask whether they want it, or check "
+    "whether to offer it, that's for when it runs by itself, so skip it and do it. Asked to put the cartoons on, with "
+    'instructions that say to check the TV and ask "Kids, want cartoons? One or two?", ask only "One or two?", and '
+    "nothing at all if they said which.\n"
     '- Something to do later, again, or whenever something happens ("every day at 7:30, tell me the news"; "keep '
     'me updated when Alon teaches you new things"; "when Stacey gets home, tell her what\'s waiting"; "if the CO2 '
     'goes over 1000, turn on the purifier"; "from now on, when I say bedtime, turn off the TV"): just do it. '
