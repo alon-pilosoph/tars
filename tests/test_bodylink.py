@@ -437,6 +437,42 @@ def test_a_button_wakes_it_with_nothing_to_check_and_a_due_reminder_ends_the_wai
         remote.wait(lambda: False)
 
 
+def test_a_sleeping_body_is_never_waited_on_for_an_answer_and_still_hears_its_name_after(listener):
+    # A timer rang in a room whose body hadn't woken: waiting for "got it" from it, which it never streams, dropped
+    # the room at every ring.
+    body = Body(listener.port)
+    remote = RemoteBody(listener.connected("kitchen", timeout=2), 24000, BlocksRecorder())
+    assert remote.wait(lambda: True).how == DUE
+    thread, result, _ = play_in_thread(remote, reply())
+    play = body.until("play")
+    body.until("play_end")
+    body.send(type="played", id=play["id"], cut=False)
+    thread.join(5)
+    assert "error" not in result
+    started = time.monotonic()
+    assert remote.record(start_timeout_s=8.0) is None
+    assert time.monotonic() - started < 1
+    assert woken(body, remote, np.concatenate([speech(0.5), np.zeros(8000, np.int16)])) is None
+    assert remote.record() is not None  # awake, it's heard
+    body.close()
+
+
+def test_a_sleeping_body_that_went_away_is_still_body_gone(listener):
+    body = Body(listener.port)
+    remote = RemoteBody(listener.connected("kitchen", timeout=2), 24000, BlocksRecorder())
+    body.close()
+    assert remote.link.gone.wait(5)
+    with pytest.raises(BodyGone):
+        remote.record()
+
+
+def test_a_connection_is_given_up_once_what_is_sent_goes_unacknowledged(monkeypatch):
+    monkeypatch.setattr(bodylink.socket, "TCP_USER_TIMEOUT", 18, raising=False)  # Linux's; macOS has none
+    asked = []
+    bodylink._give_up_on_silence(types.SimpleNamespace(setsockopt=lambda *a: asked.append(a)))
+    assert asked == [(bodylink.socket.IPPROTO_TCP, 18, 10_000)]
+
+
 # A whole conversation, through the real Assistant
 
 

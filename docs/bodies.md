@@ -189,7 +189,10 @@ reply's audio, `play_end` → the body's `played` → `listen on` (a follow-up m
   brain doesn't know are ignored, so newer bodies work with older brains.
 - **A body that goes away is not a fault:** it raises `BodyGone` in whatever was waiting on it, which ends that
   body's conversation, never TARS (a microphone the Pi loses ends the process so systemd starts it again; a laptop
-  closing its lid mustn't). Neither does one that sends nothing for 3 s while it should be streaming.
+  closing its lid mustn't). Neither does one that sends nothing for 3 s while it should be streaming. One that loses
+  its power says no goodbye: on Linux, its connection is over once what's sent to it goes unacknowledged for 10 s.
+- **A sleeping body isn't listened to:** after a reminder, a timer's ring or a skill's line, the brain doesn't wait for
+  an answer from a body that hasn't woken, since it wouldn't stream one. Say the name first ("hey TARS", then "stop").
 
 ### Rules a body keeps, whatever the brain says
 

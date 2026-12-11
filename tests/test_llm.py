@@ -938,6 +938,36 @@ def test_a_reminder_asked_for_is_set_by_the_quick_model_even_with_the_skills_han
     assert openai.requests == [] and len(brain.changes) == 1
 
 
+AC_OFF_SOON = REMIND | {"text": "turn off the AC", "in_minutes": 30}
+
+
+def test_a_timer_to_work_the_house_that_nobody_asked_for_is_refused_with_the_rest_and_handed_over(tmp_path):
+    # It was set before the turn was handed over, OpenAI scheduled the real thing, and the timer rang on after it.
+    calls = [("remind", AC_OFF_SOON), ("remind", AC_AT_FIVE)]
+    brain, openai, cerebras, tools = quick_with_tools(tmp_path, calls, skills=LaterSkills())
+    words = "turn the AC off in thirty minutes and back on at five"
+    reply = "".join(brain.stream_reply(words, Request(heard=words)))
+    assert reply.endswith("From OpenAI.") and brain.answered_by == llm.LOOKED_UP
+    assert len(cerebras.requests) == 1 and len(openai.requests) == 1
+    assert brain.changes == [] and tools.reminders.active() == []
+
+
+@pytest.mark.parametrize(
+    ("words", "text"),
+    [
+        ("set a timer for the pasta, twelve minutes", "pasta"),
+        ("wake me in twenty minutes", "wake up"),
+        ("let me know in ten minutes to check the oven", "check the oven"),
+        ("twelve minutes", None),  # no name: nothing to do, only a timer
+    ],
+)
+def test_a_timer_asked_for_is_set_by_the_quick_model(tmp_path, words, text):
+    calls = [("remind", REMIND | {"text": text})]
+    brain, openai, _, _ = quick_with_tools(tmp_path, calls, "Set.", skills=LaterSkills())
+    assert "".join(brain.stream_reply(words, Request(heard=words))) == "Set."
+    assert openai.requests == [] and len(brain.changes) == 1
+
+
 def test_without_the_skills_a_reminder_from_the_quick_model_is_never_refused(tmp_path):
     brain, openai, _, _ = quick_with_tools(tmp_path, [("remind", AC_AT_FIVE)], "Set.")
     assert "".join(brain.stream_reply("turn the AC on at five", Request(heard="turn the AC on at five"))) == "Set."
