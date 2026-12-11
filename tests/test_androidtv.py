@@ -10,7 +10,7 @@ import types
 import pytest
 
 import voice_assistant.assistant as assistant_module
-from voice_assistant.androidtv import CONNECT_TIMEOUT_S, SLOW_READ_S, AndroidTV, TvAgent, TvDevice, screen
+from voice_assistant.androidtv import CONNECT_TIMEOUT_S, SLOW_READ_S, AndroidTV, TvAgent, TvDevice, same_goal, screen
 from voice_assistant.assistant import Announcements
 from voice_assistant.audio import chime
 from voice_assistant.home import HomeError, Request
@@ -285,7 +285,7 @@ def test_a_button_press_says_what_is_playing_after_it():
 
 
 def test_do_hands_the_goal_to_the_agent_and_answers_at_once():
-    agent = types.SimpleNamespace(goals=[], stop=lambda: None)
+    agent = types.SimpleNamespace(goals=[], stop=lambda: None, working=lambda: None)
     agent.start = agent.goals.append
     said = tv(Box(), agent).call("do", {"goal": "play Toy Story on Stremio"}, Request("alon"))
     assert said.startswith("started") and agent.goals == ["play Toy Story on Stremio"]
@@ -400,6 +400,82 @@ def test_a_stopped_agent_says_nothing():
     assert started.is_set() and said == []
 
 
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ("play Toy Story on netflix", "play toy story on Netflix", True),
+        ("play Toy Story on netflix", "find and play a new episode of Toy Story", True),
+        ("play Toy Story on HBO Max", "play Toy Story on netflix", False),
+        ("play Toy Story", "play Toy Story 4", False),
+        ("play Wednesday", "play Wednesday S1E3", False),
+        ("play Toy Story", "close Toy Story", False),
+        ("play Toy Story", "play Toy Story from the beginning", False),
+        ("play Dancing with the Stars on hulu", "play Dancing with the Stars", True),
+        ("play Up", "play It", False),  # nothing left to tell them by: taken as something else
+    ],
+)
+def test_what_is_the_same_thing_asked_for_again(one, other, same):
+    assert same_goal(one, other) is same_goal(other, one) is same
+
+
+class Slow:
+    """An agent's client whose model takes as long as the test likes over its one step."""
+
+    def __init__(self):
+        self.asked, self.answer = threading.Event(), threading.Event()
+        self.starts = 0
+        self.responses = types.SimpleNamespace(create=self.create)
+
+    def create(self, **kw):
+        self.starts += 1
+        self.asked.set()
+        assert self.answer.wait(5)
+        done = {"success": True, "say": "Toy Story is playing."}
+        call = types.SimpleNamespace(type="function_call", name="done", arguments=json.dumps(done), call_id="c")
+        return types.SimpleNamespace(output=[call], output_text="")
+
+
+def test_asked_again_for_what_its_working_on_it_goes_on_and_says_so():
+    client, said = Slow(), []
+    agent = TvAgent(Box(), client, "gpt", said.append, sleep=lambda s: None)
+    device = tv(Box(), agent)
+    device.call("play", {"title": "Toy Story", "app": "netflix"}, Request())
+    assert client.asked.wait(5)
+    assert "still working on it: play Toy Story on netflix, 0 s so far" in device.status()
+    again = device.call("play", {"title": "toy story", "app": "netflix"}, Request())
+    other_words = device.call("do", {"goal": "find and play Toy Story"}, Request())
+    assert again == other_words and "goes on, nothing started over" in again
+    client.answer.set()
+    agent._thread.join(5)
+    assert client.starts == 1 and said == ["Toy Story is playing."]
+    assert "still working" not in device.status()
+
+
+def test_asked_for_something_else_it_lets_go_of_the_first():
+    client, said = Slow(), []
+    agent = TvAgent(Box(), client, "gpt", said.append, sleep=lambda s: None)
+    device = tv(Box(), agent)
+    device.call("play", {"title": "Toy Story"}, Request())
+    assert client.asked.wait(5)
+    threading.Timer(0.1, client.answer.set).start()
+    assert "goes on" not in device.call("play", {"title": "Ratatouille"}, Request())
+    agent._thread.join(5)
+    assert client.starts == 2 and len(said) == 1  # the first says nothing
+
+
+def test_one_that_takes_long_says_once_that_its_still_trying(monkeypatch, capsys):
+    monkeypatch.setattr("voice_assistant.androidtv.SLOW_S", -1.0)
+    said = []
+    steps = [("look", {}), ("type_text", {"text": "toy story"}), ("done", {"success": True, "say": "It's on."})]
+    agent = TvAgent(Box(), calls(*steps), "gpt", said.append, sleep=lambda s: None)
+    agent.start("Play Toy Story", wait=True)
+    assert said == ["Still trying to play Toy Story.", "It's on."]
+    log = capsys.readouterr().out
+    assert (
+        "s in, look: app: " in log and "s in, type_text: typed" in log and "toy story" not in log.split("type_text")[1]
+    )
+
+
 # Saying it.
 
 
@@ -500,7 +576,7 @@ def test_news_that_asks_nothing_doesnt_listen_after_it():
 
 
 def test_play_hands_the_title_to_the_agent():
-    agent = types.SimpleNamespace(goals=[], stop=lambda: None)
+    agent = types.SimpleNamespace(goals=[], stop=lambda: None, working=lambda: None)
     agent.start = agent.goals.append
     said = tv(Box(), agent).call("play", {"title": "Toy Story (1995)", "app": "Stremio"}, Request("alon"))
     assert said.startswith("started") and agent.goals == ["play Toy Story (1995) on Stremio"]
@@ -509,7 +585,7 @@ def test_play_hands_the_title_to_the_agent():
 
 def test_asking_for_anything_else_stops_the_agent():
     stopped = []
-    agent = types.SimpleNamespace(start=lambda goal: None, stop=lambda: stopped.append(True))
+    agent = types.SimpleNamespace(start=lambda goal: None, stop=lambda: stopped.append(True), working=lambda: None)
     tv(Box(media=MEDIA), agent).call("press", {"button": "pause"}, Request())
     assert stopped == [True]
 

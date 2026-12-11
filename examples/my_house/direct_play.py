@@ -132,6 +132,13 @@ class FireTv(TvDevice):
         said = self.screen.state() if self.screen else ""
         return said == ON_STATE if said else super().sounding()
 
+    def under_way(self) -> tuple[str, float] | None:
+        return self.tuner.working() or super().under_way()
+
+    def still(self, action: str, args: dict) -> str | None:
+        live = channel(str(args.get("title") or "")) if action == PLAY else None
+        return self.tuner.still(live) if live else super().still(action, args)
+
     def stop(self) -> None:
         super().stop()
         self.tuner.stop()

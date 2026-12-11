@@ -90,6 +90,7 @@ OPEN_WAIT_S, STAY_S, OPEN_TRIES = 8.0, 3.0, 3
 POLL_S = 0.5
 AGENT_STEPS = 30
 TASK_TIMEOUT_S = 150.0  # all of a task's steps together
+SLOW_S = 40.0  # a task still going after this is said to be, once: silence sounds like it was never heard
 STEP_TIMEOUT_S = 40.0  # one step: the model's answer, a screenshot to read
 # How long a new task, or someone's own command, waits for the step the agent is on to end (a model's answer can't be
 # cut short: it's thrown away when it comes).
@@ -446,6 +447,37 @@ AGENT_TOOLS = [
 ]  # fmt: skip
 
 
+# What two ways of asking for the same thing differ in: "play Toy Story", "find and play a new episode of Toy Story".
+# Anything else they differ in ("S2E1", "close", "from the start") is something else asked for.
+FILLER = frozenset(
+    re.findall(
+        r"\w+",
+        "a an and again can could for find get it me my new now episode of on open please play put search show some "
+        "start that the this to try tv up us watch you",
+    )
+)
+ON_APP = re.compile(r"\s+on\s+([\w+]+(?: [\w+]+)?)\s*$", re.IGNORECASE)  # its last words: "on HBO Max"
+
+
+def same_goal(one: str, other: str) -> bool:
+    """Whether two goals ask for the same thing in other words; an app only one of them names doesn't count."""
+    words, apps = [], []
+    for goal in (one, other):
+        app = ON_APP.search(goal)
+        apps.append(app[1].lower() if app else "")
+        body = goal[: app.start()] if app else goal
+        words.append(set(re.findall(r"[^\W_]+", body.lower())) - FILLER)
+    return bool(words[0]) and words[0] == words[1] and (not all(apps) or apps[0] == apps[1])
+
+
+def still_on_it(seconds: float) -> str:
+    """What the model is told when what's asked for is being worked on already."""
+    return (
+        f"started: it was already being worked on ({seconds:.0f} s so far) and goes on, nothing started over; say only "
+        "that it's still coming, and that you'll say when it's done"
+    )
+
+
 def _without_pictures(items: list) -> list:
     """Earlier screenshots as a line each: the whole list is sent again every step, and every picture kept in it
     would make each step dearer and slower than the one before."""
@@ -480,11 +512,24 @@ class TvAgent:
         self._steps, self._timeout_s, self._sleep = steps, timeout_s, sleep
         self._stopped = threading.Event()
         self._thread: threading.Thread | None = None
+        self._goal, self._began, self._told_slow = "", 0.0, False
         self.log: list[str] = []  # the last goal's steps, for --check and the logs
+
+    def working(self) -> tuple[str, float] | None:
+        """The goal being worked on and for how many seconds; None when there's none."""
+        thread = self._thread
+        if thread is None or not thread.is_alive() or self._stopped.is_set():
+            return None
+        return self._goal, time.monotonic() - self._began
+
+    def asked_again(self) -> None:
+        """They were just told it's still being worked on: it isn't said again by itself."""
+        self._told_slow = True
 
     def start(self, goal: str, wait: bool = False) -> None:
         self.stop()
         self._stopped = stopped = threading.Event()
+        self._goal, self._began, self._told_slow = goal, time.monotonic(), False
         self._thread = threading.Thread(target=self._run, args=(goal, stopped), daemon=True, name="tv-agent")
         self._thread.start()
         if wait:
@@ -513,7 +558,7 @@ class TvAgent:
     def work(self, goal: str, stopped: threading.Event | None = None) -> tuple[bool, str]:
         """(success, what to say): the goal worked toward step by step, until done, stopped, or out of steps or time."""
         stopped = stopped or threading.Event()
-        self.log = [f"goal: {goal}"]
+        self.log, began = [f"goal: {goal}"], time.monotonic()
         if not self.box.awake():
             self.box.wake()
             self._sleep(3.0)
@@ -524,6 +569,9 @@ class TvAgent:
                 return False, ""
             if time.monotonic() > deadline:
                 break
+            if not self._told_slow and time.monotonic() - began > SLOW_S:
+                self._told_slow = True
+                self._announce(f"Still trying to {goal[0].lower()}{goal[1:]}.")
             response = self._client.responses.create(
                 model=self.model,
                 instructions="\n\n".join(r for r in (AGENT_RULES.format(goal=goal), self._extra_rules) if r),
@@ -546,6 +594,9 @@ class TvAgent:
                     return bool(args.get("success")), str(args.get("say") or "").strip() or "Done."
                 output, image = self._step(call.name, args, stopped)
                 self.log.append(f"{call.name} {args}: {output[:200]}")
+                said = "" if call.name == "type_text" else f" {args}" if args else ""
+                first = output.splitlines()[0] if output else ""
+                print(f"(tv: {time.monotonic() - began:.0f} s in, {call.name}{said}: {first[:120]})")
                 items += [
                     {"type": "function_call", "call_id": call.call_id, "name": call.name, "arguments": call.arguments},
                     {"type": "function_call_output", "call_id": call.call_id, "output": output},
@@ -605,8 +656,18 @@ TV_RULES = (
     'app and the title ("Ratatouille (2007)", "Wednesday S1E3"; the best known one unless they said which). For '
     'anything else on screen that takes more than one button ("find the news on YouTube"), use do with the goal in '
     "their words. Both work it out on screen in the background, checking each step, and TARS says when it's done: "
-    "say only that you're on it, in a few words. For one button (pause, back) use press; to open an app, open."
+    "say only that you're on it, in a few words. If its status says something is still being worked on, that's what "
+    "they're waiting for (\"it's still not playing\"): say it's still coming, and start nothing unless they ask for "
+    "something else. For one button (pause, back) use press; to open an app, open."
 )
+
+
+def _goal(action: str, args: dict) -> str:
+    """What play or do asks the agent for, in words."""
+    if action == DO:
+        return str(args.get("goal") or "").strip()
+    title, app = (str(args.get(k) or "").strip() for k in ("title", "app"))
+    return f"play {title}" + (f" on {app}" if app else "")
 
 
 class TvDevice(Device):
@@ -641,7 +702,16 @@ class TvDevice(Device):
     def slow(self, action: str, args: dict) -> bool:
         return action in (ON, OFF, OPEN)
 
+    def under_way(self) -> tuple[str, float] | None:
+        """What's being worked on in the background, and for how many seconds."""
+        return self.agent.working() if self.agent else None
+
     def status(self) -> str:
+        busy = self.under_way()
+        now = f"; TARS is still working on it: {busy[0]}, {busy[1]:.0f} s so far" if busy else ""
+        return f"{self._shown()}{now}"
+
+    def _shown(self) -> str:
         if not self.box.awake():
             return f"{self.name}: asleep (the TV is off, or showing something else)"
         status = f"{self.name}: on, in {self._label(self.box.app()) or 'nothing'}"
@@ -698,7 +768,20 @@ class TvDevice(Device):
         if self.agent:
             self.agent.stop()
 
+    def still(self, action: str, args: dict) -> str | None:
+        """What to answer when what's asked for is what's being worked on already: it goes on, since starting over
+        (an app closed and opened, a search typed again) only makes them wait longer. None for anything else."""
+        busy = self.agent.working() if self.agent else None
+        if busy is None or action not in (PLAY, DO):
+            return None
+        if not same_goal(_goal(action, args), busy[0]):
+            return None
+        self.agent.asked_again()
+        return still_on_it(busy[1])
+
     def call(self, action: str, args: dict, request: Request) -> str:
+        if still := self.still(action, args):
+            return still
         self.stop()  # a person asking for something else takes over from the agent
         if action in (ON, OFF):
             want = action == ON
@@ -726,13 +809,13 @@ class TvDevice(Device):
             return f"not confirmed: opened {name} {tries} times, and {front or 'nothing'} is in front; it may be broken"
         if action == PLAY:
             return self.play(str(args.get("title") or "").strip(), str(args.get("app") or "").strip())
-        return self._start(str(args.get("goal") or "").strip())
+        return self._start(_goal(action, args))
 
     def play(self, title: str, app: str) -> str:
         """A film or episode, by the agent; a plugin may go straight to it instead (examples/my_house)."""
         if not title:
             return 'error: play needs the title, as "Ratatouille (2007)" or "Wednesday S1E3"'
-        return self._start(f"play {title}" + (f" on {app}" if app else ""))
+        return self._start(_goal(PLAY, {"title": title, "app": app}))
 
     def _start(self, goal: str) -> str:
         if not goal:

@@ -229,6 +229,9 @@ class PretendAgent:
     def start(self, goal: str) -> None:
         self.goals.append(goal)
 
+    def working(self) -> None:
+        """Never still on it: what it's given is done at once."""
+
     def stop(self) -> None:
         pass
 

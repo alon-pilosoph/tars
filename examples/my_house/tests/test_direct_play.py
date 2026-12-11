@@ -54,7 +54,7 @@ class Titles:
 
 def player(found=True) -> tuple[FireTv, Box, Titles, list[str]]:
     box, titles, goals = Box(), Titles(found), []
-    agent = types.SimpleNamespace(start=goals.append, stop=lambda: None, model="gpt")
+    agent = types.SimpleNamespace(start=goals.append, stop=lambda: None, working=lambda: None, model="gpt")
     return FireTv("fire tv", box, agent, titles, sleep=lambda s: None), box, titles, goals
 
 

@@ -230,7 +230,11 @@ after a chime, like a reminder: "Toy Story is playing.", or why not ("Stremio fo
 voice is down then, nothing plays, not even the chime: the line waits, is tried again a minute later or with the next
 one, and is dropped as old news after ten minutes. If it isn't clear which was meant, it asks ("Toy Story, or Toy Story
 4?"), and TARS listens for the answer without the wake word; news that asks nothing ("Channel 12 is on.") doesn't
-listen after it, since what it would hear is mostly the TV it just put on. Asking the TV for anything else stops the agent, and waits
+listen after it, since what it would hear is mostly the TV it just put on. After 40 seconds it says, once, that it's
+still trying. Asked for the same thing meanwhile, in the same words or others ("play Toy Story", "find and play Toy
+Story"), it goes on and says it's still coming, since starting over only takes longer; its status says what it's working
+on too, so "it's still not playing" isn't taken for a failure. Each step is a line in the log, with how far in it came:
+`(tv: 12 s in, open_app {'app': 'Stremio'}: opened ...)`. Asking the TV for anything else stops the agent, and waits
 for the step it's on (an app opening, a wait) to end first, so the two never fight over the screen. A press is never
 sent twice: one the box may have had before it stopped answering isn't tried again. A connection that couldn't be made
 is tried once more, since nothing went out on it: a stick asleep on the Wi-Fi often answers only the second time. A task costs a few cents of OpenAI:
