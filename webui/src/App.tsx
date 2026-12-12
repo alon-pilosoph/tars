@@ -7,6 +7,7 @@ import { Models } from "./components/Models";
 import { Reminders } from "./components/Reminders";
 import { Review } from "./components/Review";
 import { Memory } from "./components/Memory";
+import { PanelPage } from "./components/PanelPage";
 import { Skills } from "./components/Skills";
 import { Talk } from "./components/Talk";
 import { LoadErrors, Loading, Unreachable } from "./components/States";
@@ -37,6 +38,7 @@ const VIEWS = {
   models: Models,
   status: StatusView,
   talk: Talk,
+  panel: PanelPage,
 };
 
 const COUNTED: Partial<Record<Tab, string>> = { review: "to review", reminders: "waiting for got it" };
@@ -103,7 +105,9 @@ export function App() {
   }, []);
   const aloud = s.status.aloud;
   const talk = Boolean(s.status.talk);
-  const View = VIEWS[(!aloud && HEARING.includes(s.tab)) || (!talk && s.tab === "talk") ? "home" : s.tab];
+  const panel = Boolean(s.status.panel);
+  const gone = (!aloud && HEARING.includes(s.tab)) || (!talk && s.tab === "talk") || (!panel && s.tab === "panel");
+  const View = VIEWS[gone ? "home" : s.tab];
   const loading = s.phase === "loading";
   const busy = s.refreshing || loading;
   return (
@@ -127,6 +131,7 @@ export function App() {
             <nav className="nav-2" aria-label="More pages">
               <NavLink s={s} tab="skills" label="Skills" />
               <NavLink s={s} tab="memory" label="Memory" />
+              {panel && <NavLink s={s} tab="panel" label="Panel" />}
               {aloud && <NavLink s={s} tab="voices" label="Voices" />}
               {aloud && <NavLink s={s} tab="models" label="Models" />}
               {s.status.health && <NavLink s={s} tab="status" label="Status" />}

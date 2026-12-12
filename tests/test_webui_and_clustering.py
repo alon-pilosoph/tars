@@ -118,6 +118,7 @@ def test_status_says_what_the_page_can_offer(client):
         "enroll_at": MIN_REQUESTS_TO_ENROLL,
         "health": False,
         "talk": False,
+        "panel": False,
     }
 
 
@@ -422,3 +423,38 @@ def test_agree_with_all_answers_each_with_tars_s_own_guess_never_one_answered_or
 def test_a_chat_only_home_tells_the_page_to_hide_what_is_about_hearing(log):
     assert TestClient(create_app(log)).get("/api/status").json()["aloud"] is True
     assert TestClient(create_app(log, aloud=False)).get("/api/status").json()["aloud"] is False
+
+
+def test_the_panel_page_shows_a_photo_and_darkens_the_panel(log):
+    import base64 as b64
+    import io
+
+    from PIL import Image
+
+    class Shown:
+        frames, dark = [], 0
+
+        def show_photo(self, frame):
+            self.frames.append(frame)
+
+        def turn_off(self):
+            self.dark += 1
+
+    shown = Shown()
+    client = TestClient(create_app(log, panel=lambda: shown))
+    assert client.get("/api/status").json()["panel"] is True
+    buf = io.BytesIO()
+    Image.new("RGB", (256, 256), (90, 160, 220)).save(buf, "JPEG")
+    look = client.post("/api/panel/look", content=buf.getvalue())
+    assert look.status_code == 200 and len(b64.b64decode(look.json()["frame"])) == 64 * 64 * 3
+    assert not shown.frames  # a look shows nothing
+    assert client.post("/api/panel/show", content=buf.getvalue()).status_code == 200 and len(shown.frames) == 1
+    assert client.post("/api/panel/off").status_code == 200 and shown.dark == 1
+    assert client.post("/api/panel/show", content=b"nope").status_code == 422
+    assert client.post("/api/panel/show", content=b"").status_code == 422
+
+
+def test_without_a_panel_there_is_no_panel_page(log):
+    client = TestClient(create_app(log))
+    assert client.get("/api/status").json()["panel"] is False
+    assert client.post("/api/panel/off").status_code == 501

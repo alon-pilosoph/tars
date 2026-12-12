@@ -255,6 +255,11 @@ function moreMenu(s: State) {
       <MenuItem icon="note" act={() => setTab("memory")} checked={s.tab === "memory"}>
         Memory
       </MenuItem>
+      {s.status.panel && (
+        <MenuItem icon="image" act={() => setTab("panel")} checked={s.tab === "panel"}>
+          Panel
+        </MenuItem>
+      )}
       {s.status.aloud && (
         <MenuItem icon="voices" act={() => setTab("voices")} checked={s.tab === "voices"}>
           Voices

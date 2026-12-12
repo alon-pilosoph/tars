@@ -151,7 +151,21 @@ def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
         aloud=cfg.audio.enabled,
         talk=(cfg.bodies.port, cfg.bodies.secure_port) if cfg.bodies.enabled else None,
         relearn=functools.partial(enroll_named, log, speaker_id) if speaker_id else None,
+        panel=panel_for_page(cfg, root),
     )
+
+
+def panel_for_page(cfg: Config, root: Path):
+    """The Panel page's display, made the first time the page uses it; None when [home] lists no display with a
+    panel (host), so the page has no Panel page."""
+    from .config import DISPLAY
+
+    if not any(d.get("kind") == DISPLAY and d.get("host") for d in cfg.home.devices):
+        return None
+    from .display import for_page
+
+    env = root / ".env"
+    return functools.cache(lambda: for_page(cfg.home.devices, root, lambda name: dotenv_values(env).get(name) or None))
 
 
 def record_session(

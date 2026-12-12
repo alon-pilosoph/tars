@@ -481,7 +481,18 @@ def main() -> None:
         health=Health(log, ["assistant", "web"], Services(demo_services, demo_page), lambda unit: None).report,
         accounts=Accounts(log.store) if args.sign_in else None,
         talk=(args.talk, args.talk) if args.talk else None,
+        panel=lambda: DemoPanel(),
     )
+
+
+class DemoPanel:
+    """The demo's LED panel, for the Panel page: takes every photo and every off, with no panel to show them on."""
+
+    def show_photo(self, frame) -> None:
+        print(f"(demo panel: a photo, {frame.shape[1]}x{frame.shape[0]})")
+
+    def turn_off(self) -> None:
+        print("(demo panel: dark)")
 
 
 def scripted_brain(log: EventLog, port: int) -> None:

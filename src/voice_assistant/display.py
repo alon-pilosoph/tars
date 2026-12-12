@@ -50,6 +50,8 @@ RETRO_POLL_S = 1.5  # about 8 s a picture
 MODEL = "gpt-image-2.6-sunburst"  # it kept to the asked grid where chatgpt-image-latest only roughly did
 QUALITY = "medium"
 TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
+PHOTO = "photo"  # who made a picture that's someone's photo, framed on the TARS page
+PHOTO_GOAL = "a photo from the TARS page"  # what it's called when it's saved or asked for again
 FRAME_FILE = Path("display") / "last.png"
 LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, who painted it, when
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
@@ -66,6 +68,9 @@ PANEL_PORT = 8790
 PANEL_TIMEOUT_S = 5
 FLOOR = 34  # the dimmest a coloured cell is drawn: below about 8 the panel lights nothing, and the curve eats more
 LOOKS = 3  # how many of the last words' looks the model is told, the goodbyes' among them
+PHOTO_COLOUR = 1.15  # a photo's colours, lifted this much: more turned skin orange on the panel
+PHOTO_CONTRAST = 1.15
+PHOTO_SHARPEN = 1.6  # after shrinking to 64x64: eyes and glasses stay lines, not smudges
 MIN_GRID = 0.7  # how well a grid must rebuild the image for it to count as pixel art
 # How much worse than the best grid the asked-for 64x64 may rebuild the image and still be read. A model paints a few
 # details (an eye's glint) on half cells, so a finer grid always explains a little more; but shrinking that finer
@@ -200,12 +205,38 @@ def _lift(a: np.ndarray) -> np.ndarray:
     return out.astype(np.uint8)
 
 
+def _upright(im):
+    """A phone's photo as it was taken: many are stored sideways, with a tag that says which way to turn them."""
+    from PIL import ImageOps
+
+    return ImageOps.exif_transpose(im)
+
+
+def photo(image: bytes) -> np.ndarray:
+    """A photo (PNG, JPEG...) as a 64x64 frame, squeezed to fit: frame it square first (the TARS page does). Its
+    brightness is stretched and its colours lifted a little, so a face still reads on 64x64 LEDs; brightness only,
+    channels together, or skin turns orange."""
+    from PIL import Image, ImageEnhance, ImageOps
+
+    try:
+        im = _upright(Image.open(io.BytesIO(image)))
+        im.load()
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        raise ValueError("that isn't a picture TARS can open") from e
+    black = Image.new("RGBA", im.size, (0, 0, 0, 255))
+    black.alpha_composite(im.convert("RGBA"))  # what's see-through is an LED that's off
+    im = ImageOps.autocontrast(black.convert("RGB"), cutoff=1, preserve_tone=True)
+    im = ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(PHOTO_COLOUR)).enhance(PHOTO_CONTRAST)
+    small = ImageEnhance.Sharpness(im.resize((SIZE, SIZE), Image.Resampling.LANCZOS)).enhance(PHOTO_SHARPEN)
+    return _lift(np.asarray(small))
+
+
 def fit(image: bytes) -> np.ndarray:
     """Any image (PNG, JPEG...) as a 64x64 RGB frame for the panel: art of 64x64 or less as it is, bigger pixel art
     read on its own grid, anything else shrunk."""
     from PIL import Image
 
-    im = Image.open(io.BytesIO(image)).convert("RGBA")
+    im = _upright(Image.open(io.BytesIO(image))).convert("RGBA")
     black = Image.new("RGBA", im.size, (0, 0, 0, 255))
     black.alpha_composite(im)  # what's see-through is an LED that's off
     whole = np.asarray(black.convert("RGB"))
@@ -492,10 +523,12 @@ class Display(Device):
                 continue  # a line cut short by a crash: the rest still count
         return entries[::-1]
 
-    def _drew(self, goal: str, frame: np.ndarray) -> None:
-        """The last picture and what it is, in place of the one before: gone with the next, unless it's saved."""
+    def _drew(self, goal: str, frame: np.ndarray, painter: str = "") -> None:
+        """The last picture and what it is, in place of the one before: gone with the next, unless it's saved.
+        `painter`: who made it, when not the painter (PHOTO: someone's photo, from the TARS page)."""
+        prompt = "" if painter else self.painter.prompt(goal)
         entry = {"when": datetime.now().astimezone().isoformat(timespec="milliseconds"), "goal": goal,
-                 "prompt": self.painter.prompt(goal), "painter": self.painter.name}  # fmt: skip
+                 "prompt": prompt, "painter": painter or self.painter.name}  # fmt: skip
         with self._history_lock:
             atomic_write(self._root / FRAME_FILE, png(frame))
             atomic_write(self._root / LAST_FILE, json.dumps(entry))
@@ -688,6 +721,22 @@ class Display(Device):
             return f"not confirmed: the panel didn't show it ({e}); {sent}"
         return f"done: the panel shows {goal}, and {sent}"
 
+    # From the TARS page
+
+    def show_photo(self, frame: np.ndarray, goal: str = PHOTO_GOAL) -> None:
+        """A photo framed on the TARS page, on the panel until something else is shown or it's turned off; the last
+        picture now, so it can be saved, or shown again, by voice. Raises HomeError when the panel doesn't take it."""
+        if not self.panel:
+            raise HomeError(f"the {self.name} has no panel set (host)")
+        self._put(frame)
+        self._drew(goal, frame, PHOTO)
+
+    def turn_off(self) -> None:
+        """The panel dark. Raises HomeError when it doesn't answer."""
+        if not self.panel:
+            raise HomeError(f"the {self.name} has no panel set (host)")
+        self._darken()
+
     def _again(self, asked: str, request: Request) -> str:
         """The last picture or a saved one, back on the panel (or, with none, in the chat): nothing painted or paid."""
         if not asked:
@@ -778,3 +827,20 @@ def make(name: str, spec: dict, context) -> Display:
     client = OpenAI(api_key=key, timeout=TIMEOUT_S, max_retries=1)
     painter = OpenAIImages(client, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
     return Display(name, painter, context.root, panel)
+
+
+def for_page(devices: list[dict], root: Path, secret: Callable[[str], str | None]) -> Display | None:
+    """The first display [home] lists with a panel (host), made for the TARS page's Panel page; None with none, or
+    when it can't be made (the page has no Panel page then, and says nothing of why: --check does)."""
+    from .config import DISPLAY
+    from .home import Context
+
+    for d in devices:
+        if d.get("kind") == DISPLAY and d.get("host"):
+            spec = {k: v for k, v in d.items() if k != "label"}
+            try:
+                return make(d["name"].strip(), spec, Context(root, secret))
+            except (ValueError, ImportError) as e:
+                print(f"(the TARS page has no Panel page: {d['name']}: {e})")
+                return None
+    return None
