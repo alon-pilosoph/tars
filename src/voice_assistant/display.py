@@ -424,7 +424,26 @@ class Panel:
         """All dark. Raises HomeError when the panel doesn't answer."""
         self._ask(b"clear\n", "cleared")
 
+    def brightness(self) -> int | None:
+        """How bright it is now, 0-255 (0: turned off with its buttons); None from firmware too old to say.
+        Raises HomeError when it doesn't answer."""
+        said = self._talk(b"state\n")
+        if said.startswith("state "):
+            try:
+                return max(0, min(255, int(said.split()[1])))
+            except ValueError:
+                pass
+        if said.startswith("failed unknown"):
+            return None
+        raise HomeError(f"the panel said {said or 'nothing'}")
+
     def _ask(self, command: bytes, done: str) -> None:
+        said = self._talk(command)
+        if said != done:
+            raise HomeError(f"the panel said {said or 'nothing'}")
+
+    def _talk(self, command: bytes) -> str:
+        """The panel's one-line answer to `command`, once TARS has proved it has the key."""
         try:
             with socket.create_connection((self.host, self.port), timeout=self.timeout) as s, s.makefile("rwb") as f:
                 hello = f.readline().split()
@@ -439,8 +458,7 @@ class Panel:
                 said = f.readline().decode(errors="replace").strip()
         except OSError as e:
             raise HomeError(f"the panel at {self.host} didn't answer ({e.strerror or e})") from None
-        if said != done:
-            raise HomeError(f"the panel said {said or 'nothing'}")
+        return said
 
 
 # The device
@@ -730,6 +748,16 @@ class Display(Device):
             raise HomeError(f"the {self.name} has no panel set (host)")
         self._put(frame)
         self._drew(goal, frame, PHOTO)
+
+    def state(self) -> dict:
+        """The panel as the TARS page shows it: its brightness (0-255, 0 when its buttons turned it off; None from
+        firmware too old to say, or when it doesn't answer) and whether it answered."""
+        if not self.panel:
+            return {"brightness": None, "reachable": False}
+        try:
+            return {"brightness": self.panel.brightness(), "reachable": True}
+        except HomeError:
+            return {"brightness": None, "reachable": False}
 
     def turn_off(self) -> None:
         """The panel dark. Raises HomeError when it doesn't answer."""

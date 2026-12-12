@@ -328,7 +328,7 @@ The panel itself, with `host` set to its address: an Adafruit MatrixPortal S3 pl
 panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each picture goes to it as well as to the
 page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
 panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
-the firmware's `secrets.h`). **off** darkens it.
+the firmware's `secrets.h`). **off** darkens it. Asked `state`, the panel says how bright it is (`state <0-255>`, its brightness step from its buttons; 0, off), which the TARS page's [Panel page](web-ui.md#pages) uses to say it's off; firmware older than that answers it as unknown.
 
 **write** puts a few words on the panel, in colour on black, free and at once: TARS's own way to mark a moment, unasked
 and sparingly ("Welcome back" when someone comes in, "News time" when it offers the news, "Good night"), or asked
