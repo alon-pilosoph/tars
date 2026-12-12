@@ -482,11 +482,11 @@ class WishesConfig:
 
 @dataclass
 class RepairConfig:
-    # Self-repair, phase 1 (docs/self-repair.md): TARS goes back over each conversation once it's over for what went
-    # wrong in it, and each morning, after `morning_hour` (local time), the maintainers get what it found, with Worth
-    # fixing and Not a problem buttons. Needs [household] maintainers on Telegram and an OpenAI key; a conversation
-    # with no sign of trouble costs nothing, one with a sign one request to [llm] model.
-    enabled: bool = False
+    # Self-repair (docs/self-repair.md). `notice`: TARS goes back over each conversation once it's over for what went
+    # wrong in it, and each morning, after `morning_hour` (local time), the maintainers get the morning report: what
+    # it found, with Worth fixing and Not a problem buttons. Needs [household] maintainers on Telegram and an OpenAI
+    # key; a conversation with no sign of trouble costs nothing, one with a sign one request to [llm] model.
+    notice: bool = False
     morning_hour: int = 8
 
 
@@ -848,7 +848,7 @@ def _problems(cfg: Config) -> list[str]:
 def _repair_problems(cfg: Config) -> list[str]:
     """What's wrong with [repair]."""
     r, problems = cfg.repair, []
-    if r.enabled and not cfg.household.maintainers:
+    if r.notice and not cfg.household.maintainers:
         problems.append("[repair] needs [household] maintainers: they're who hears what went wrong")
     if not 0 <= r.morning_hour <= 23:
         problems.append("[repair] morning_hour must be an hour of the day, 0 to 23")

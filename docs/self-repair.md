@@ -1,6 +1,6 @@
 # Self-repair
 
-> **Status:** phase 1 (noticing) is built: `[repair] enabled`. Phases 2 and 3 (the fixer) are planned.
+> **Status:** phase 1 (noticing) is built: `[repair] notice`. Phases 2 and 3 (the fixer) are planned.
 
 Today a maintainer finds out something went wrong by living through it, then describes it to a coding agent, which
 reads the log, finds the cause and writes the fix. TARS already has everything that agent reads: the service log,
@@ -36,19 +36,20 @@ model:
 A conversation with no sign is done, at no cost: most are. One with a sign gets one request to `[llm] model`
 (structured output) with the conversation, the signs, TARS's log from 15 s before it to 45 s after, and what the
 maintainers said was not a problem before. It says whether something really went wrong for the person, what they
-wanted, what TARS did instead, the likely cause, a short key for the cause (`home-assistant-timeout`), and whether it's
-outside the code (a device off, an outage). What went wrong is kept in the `mistakes` table.
+wanted, what TARS did instead, the likely cause, a short key for the cause (`cause_key`, like
+`home-assistant-timeout`), and whether it's not the code's to fix (`not_code`: a device off, an outage). What went
+wrong is kept in the `mistakes` table.
 
-Each morning, in the four hours after `[repair] morning_hour`, the maintainers get one Telegram message: what went
-wrong since the last one, a line a cause (the same cause twice is one line, "2 times"), with the conversation's number
-for the web UI, and how many "hey TARS" were probably missed (a near-miss a real wake followed within 10 s, already
-labelled real by [self-learning](self-learning.md)). Each line has two buttons:
+Each morning, in the four hours after `[repair] morning_hour`, the maintainers get the morning report on Telegram, one
+message: what went wrong since the last one, a line a cause (the same cause twice is one line, "2 times"), with the
+conversation's number for the web UI, and how many "hey TARS" were probably missed (a near-miss a real wake followed
+within 10 s, already labelled real by [self-learning](self-learning.md)). Each line has two buttons:
 
 - **Worth fixing**: kept, for phase 2 to build.
 - **Not a problem**: kept, and shown to the model from then on, so it stops finding that kind of thing.
 
 A tap marks every mistake with that cause so far, and takes that line's buttons away. A day with nothing wrong sends
-nothing.
+no report.
 
 Held in code:
 
@@ -63,7 +64,7 @@ Needs `[household] maintainers` on Telegram and an OpenAI key (as the look back 
 
 ```toml
 [repair]
-enabled = true
+notice = true
 morning_hour = 8   # local time
 ```
 
@@ -101,7 +102,7 @@ in Home Assistant. The `@claude` rounds stay on GitHub.
 
 ```toml
 [repair]
-fix = false            # a Worth fixing tap runs the fixer
+fix = false            # a tap runs the fixer; Worth fixing becomes Fix it
 monthly = 12           # fixer runs in 30 days, at most
 ```
 

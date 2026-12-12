@@ -29,14 +29,14 @@ class Model:
         return json.dumps(answer)
 
 
-def wrong(turn=None, key="home-assistant-timeout", **fields) -> dict:
+def wrong(turn=None, cause_key="home-assistant-timeout", **fields) -> dict:
     return {
         "wrong": True,
         "wanted": "The bedroom light off",
         "happened": "Said it was off; it stayed on",
         "cause": "Home Assistant timed out and the reply said done anyway",
-        "key": key,
-        "outside": False,
+        "cause_key": cause_key,
+        "not_code": False,
         "turn": turn,
     } | fields
 
@@ -131,7 +131,7 @@ def test_a_sign_sends_it_to_the_model_with_the_log_and_what_it_finds_is_kept(log
     assert "pushed back at turn" in asked and "ReadTimeout" in asked
     assert "Robin (Telegram)" not in asked  # chat messages in the log are never read
     [m] = log.store.rows("SELECT * FROM mistakes")
-    assert m["turn_id"] == ids[1] and m["key"] == "home-assistant-timeout" and m["told"] is None
+    assert m["turn_id"] == ids[1] and m["cause_key"] == "home-assistant-timeout" and m["told"] is None
     repair.tick()
     assert len(model.asked) == 1  # checked once
 
@@ -157,8 +157,8 @@ def test_overheard_music_and_old_conversations_are_never_read(log, convos, now, 
     assert not model.asked
 
 
-def test_each_morning_one_message_a_line_a_cause_and_nothing_on_a_good_day(log, convos, now, told):
-    model = Model(wrong(), wrong(), wrong(key="stt-misheard-name", happened="Heard Dana as Donna"))
+def test_each_morning_one_report_a_line_a_cause_and_none_on_a_good_day(log, convos, now, told):
+    model = Model(wrong(), wrong(), wrong(cause_key="stt-misheard-name", happened="Heard Dana as Donna"))
     repair = make(log, model, now, told)
     for at in (EVENING, EVENING + 60, EVENING + 120):
         chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=at)
@@ -186,7 +186,7 @@ def test_each_morning_one_message_a_line_a_cause_and_nothing_on_a_good_day(log, 
 
 
 def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(log, convos, now, told):
-    repair = make(log, Model(wrong(), wrong(), wrong(key="slow-weather")), now, told)
+    repair = make(log, Model(wrong(), wrong(), wrong(cause_key="slow-weather")), now, told)
     for at in (EVENING, EVENING + 60, EVENING + 120):
         chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=at)
     later(now)
@@ -213,8 +213,8 @@ def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(lo
     assert log.store.rows("SELECT * FROM mistakes WHERE verdict IS NOT NULL") == []
     tap = {"id": "b", "data": fine, "from": {"id": 1}, "message": {"message_id": 7, "reply_markup": markup}}
     assert take({"callback_query": tap})
-    marked = log.store.rows("SELECT key, verdict, verdict_by FROM mistakes WHERE verdict IS NOT NULL")
-    assert {(m["key"], m["verdict"], m["verdict_by"]) for m in marked} == {("slow-weather", FINE, "Sam")}
+    marked = log.store.rows("SELECT cause_key, verdict, verdict_by FROM mistakes WHERE verdict IS NOT NULL")
+    assert {(m["cause_key"], m["verdict"], m["verdict_by"]) for m in marked} == {("slow-weather", FINE, "Sam")}
     chat_id, message_id, left = bot.rows
     assert (
         (chat_id, message_id) == (1, 7)
@@ -227,7 +227,7 @@ def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(lo
 
 
 def test_what_was_not_a_problem_is_shown_to_the_model_next_time(log, convos, now, told):
-    model = Model(wrong(key="slow-weather", happened="Took 6 s on the weather"))
+    model = Model(wrong(cause_key="slow-weather", happened="Took 6 s on the weather"))
     repair = make(log, model, now, told)
     chat(convos, ("Sam", "Weather?"), ("TARS", "Sunny."), ("Sam", "No, tomorrow's"))
     later(now)

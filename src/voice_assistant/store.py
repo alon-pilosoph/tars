@@ -47,9 +47,9 @@ MISTAKES = """CREATE TABLE mistakes (
     wanted TEXT NOT NULL,            -- what the person wanted
     happened TEXT NOT NULL,          -- what TARS did instead
     cause TEXT NOT NULL,             -- the likely cause
-    key TEXT NOT NULL,               -- a slug for the cause: the same cause seen twice is one line in the message
-    outside INTEGER NOT NULL DEFAULT 0, -- 1: not the code's to fix (a device off, an outage)
-    told REAL,                       -- when the maintainers' morning message had it; NULL: not yet
+    cause_key TEXT NOT NULL,         -- a slug for the cause: the same cause seen twice is one line in the report
+    not_code INTEGER NOT NULL DEFAULT 0, -- 1: not the code's to fix (a device off, an outage)
+    told REAL,                       -- when the morning report had it; NULL: not yet
     verdict TEXT,                    -- fix | fine, a maintainer's tap; NULL: no answer yet
     verdict_by TEXT,
     verdict_at REAL

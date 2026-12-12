@@ -452,7 +452,7 @@ def telegram(cfg: Config, root: Path) -> None:
     from .approvals import tap_listener as approval_taps
 
     tars.listen_first(approval_taps(events.store.folder, tars.bot))
-    if cfg.repair.enabled:
+    if cfg.repair.notice:
         from .repair import Repair
         from .repair import tap_listener as repair_taps
 

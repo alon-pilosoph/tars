@@ -9,7 +9,7 @@ A conversation is checked once it has been quiet for QUIET_S. First for signs, w
 
 Most conversations have none, and are done. One with a sign goes to [llm] model once (structured output), with the
 log lines around it: did something really go wrong, what did they want, what happened instead, and the likely cause.
-What it finds is kept as a mistake. Every morning, after [repair] morning_hour, the maintainers get one message with
+What it finds is kept as a mistake. Every morning, after [repair] morning_hour, the maintainers get the morning report:
 what went wrong since the last one (the same cause seen twice is one line), how many wakes were probably missed, and
 two buttons a line: Worth fixing and Not a problem. Their answers are kept: what was not a problem is shown to the
 model next time, so it stops finding that, and phase 2 will build what's worth fixing.
@@ -40,7 +40,7 @@ from .verify import ANSWER
 TAP = "repair:"  # what a button sends back: repair:fix:N or repair:fine:N, N a mistake's id
 FIX, FINE = "fix", "fine"
 TICK_S = 60.0
-MORNING_HOURS = 4  # the message goes within this many hours of morning_hour, or waits for the next morning
+MORNING_HOURS = 4  # the morning report goes within this many hours of morning_hour, or waits for the next morning
 QUIET_S = 10 * 60.0  # a conversation is checked once it's been quiet this long
 MOST_A_TICK = 5
 MOST_TRIES = 3  # a conversation the model keeps failing on is left
@@ -50,7 +50,7 @@ LOG_BEFORE_S, LOG_AFTER_S = 15.0, 45.0  # the log read around a conversation
 SLOW_S = 4.0  # from the end of a request to TARS's first sound (ideas.SLOW_S)
 AGAIN_S = 5 * 60.0  # the same thing asked again within this, in one conversation
 MOST_FINE = 30  # of what maintainers said was not a problem, the newest, shown to the model
-MOST_LINES = 8  # lines in one morning's message
+MOST_LINES = 8  # causes in one morning report
 SINCE, DAY = "repair_since", "repair_day"  # in the meta table: when it was turned on; the last morning it told
 TEXT_MAX, ERROR_CHARS = 300, 160
 
@@ -69,14 +69,14 @@ CHAT_LINE = re.compile(r"\((Telegram|telegram)\):")  # a chat message in the log
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["wrong", "wanted", "happened", "cause", "key", "outside", "turn"],
+    "required": ["wrong", "wanted", "happened", "cause", "cause_key", "not_code", "turn"],
     "properties": {
         "wrong": {"type": "boolean"},
         "wanted": {"type": "string"},
         "happened": {"type": "string"},
         "cause": {"type": "string"},
-        "key": {"type": "string", "description": "a short slug for the cause, like tool-timeout-home-assistant"},
-        "outside": {"type": "boolean"},
+        "cause_key": {"type": "string", "description": "a short slug for the cause, like home-assistant-timeout"},
+        "not_code": {"type": "boolean"},
         "turn": {"type": ["integer", "null"]},
     },
 }
@@ -96,9 +96,9 @@ When it went wrong:
 - wanted: what the person wanted, in a sentence.
 - happened: what TARS did instead, in a sentence.
 - cause: the likely cause, from the log and the turns, in a sentence or two; say what points to it.
-- key: a short slug for the cause, the same for the same cause another time (stt-misheard-name, \
+- cause_key: a short slug for the cause, the same for the same cause another time (stt-misheard-name, \
 home-assistant-timeout, said-done-without-tool).
-- outside: true when it isn't TARS's code to fix: a device off or unplugged, the network down, a service's outage.
+- not_code: true when it isn't TARS's code to fix: a device off or unplugged, the network down, a service's outage.
 - turn: the turn where it went wrong, as numbered.
 When nothing went wrong: wrong false, and the rest empty (turn null). Most conversations brought to you are fine."""
 
@@ -106,7 +106,7 @@ When nothing went wrong: wrong false, and the rest empty (turn null). Most conve
 class Repair:
     """`ask(instructions, text)`: the model's answer, as JSON text matching SCHEMA. `log(start, end)`: the log's lines
     between two times (seconds), oldest first; [] without one. `tell(text, rows)`: to the maintainers' chats, with rows
-    of buttons; who was told. `morning_hour`: local time, after which the morning's message goes. `clock`: seconds."""
+    of buttons; who was told. `morning_hour`: local time, after which the morning report goes. `clock`: seconds."""
 
     def __init__(
         self,
@@ -136,7 +136,7 @@ class Repair:
     def tick(self) -> None:
         for conversation in self.due():
             self.check(conversation)
-        self.morning()
+        self.report()
 
     def since(self) -> float:
         """When it was turned on: nothing before is checked."""
@@ -201,22 +201,22 @@ class Repair:
             "wanted": _clip(answer.get("wanted")),
             "happened": _clip(answer.get("happened")),
             "cause": _clip(answer.get("cause")),
-            "key": _key(answer.get("key")) or "unknown",
-            "outside": 1 if answer.get("outside") else 0,
+            "cause_key": _key(answer.get("cause_key")) or "unknown",
+            "not_code": 1 if answer.get("not_code") else 0,
         }
         if not mistake["happened"]:
             print(f"(repair: conversation {conversation_id} went wrong, the model said, but not how; dropped)")
             return None
         mistake["id"] = self.store.write(
-            "INSERT INTO mistakes (at, conversation_id, turn_id, signs, wanted, happened, cause, key, outside) "
+            "INSERT INTO mistakes (at, conversation_id, turn_id, signs, wanted, happened, cause, cause_key, not_code) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (self._clock(), *(mistake[k] for k in ("conversation_id", "turn_id", "signs", "wanted", "happened",
-                                                   "cause", "key", "outside"))),
+                                                   "cause", "cause_key", "not_code"))),
         )  # fmt: skip
-        print(f"(repair: conversation {conversation_id} went wrong: {mistake['happened']} [{mistake['key']}])")
+        print(f"(repair: conversation {conversation_id} went wrong: {mistake['happened']} [{mistake['cause_key']}])")
         return mistake
 
-    def morning(self) -> list[str]:
+    def report(self) -> list[str]:
         """Once a day, in the hours after morning_hour: what went wrong since the last time, to the maintainers. Who
         was told."""
         now = datetime.fromtimestamp(self._clock()).astimezone()
@@ -239,14 +239,14 @@ class Repair:
         except Exception as e:  # noqa: BLE001 - kept, and answered from the next message
             print(f"(repair: couldn't tell the maintainers: {e!r})")
             return []
-        print(f"(repair: told {', '.join(reached) or 'nobody'} of {len(found)} mistakes)")
+        print(f"(repair: told {', '.join(reached) or 'nobody'} of {len(found)} mistakes in the morning report)")
         return reached
 
     def message(self, found: list[dict], missed: int) -> tuple[str, list[list[tuple[str, str]]]]:
-        """The morning's message and its buttons: one line a cause, newest cause first."""
+        """The morning report and its buttons: one line a cause, newest cause first."""
         groups: dict[str, list[dict]] = {}
         for m in sorted(found, key=lambda m: m["id"], reverse=True):
-            groups.setdefault(m["key"], []).append(m)
+            groups.setdefault(m["cause_key"], []).append(m)
         shown = list(groups.values())[:MOST_LINES]
         things = "thing" if len(found) == 1 else "things"
         lines = [f"{len(found)} {things} went wrong since I last told you:"]
@@ -258,7 +258,7 @@ class Repair:
             lines.append(f"\n{n}. {first['happened']}{times}\nWanted: {first['wanted'] or 'not clear'}")
             lines.append(f"Likely cause: {first['cause'] or 'not clear'}")
             lines.append(f"Conversation {first['conversation_id']}, {when}")
-            if first["outside"]:
+            if first["not_code"]:
                 lines.append("Not the code's to fix.")
             number = first["id"]
             rows.append(
@@ -286,14 +286,14 @@ class Repair:
         parts = data.removeprefix(TAP).split(":")
         if len(parts) != 2 or parts[0] not in (FIX, FINE) or not parts[1].isdigit():
             return None
-        row = self.store.row("SELECT key FROM mistakes WHERE id=?", (int(parts[1]),))
+        row = self.store.row("SELECT cause_key FROM mistakes WHERE id=?", (int(parts[1]),))
         if not row:
             return None
         self.store.write(
-            "UPDATE mistakes SET verdict=?, verdict_by=?, verdict_at=? WHERE key=? AND verdict IS NULL",
-            (parts[0], by, self._clock(), row["key"]),
+            "UPDATE mistakes SET verdict=?, verdict_by=?, verdict_at=? WHERE cause_key=? AND verdict IS NULL",
+            (parts[0], by, self._clock(), row["cause_key"]),
         )
-        print(f"(repair: {by} said {row['key']} is {'worth fixing' if parts[0] == FIX else 'not a problem'})")
+        print(f"(repair: {by} said {row['cause_key']} is {'worth fixing' if parts[0] == FIX else 'not a problem'})")
         return parts[0]
 
     def _lines(self, turns: list[dict]) -> list[str]:

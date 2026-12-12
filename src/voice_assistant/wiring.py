@@ -1301,9 +1301,9 @@ def start_ideas(cfg: Config, root: Path, household) -> None:
 
 
 def make_repair(cfg: Config, root: Path, store):
-    """Self-repair (repair.py), with [repair] on and an OpenAI key; None otherwise. Started by the process that looks
-    back on conversations; the Telegram service only takes the taps."""
-    if not cfg.repair.enabled:
+    """Self-repair (repair.py), with [repair] notice on and an OpenAI key; None otherwise. Started by the process that
+    looks back on conversations; the Telegram service only takes the taps."""
+    if not cfg.repair.notice:
         return None
     env = root / ".env"
     if OPENAI_KEY not in env_keys(env):
