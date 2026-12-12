@@ -113,7 +113,7 @@ let current: State = {
   events: [],
   clusters: [],
   models: null,
-  status: { aloud: true, clustering: false, enroll_at: 0, health: false, talk: false },
+  status: { aloud: true, clustering: false, enroll_at: 0, health: false, talk: false, panel: false },
   convs: [],
   items: [],
   reminders: null,

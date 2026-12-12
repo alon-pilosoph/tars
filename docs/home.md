@@ -314,6 +314,12 @@ half cells, which a finer grid explains a little better, but shrinking that back
 is scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
 Art that's 64x64 already (Retro Diffusion's) is taken as it is, and anything see-through is an LED that's off.
 
+A photo framed on the [TARS page's Panel page](web-ui.md#pages) is squeezed to 64x64 rather than read on a grid,
+after turning it upright (phones store many sideways, with a tag saying so), stretching its brightness, lifting its
+colours a little (1.15x) and sharpening it, so a face still reads on 64 LEDs. Brightness is stretched across the
+colours together: stretched one colour at a time, skin turned orange. It's shown until something else is, and is the
+last picture after, as one drawn is.
+
 Either way, dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the
 panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The last
 frame is kept in `display/last.png`.

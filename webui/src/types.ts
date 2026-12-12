@@ -97,6 +97,7 @@ export interface Status {
   clustering: boolean;
   enroll_at: number; // requests a named voice needs before TARS builds its voiceprint
   health: boolean; // the Status page is there
+  panel?: boolean; // an LED panel ([[home.devices]] kind = "display" with a host): the Panel page is there
 }
 
 /* What /api/health answers, as health.py's Report has it. */

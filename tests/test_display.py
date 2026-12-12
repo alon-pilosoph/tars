@@ -648,3 +648,74 @@ def test_the_model_is_told_the_fonts_and_that_the_panel_is_its_own(tmp_path):
     spec = home_tool({"display": with_panel})
     assert {"font", "colors"} <= set(spec["parameters"]["properties"])
     assert "write" in spec["parameters"]["properties"]["action"]["enum"]
+
+
+# A photo framed on the TARS page's Panel page
+
+
+def jpeg(img: Image.Image, **save) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", **save)
+    return buf.getvalue()
+
+
+def test_a_photo_is_squeezed_to_the_panel_and_stays_dark_where_it_is_black():
+    tall = Image.new("RGB", (300, 300), (200, 120, 90))
+    tall.paste((0, 0, 0), (0, 0, 300, 100))  # the top third black
+    frame = display.photo(jpeg(tall))
+    assert frame.shape == (64, 64, 3) and frame.dtype == np.uint8
+    assert frame[:15].max() <= 12 and frame[40:].min() > 34  # dark stays off, the rest is lit
+
+
+def test_a_photo_stored_sideways_comes_out_upright():
+    """Phones store many photos sideways, with a tag that says to turn them: the panel shows them as taken."""
+    img = Image.new("RGB", (200, 100), (220, 220, 220))
+    img.paste((20, 20, 200), (0, 0, 100, 100))  # blue on the left, as stored
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turn it 90 degrees clockwise to view it
+    frame = display.photo(jpeg(img, exif=exif))
+    top, bottom = frame[:20].mean(axis=(0, 1)), frame[-20:].mean(axis=(0, 1))
+    assert top[2] > top[0] + 60 and abs(int(bottom[2]) - int(bottom[0])) < 30  # the blue is on top now
+
+
+def test_skin_stays_skin_coloured():
+    """Brightness is stretched channels together: a face doesn't turn orange."""
+    face = Image.new("RGB", (64, 64), (190, 150, 130))
+    face.paste((60, 40, 30), (0, 0, 64, 20))
+    r, g, b = display.photo(jpeg(face))[40:].mean(axis=(0, 1))
+    assert r > g > b and (r - b) < 1.6 * (190 - 130)
+
+
+def test_what_is_not_a_picture_is_said():
+    with pytest.raises(ValueError, match="isn't a picture"):
+        display.photo(b"not an image")
+
+
+def test_a_photo_shown_is_the_last_picture_and_can_be_saved_and_shown_again(tmp_path):
+    fake = FakePanel()
+    d = Display("display", OpenAIImages(Images()), tmp_path, Panel("127.0.0.1", "panel-key", fake.port))
+    frame = display.photo(jpeg(Image.new("RGB", (64, 64), (120, 200, 90))))
+    d.show_photo(frame)
+    assert np.frombuffer(fake.got, np.uint8).reshape(64, 64, 3).tolist() == frame.tolist()
+    assert d.last()["goal"] == display.PHOTO_GOAL and d.last()["painter"] == display.PHOTO
+    assert d.call("save", {}, Request()).startswith("done")
+    again = FakePanel()
+    d.panel = Panel("127.0.0.1", "panel-key", again.port)
+    assert d.call("show", {"goal": "the photo"}, Request()).startswith("done: the panel shows a photo")
+
+
+def test_a_photo_the_panel_refused_is_not_the_last_picture(tmp_path):
+    fake = FakePanel(key="the-panels-own")
+    d = Display("display", OpenAIImages(Images()), tmp_path, Panel("127.0.0.1", "another", fake.port))
+    with pytest.raises(HomeError, match="DISPLAY_PANEL_KEY"):
+        d.show_photo(np.zeros((64, 64, 3), np.uint8))
+    assert d.last() is None
+
+
+def test_the_page_finds_the_display_with_a_panel(tmp_path):
+    devices = [{"name": "TV", "kind": "androidtv"}, {"name": "Panel", "kind": "display", "host": "10.0.0.9"}]
+    keys = {"DISPLAY_PANEL_KEY": "k", "OPENAI_API_KEY": "o"}
+    found = display.for_page(devices, tmp_path, keys.get)
+    assert found.name == "Panel" and found.panel.host == "10.0.0.9"
+    assert display.for_page(devices, tmp_path, {}.get) is None  # no panel key: no Panel page
+    assert display.for_page(devices[:1], tmp_path, keys.get) is None

@@ -2748,3 +2748,437 @@ details.how {
     opacity: 0.8;
   }
 }
+
+/* ---------- Panel: a photo framed for the LED panel ---------- */
+/* The panel is the page: the same square in every state, every LED off until there's a photo. Square, never
+   rounded, as the panel is. */
+.pp-area {
+  display: grid;
+  grid-template-columns: 448px minmax(0, 1fr);
+  gap: 32px;
+  margin-top: 8px;
+}
+.pp-led {
+  width: 100%;
+  aspect-ratio: 1;
+  background: #000;
+}
+.pp-led canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pp-side .btn {
+  width: 100%;
+}
+.pp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pp-grow {
+  flex: 1;
+}
+.pp-copy {
+  margin-bottom: 6px;
+}
+.pp-lead {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+.pp-meta {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.pp-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* The confirmation takes Show's place, at its height: nothing moves. */
+.pp-slot {
+  display: grid;
+  min-height: var(--tap);
+}
+.pp-slot > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 0.2s,
+    visibility 0.2s;
+}
+.pp-slot .btn {
+  align-self: start;
+}
+.pp-done {
+  opacity: 0;
+  visibility: hidden;
+  outline: none;
+}
+.pp-done p {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.pp-done p + p {
+  margin-top: 1px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--tars);
+}
+.pp-slot.shown .pp-done {
+  opacity: 1;
+  visibility: visible;
+}
+.pp-slot.shown .btn {
+  opacity: 0;
+  visibility: hidden;
+}
+.pp-problem {
+  margin: 0;
+  font-size: 14px;
+  color: var(--accent);
+}
+.pp-side .btn.ghost:disabled {
+  opacity: 1;
+  color: var(--faint);
+  background: transparent;
+}
+.pp-file {
+  display: none;
+}
+
+/* Framing: a TARS dialog on a computer, full screen on a phone. */
+.pp-framer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.pp-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.pp-framer.in .pp-scrim {
+  opacity: 1;
+}
+.pp-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 820px;
+  max-width: calc(100vw - 32px);
+  transform: translate(-50%, -48%) scale(0.98);
+  opacity: 0;
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.18s;
+  background: var(--raised);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow);
+  padding: 28px 32px 24px;
+  display: grid;
+  grid-template-columns: 440px 284px;
+  column-gap: 32px;
+  grid-template-areas: "head head" "stage prev" "zoom ." "foot foot";
+}
+.pp-framer.in .pp-card {
+  transform: translate(-50%, -50%);
+  opacity: 1;
+}
+.pp-fhead {
+  grid-area: head;
+  margin-bottom: 22px;
+  padding-right: 44px;
+}
+.pp-fhead h2 {
+  margin: 0;
+  font: 400 26px/1.2 var(--serif);
+}
+.pp-fhead p {
+  margin: 6px 0 0;
+  color: var(--tars);
+}
+.pp-x {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+.pp-stage {
+  grid-area: stage;
+  position: relative;
+  width: 440px;
+  height: 440px;
+  overflow: hidden;
+  border-radius: var(--r-m);
+  background: #0b0e13; /* a step darker than the dialog, so the photo's edge reads */
+  touch-action: none; /* drags and pinches are the page's, not the browser's scroll and zoom */
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pp-stage:focus,
+.pp-stage:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.pp-framer.touching .pp-stage {
+  cursor: grabbing;
+}
+.pp-stage img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.pp-bg {
+  left: -12%;
+  top: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(28px) brightness(0.5);
+}
+.pp-ph {
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.pp-sq {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.55);
+  outline: 1px solid rgba(230, 233, 239, 0.8);
+}
+.pp-stage:focus-visible .pp-sq {
+  outline: 2px solid var(--ink);
+}
+/* Thirds, only while a finger or the mouse holds the photo. */
+.pp-sq i {
+  position: absolute;
+  background: rgba(230, 233, 239, 0.35);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.pp-framer.touching .pp-sq i {
+  opacity: 1;
+}
+.pp-sq i:nth-child(1),
+.pp-sq i:nth-child(2) {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.pp-sq i:nth-child(1) {
+  left: 33.333%;
+}
+.pp-sq i:nth-child(2) {
+  left: 66.666%;
+}
+.pp-sq i:nth-child(3),
+.pp-sq i:nth-child(4) {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.pp-sq i:nth-child(3) {
+  top: 33.333%;
+}
+.pp-sq i:nth-child(4) {
+  top: 66.666%;
+}
+.pp-fprev {
+  grid-area: prev;
+}
+.pp-fprev canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #000;
+}
+.pp-fprev span {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pp-zoom {
+  grid-area: zoom;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.pp-zoom label {
+  font-size: 14px;
+  color: var(--tars);
+}
+.pp-ffoot {
+  grid-area: foot;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+/* The zoom slider: TARS's first. */
+.pp-zoom input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: var(--tap);
+  margin: 0;
+  background: transparent;
+}
+.pp-zoom input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--tars) 0 var(--p), var(--line-strong) var(--p) 100%);
+}
+.pp-zoom input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+.pp-zoom input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.pp-zoom input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--tars);
+}
+.pp-zoom input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.pp-zoom input[type="range"]:focus-visible {
+  box-shadow: none;
+}
+.pp-zoom input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--focus);
+}
+.pp-slotsq {
+  display: none;
+}
+
+/* A phone: the panel above the actions, and framing full screen, like the phone's own photo picker. */
+@media (max-width: 720px) {
+  .pp-area {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .pp-side .btn {
+    min-height: var(--tap);
+    font-size: 15px;
+  }
+  .pp-grow {
+    display: none;
+  }
+  .pp-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .pp-done {
+    text-align: center;
+    align-self: center;
+  }
+  .pp-scrim {
+    display: none;
+  }
+  .pp-card {
+    inset: 0;
+    left: 0;
+    top: 0;
+    width: auto;
+    max-width: none;
+    transform: translateY(20px);
+    border-radius: 0;
+    box-shadow: none;
+    background: #000;
+    padding: max(16px, env(safe-area-inset-top)) 20px max(12px, env(safe-area-inset-bottom));
+    grid-template-columns: 1fr 112px;
+    column-gap: 16px;
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas: "head prev" "slot slot" "zoom zoom" "foot foot";
+  }
+  .pp-framer.in .pp-card {
+    transform: none;
+  }
+  .pp-stage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+  .pp-card > *:not(.pp-stage) {
+    position: relative;
+    z-index: 1;
+  }
+  .pp-fhead {
+    margin: 0;
+    padding: 0;
+  }
+  .pp-fhead p {
+    margin-top: 4px;
+    font-size: 14px;
+  }
+  .pp-slotsq {
+    display: block;
+    grid-area: slot;
+    min-height: 0;
+    pointer-events: none;
+  }
+  .pp-sq {
+    box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.6);
+  }
+  .pp-fprev span {
+    margin-top: 6px;
+    font-size: 12px;
+  }
+  .pp-zoom {
+    margin-top: 8px;
+  }
+  .pp-ffoot {
+    flex-direction: column-reverse;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .pp-ffoot .btn {
+    width: 100%;
+    min-height: var(--tap);
+    font-size: 15px;
+  }
+  .pp-ffoot .btn.primary {
+    min-height: 48px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pp-card,
+  .pp-scrim,
+  .pp-slot > *,
+  .pp-sq i {
+    transition: none;
+  }
+}

@@ -65,4 +65,7 @@ export const post = <T = unknown>(path: string, body?: unknown, timeoutMs?: numb
 /** A recording, sent as it is (a WAV), not as JSON. */
 export const postAudio = <T = unknown>(path: string, audio: Blob, timeoutMs?: number) =>
   write<T>(path, { method: "POST", body: audio, headers: { "Content-Type": audio.type }, timeoutMs });
+/** A picture, sent as it is (a JPEG), not as JSON. */
+export const postImage = <T = unknown>(path: string, image: Blob, timeoutMs?: number) =>
+  write<T>(path, { method: "POST", body: image, headers: { "Content-Type": image.type }, timeoutMs });
 export const del = (path: string) => write(path, { method: "DELETE" });

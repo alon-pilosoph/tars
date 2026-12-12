@@ -1181,9 +1181,12 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
       })
       .sort((a, b) => b.size - a.size);
   }
+  if (p === "/api/panel/look" || p === "/api/panel/show")
+    return { frame: await demoFrame(opts.body instanceof Blob ? opts.body : null) };
+  if (p === "/api/panel/off") return ok;
   if (p === "/api/models") return d.models;
   if (p === "/api/status")
-    return { aloud: !DEMO_LINK.chatOnly, clustering: true, enroll_at: 5, health: true, talk: true };
+    return { aloud: !DEMO_LINK.chatOnly, clustering: true, enroll_at: 5, health: true, talk: true, panel: true };
   if (p === "/api/health") return demoHealth(Date.now() / 1000);
   if (p === "/api/conversations") return d.convs.map(withItems).sort((a, b) => b.started - a.started);
   if ((m = p.match(/^\/api\/conversations\/(\d+)$/))) {
@@ -1534,4 +1537,139 @@ function demoMachine(trouble: boolean): MachineHealth {
     disk_low: trouble,
     uptime_s: 3 * 86400 + 4 * 3600,
   };
+}
+
+/* The Panel page's demo: a made-up photo (a sunset over hills, a house), and the panel's frame of what's sent. */
+
+export async function demoPhoto(): Promise<Blob> {
+  // A lake at dusk: hills, pines, a boat with a lamp, the sun on the water. Made up, drawn in code.
+  const [W, H, HZ] = [1600, 1200, 720];
+  const c = document.createElement("canvas");
+  [c.width, c.height] = [W, H];
+  const g = c.getContext("2d")!;
+  let seed = 11;
+  const r = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const ridge = (base: number, amp: number, rough: number) => {
+    const n = 257;
+    const a = new Float32Array(n);
+    a[0] = base + (r() - 0.5) * amp;
+    a[n - 1] = base + (r() - 0.5) * amp;
+    for (let step = n - 1, sc = amp; step > 1; step >>= 1, sc *= rough)
+      for (let i = step >> 1; i < n; i += step) a[i] = (a[i - (step >> 1)] + a[i + (step >> 1)]) / 2 + (r() - 0.5) * sc;
+    return a;
+  };
+  const fill = (a: Float32Array, style: string | CanvasGradient) => {
+    g.beginPath();
+    g.moveTo(0, HZ);
+    a.forEach((y, i) => g.lineTo((i / (a.length - 1)) * W, y));
+    g.lineTo(W, HZ);
+    g.closePath();
+    g.fillStyle = style;
+    g.fill();
+  };
+  const down = (y0: number, y1: number, c0: string, c1: string) => {
+    const x = g.createLinearGradient(0, y0, 0, y1);
+    x.addColorStop(0, c0);
+    x.addColorStop(1, c1);
+    return x;
+  };
+  const sky = g.createLinearGradient(0, 0, 0, HZ);
+  [
+    [0, "#16213a"],
+    [0.38, "#34416a"],
+    [0.66, "#a77186"],
+    [0.86, "#ec9a68"],
+    [1, "#f7cd8e"],
+  ].forEach(([at, col]) => sky.addColorStop(at as number, col as string));
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, HZ + 2);
+  const [SX, SY] = [1130, 500];
+  const glow = g.createRadialGradient(SX, SY, 0, SX, SY, 560);
+  glow.addColorStop(0, "rgba(255,224,165,.8)");
+  glow.addColorStop(0.22, "rgba(255,190,130,.35)");
+  glow.addColorStop(1, "rgba(255,170,120,0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, W, HZ);
+  g.fillStyle = "#fff4da";
+  g.beginPath();
+  g.arc(SX, SY, 46, 0, 7);
+  g.fill();
+  fill(ridge(575, 300, 0.55), down(380, HZ, "#7e6f9a", "#c39094"));
+  fill(ridge(650, 170, 0.5), down(500, HZ, "#433f63", "#6c5873"));
+  fill(ridge(698, 34, 0.6), "#1c2232");
+  // The water: the sky upside down, darker, rippled, with the sun's path on it.
+  const above = document.createElement("canvas");
+  [above.width, above.height] = [W, H];
+  above.getContext("2d")!.drawImage(c, 0, 0);
+  g.save();
+  g.translate(0, 2 * HZ);
+  g.scale(1, -1);
+  g.drawImage(above, 0, HZ - (H - HZ), W, H - HZ, 0, HZ - (H - HZ), W, H - HZ);
+  g.restore();
+  g.fillStyle = "rgba(14,22,38,.42)";
+  g.fillRect(0, HZ, W, H - HZ);
+  for (let i = 0; i < 620; i++) {
+    const y = HZ + 3 + Math.pow(r(), 1.5) * (H - HZ - 3);
+    const k = (y - HZ) / (H - HZ);
+    const x = SX + (r() - 0.5) * (40 + k * 240);
+    const len = 6 + r() * 30 * (1 + k * 2);
+    g.fillStyle = `rgba(255,${(200 + r() * 45) | 0},${(130 + r() * 70) | 0},${0.22 + r() * 0.5})`;
+    g.fillRect(x - len / 2, y, len, 1.2 + k * 2);
+  }
+  // The near shore and its pines, and a boat with a lamp.
+  g.fillStyle = "#0f161d";
+  g.beginPath();
+  g.moveTo(0, 676);
+  g.lineTo(220, 690);
+  g.lineTo(430, 716);
+  g.lineTo(600, 752);
+  g.lineTo(600, 758);
+  g.lineTo(0, 790);
+  g.closePath();
+  g.fill();
+  g.fillStyle = "#0b1116";
+  for (let x = -10; x < 480; x += 9 + r() * 16) {
+    const y = 676 + (x / 600) * (x / 600) * 76 + 5;
+    const h = (90 + r() * 160) * (1 - x / 680);
+    g.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const t = i / 5;
+      const yy = y - h + t * h * 0.8;
+      const ww = (h * 0.36 * (0.22 + t * 0.78)) / 2;
+      g.moveTo(x, yy - h * 0.06);
+      g.lineTo(x + ww, yy + h * 0.2);
+      g.lineTo(x - ww, yy + h * 0.2);
+      g.closePath();
+    }
+    g.fill();
+  }
+  g.fillStyle = "#0a0f14";
+  g.beginPath();
+  g.moveTo(726, 884);
+  g.lineTo(806, 884);
+  g.lineTo(794, 896);
+  g.lineTo(738, 896);
+  g.closePath();
+  g.fill();
+  g.fillRect(764, 836, 2.5, 48);
+  g.fillStyle = "#ffd27a";
+  g.beginPath();
+  g.arc(772, 875, 3.2, 0, 7);
+  g.fill();
+  return new Promise(ok => c.toBlob(b => ok(b!), "image/jpeg", 0.9));
+}
+
+async function demoFrame(image: Blob | null): Promise<string> {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  if (image) c.getContext("2d")!.drawImage(await createImageBitmap(image), 0, 0, 64, 64);
+  const rgba = c.getContext("2d")!.getImageData(0, 0, 64, 64).data;
+  let bin = "";
+  for (let i = 0; i < 64 * 64; i++) bin += String.fromCharCode(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
+  return btoa(bin);
 }

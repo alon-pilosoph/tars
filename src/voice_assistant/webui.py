@@ -22,6 +22,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from . import control
 from .audio import decode_recording
@@ -76,6 +77,8 @@ NOT_RUNNING = "TARS isn't running right now, so nothing can be recorded. Try aga
 MOST_TAKES = 64  # the takes the recording API remembers, by the assistant's id: enough for a few pages at once
 # A take recorded on the page's own device, uploaded as a WAV: a minute of the room at 48 kHz with room to spare.
 MOST_UPLOAD_BYTES = 12_000_000
+# A photo framed on the Panel page: the page sends a small square of it, well under this.
+MOST_PHOTO_BYTES = 4_000_000
 LINK_GONE = "It was used up, or it expired: links last a day."
 
 
@@ -252,6 +255,7 @@ def create_app(
     aloud: bool = True,
     talk: tuple[int, int] | None = None,
     relearn: Callable[[], object] | None = None,
+    panel: Callable[[], object | None] | None = None,
 ) -> FastAPI:
     """`aloud`: this home has TARS's microphone and speaker ([audio] enabled); without, the page hides what's about
     hearing (Review, Voices, Models). `recluster` regroups the voices (see clustering.regroup); None hides the
@@ -267,7 +271,8 @@ def create_app(
     (signin.Accounts): with [web] sign_in, everything but the sign-in pages needs a session; None: no sign-in.
     `talk`: the body listener's ports (ws://, wss://) for the Talk page ([bodies] on); None: no Talk page.
     `relearn()`: the voiceprints made again from the people's requests (clustering.enroll_named), the night after the
-    Voices page changes whose a request is (people.People.relearn); None with speaker ID off."""
+    Voices page changes whose a request is (people.People.relearn); None with speaker ID off. `panel()`: the LED
+    panel's display (display.Display, made on first use), for the Panel page; None: no panel, no Panel page."""
     app = FastAPI(title="TARS")
     if accounts is not None:
         from .signin import add_sign_in
@@ -749,7 +754,56 @@ def create_app(
             "enroll_at": MIN_REQUESTS_TO_ENROLL,
             "health": health is not None,
             "talk": talk is not None,
+            "panel": panel is not None,
         }
+
+    def the_panel():
+        found = panel() if panel else None
+        if found is None:
+            raise HTTPException(501, "there's no LED panel set up")
+        return found
+
+    async def photo_frame(request: Request):
+        from . import display
+
+        data = await request.body()
+        if not data:
+            raise HTTPException(422, "Choose a photo first.")
+        if len(data) > MOST_PHOTO_BYTES:
+            raise HTTPException(413, "That photo is too big.")
+        try:
+            return await run_in_threadpool(display.photo, data)
+        except ValueError as e:
+            raise HTTPException(422, f"{str(e)[:1].upper()}{str(e)[1:]}.") from None
+
+    @app.post("/api/panel/look")
+    async def panel_look(request: Request):
+        """The photo framed on the page, as the panel would show it (64x64 RGB, base64), shown nowhere."""
+        frame = await photo_frame(request)
+        return {"frame": base64.b64encode(frame.tobytes()).decode()}
+
+    @app.post("/api/panel/show")
+    async def panel_show(request: Request):
+        """The photo framed on the page, on the panel until something else is."""
+        from .home import HomeError
+
+        device = the_panel()
+        frame = await photo_frame(request)
+        try:
+            await run_in_threadpool(device.show_photo, frame)
+        except HomeError as e:
+            raise HTTPException(502, f"The panel didn't show it: {e}.") from None
+        return {"frame": base64.b64encode(frame.tobytes()).decode()}
+
+    @app.post("/api/panel/off")
+    def panel_off():
+        from .home import HomeError
+
+        try:
+            the_panel().turn_off()
+        except HomeError as e:
+            raise HTTPException(502, f"The panel didn't answer: {e}.") from None
+        return {"ok": True}
 
     @app.get("/api/health")
     def health_now():

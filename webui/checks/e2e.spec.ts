@@ -1,6 +1,7 @@
 /* Functional check of the web UI against the real backend and a throwaway copy of the demo log. `npm run e2e`.
    The steps run in order in one page and depend on each other. */
 import { type APIRequestContext, type Locator, type Page, expect, test } from "@playwright/test";
+import path from "node:path";
 import { answerSplit } from "../src/format";
 import type { ApiConversation, Cluster, Health, Item, ModelsInfo, RemindersInfo, TarsEvent } from "../src/types";
 
@@ -481,4 +482,31 @@ test("the address follows the page: a reload stays on it, and Back goes to the o
   await expect(nav("Reminders")).toHaveAttribute("aria-current", "page");
   await page.goBack();
   await expect(nav("Home")).toHaveAttribute("aria-current", "page");
+});
+
+test("the Panel page frames a photo, previews it as the panel's LEDs, shows it and darkens the panel", async () => {
+  await page.goto("/");
+  await nav("Panel").click();
+  await expect(page.getByText("No photo yet")).toBeVisible();
+  await page
+    .getByLabel("Choose a photo")
+    .setInputFiles(path.resolve(import.meta.dirname, "../src/apple-touch-icon.png"));
+  const framing = page.getByRole("dialog", { name: "Move and scale" });
+  await expect(framing).toBeVisible();
+  const look = page.waitForResponse(r => r.url().endsWith("/api/panel/look") && r.ok());
+  const box = (await framing.locator(".pp-stage").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -400); // zoomed in, so a drag can move it
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 3, { steps: 4 });
+  await page.mouse.up();
+  await look; // the preview, exactly as TARS will show it
+  await framing.getByRole("button", { name: "Choose", exact: true }).click();
+  await expect(framing).toHaveCount(0);
+  await page.getByRole("button", { name: "Adjust" }).click(); // back to framing, and Cancel keeps what was chosen
+  await page.getByRole("dialog", { name: "Move and scale" }).getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Show on the panel" }).click();
+  await expect(page.getByRole("status").getByText("It’s on the panel.")).toBeVisible();
+  await page.getByRole("button", { name: "Turn the panel off" }).click();
+  await expect(page.getByRole("button", { name: "The panel is off" })).toBeDisabled();
 });
