@@ -559,6 +559,17 @@ ideas = false
 # The most ideas it offers in one night; most nights it has none.
 ideas_a_night = 1
 
+
+[repair]
+# Self-repair (docs/self-repair.md). `notice`: TARS goes back over each conversation once it's over for what went
+# wrong in it (someone asked again or pushed back, an answer failed or was slow, trouble in the log), and each
+# morning after `morning_hour` the maintainers ([household]) get the morning report on Telegram: a line a cause, with
+# Worth fixing and Not a problem buttons. A conversation with no such sign costs nothing; one with a sign, one
+# request to [llm] model.
+notice = false
+morning_hour = 8
+
+
 [bodies]
 # Network bodies (docs/bodies.md): another machine in another room that TARS hears and speaks through, over the home
 # network. Pair one with `voice-assistant --body-add Kitchen`, which prints its key once; --body-list and

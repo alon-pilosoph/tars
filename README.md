@@ -71,7 +71,7 @@ On a Mac, allow your terminal to use the microphone when macOS asks.
 | **Other rooms, phone, chat** | a body in every room, down to a small ESP32 board ([bodies](docs/bodies.md)); Telegram, with voice messages and photos ([Telegram](docs/telegram.md)); a phone number ([calls](docs/phone.md)) |
 | **Runs errands** | orders and bookings on any website from a chat, with its own password vault ([the browser](docs/browser.md)) |
 | **Learns** | its wake models are retrained on the household's own wakes, on a bigger machine, and installed only if they test better ([self-learning](docs/self-learning.md)); skills taught in plain words: "when I say bedtime…" ([skills](docs/skills.md)) |
-| **Grows** | what it couldn't do becomes a wish; a maintainer taps Build it, Claude Code opens a pull request, and once it's reviewed and merged, TARS tells whoever asked ([wishes](docs/wishes.md)) |
+| **Grows** | what it couldn't do becomes a wish; a maintainer taps Build it, Claude Code opens a pull request, and once it's reviewed and merged, TARS tells whoever asked ([wishes](docs/wishes.md)); each morning it tells the maintainers what went wrong the day before, and why ([self-repair](docs/self-repair.md)) |
 
 ## How it works
 
@@ -160,6 +160,7 @@ Every option tried, with its numbers and the setup steps: [running everything at
 | [Evaluating the browser](docs/browser-evals.md) | sixteen live tasks, five agents compared |
 | [Feeds](docs/feeds.md) and [reading pages](docs/pages.md) | RSS by talking, and "tell me more about that one" |
 | [The wish granter](docs/wishes.md) | what TARS couldn't do, built by Claude Code once a maintainer taps Build it |
+| [Self-repair](docs/self-repair.md) | TARS goes back over each conversation for what went wrong, and tells the maintainers each morning |
 | [What TARS uses, and what it costs](docs/usage.md) | every paid call counted by service and person, the monthly cap |
 | [The house hub](docs/house-hub.md) | working the house from a brain that isn't at home |
 | [Trying it on a simulated device](docs/simulator.md) | the Pi's software in a container |

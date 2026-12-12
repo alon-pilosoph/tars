@@ -67,6 +67,7 @@ from .wiring import (
     start_look_back,
     start_metering,
     start_presence,
+    start_repair,
     tell_maintainers,
     tv_watch,
     voice_errands,
@@ -381,6 +382,7 @@ def telegram(cfg: Config, root: Path) -> None:
     if not cfg.audio.enabled:  # a chat-only home: no voice process to look back on conversations
         start_look_back(cfg, root, household)
         start_ideas(cfg, root, household)
+        start_repair(cfg, root, household)
     presence = household.presence
     tools = None
     if household.reminders is not None:
@@ -450,6 +452,12 @@ def telegram(cfg: Config, root: Path) -> None:
     from .approvals import tap_listener as approval_taps
 
     tars.listen_first(approval_taps(events.store.folder, tars.bot))
+    if cfg.repair.notice:
+        from .repair import Repair
+        from .repair import tap_listener as repair_taps
+
+        answers = Repair(events.store, None, None, None, cfg.repair.morning_hour)  # only answers taps here
+        tars.listen_first(repair_taps(answers, maintainer_chats(cfg), tars.bot))
     if wishes:
         from .wishes import tap_listener
 
@@ -718,6 +726,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     start_metering(cfg, events)
     start_look_back(cfg, root, household)
     start_ideas(cfg, root, household)
+    start_repair(cfg, root, household)
     speaker_id = household.speaker_id
     presence = household.presence
     reminders = make_reminders(cfg, household, push_to_talk)

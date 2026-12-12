@@ -38,6 +38,29 @@ LOOKED_BACK = """CREATE TABLE looked_back (
     tries INTEGER NOT NULL DEFAULT 0 -- looks that failed since the last that worked
 )"""
 
+MISTAKES = """CREATE TABLE mistakes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,                -- when it was found (repair.py)
+    conversation_id INTEGER NOT NULL,
+    turn_id INTEGER,                 -- where it went wrong, if the model said
+    signs TEXT NOT NULL,             -- what brought the conversation to the model: "asked again at turn 12, ..."
+    wanted TEXT NOT NULL,            -- what the person wanted
+    happened TEXT NOT NULL,          -- what TARS did instead
+    cause TEXT NOT NULL,             -- the likely cause
+    cause_key TEXT NOT NULL,         -- a slug for the cause: the same cause seen twice is one line in the report
+    not_code INTEGER NOT NULL DEFAULT 0, -- 1: not the code's to fix (a device off, an outage)
+    told REAL,                       -- when the morning report had it; NULL: not yet
+    verdict TEXT,                    -- fix | fine, a maintainer's tap; NULL: no answer yet
+    verdict_by TEXT,
+    verdict_at REAL
+)"""
+REPAIR_CHECKED = """CREATE TABLE repair_checked (
+    conversation_id INTEGER PRIMARY KEY,
+    through_turn INTEGER NOT NULL,   -- the last turn checked
+    at REAL NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0 -- checks that failed since the last that worked
+)"""
+
 # AUTOINCREMENT so an id is never reused: the web UI deletes rows while the assistant adds them, and a reused id
 # would silently attach a new wake to an old conversation (or delete it along with one).
 TABLES = {
@@ -370,6 +393,8 @@ TABLES = {
     replaced_by INTEGER              -- the memory that replaced it
 )""",
     "never_learn": NEVER_LEARN,
+    "mistakes": MISTAKES,
+    "repair_checked": REPAIR_CHECKED,
 }
 INDEXES = [
     "CREATE INDEX events_ts ON events(ts)",
@@ -629,6 +654,7 @@ MIGRATIONS = [
         "ALTER TABLE skills ADD COLUMN before TEXT",
         "ALTER TABLE skills ADD COLUMN keep_asking INTEGER NOT NULL DEFAULT 0",
     ],
+    [MISTAKES, REPAIR_CHECKED],  # self-repair: what went wrong, found by going back over conversations (repair.py)
 ]
 
 

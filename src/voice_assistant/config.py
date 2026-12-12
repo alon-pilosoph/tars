@@ -481,6 +481,16 @@ class WishesConfig:
 
 
 @dataclass
+class RepairConfig:
+    # Self-repair (docs/self-repair.md). `notice`: TARS goes back over each conversation once it's over for what went
+    # wrong in it, and each morning, after `morning_hour` (local time), the maintainers get the morning report: what
+    # it found, with Worth fixing and Not a problem buttons. Needs [household] maintainers on Telegram and an OpenAI
+    # key; a conversation with no sign of trouble costs nothing, one with a sign one request to [llm] model.
+    notice: bool = False
+    morning_hour: int = 8
+
+
+@dataclass
 class BodiesConfig:
     # Network bodies (docs/bodies.md): another machine in another room that TARS hears and speaks through, paired with
     # `voice-assistant --body-add ROOM`. Off: nothing listens, and nothing changes. The address and port bodies
@@ -534,6 +544,7 @@ class Config:
     updates: UpdatesConfig
     bodies: BodiesConfig
     wishes: WishesConfig
+    repair: RepairConfig
     usage: UsageConfig
 
 
@@ -825,7 +836,23 @@ def _problems(cfg: Config) -> list[str]:
                  "[home] commands_on_pi": cfg.home.commands_on_pi, "[home] remote": bool(cfg.home.remote)}  # fmt: skip
         problems += [f"{name} is for TARS's microphone and speaker, which [audio] enabled = false says this home has "
                      "none of" for name, on in heard.items() if on]  # fmt: skip
-    return problems + _home_problems(cfg.home) + _presence_problems(cfg.presence) + _wishes_problems(cfg)
+    return (
+        problems
+        + _home_problems(cfg.home)
+        + _presence_problems(cfg.presence)
+        + _wishes_problems(cfg)
+        + _repair_problems(cfg)
+    )
+
+
+def _repair_problems(cfg: Config) -> list[str]:
+    """What's wrong with [repair]."""
+    r, problems = cfg.repair, []
+    if r.notice and not cfg.household.maintainers:
+        problems.append("[repair] needs [household] maintainers: they're who hears what went wrong")
+    if not 0 <= r.morning_hour <= 23:
+        problems.append("[repair] morning_hour must be an hour of the day, 0 to 23")
+    return problems
 
 
 def _wishes_problems(cfg: Config) -> list[str]:
