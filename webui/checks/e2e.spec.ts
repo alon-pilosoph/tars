@@ -510,3 +510,20 @@ test("the Panel page frames a photo, previews it as the panel's LEDs, shows it a
   await page.getByRole("button", { name: "Turn the panel off" }).click();
   await expect(page.getByRole("button", { name: "The panel is off" })).toBeDisabled();
 });
+
+test("the Panel page says plainly, under Show, when TARS can't be reached", async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?tab=panel");
+  await page
+    .getByLabel("Choose a photo")
+    .setInputFiles(path.resolve(import.meta.dirname, "../src/apple-touch-icon.png"));
+  await page
+    .getByRole("dialog", { name: "Move and scale" })
+    .getByRole("button", { name: "Choose", exact: true })
+    .click();
+  await page.route("**/api/panel/show", route => route.abort());
+  await page.getByRole("button", { name: "Show on the panel" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Can't reach TARS.");
+  await page.unroute("**/api/panel/show");
+  await page.setViewportSize({ width: 1280, height: 900 });
+});

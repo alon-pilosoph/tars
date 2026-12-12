@@ -7,6 +7,7 @@
 // "auth <HMAC-SHA256(key, nonce) in hex>" and gets "ok". Then, a line each:
 //   frame        followed by 12288 bytes: 64 rows of 64 pixels, RGB, top left first. "shown", or "failed <why>"
 //   clear        all off: "cleared"
+//   state        how bright it is now: "state <0-255>", 0 when the buttons turned it off (TARS's preview follows it)
 //
 // Brightness is the board's Up and Down buttons (at the panel's edge), a step a press, held to keep going; the
 // lowest step is off. The last lit step is kept across restarts, and a picture from TARS while it's off lights it at
@@ -137,6 +138,8 @@ static void handle(const String &cmd) {
     }
     shown_any = true;
     answer("cleared");
+  } else if (cmd == "state") {
+    answer("state " + String(LEVELS[level]));
   } else {
     answer("failed unknown " + cmd);
   }

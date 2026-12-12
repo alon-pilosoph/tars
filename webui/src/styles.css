@@ -3103,6 +3103,9 @@ details.how {
     text-align: center;
     align-self: center;
   }
+  .pp-problem {
+    text-align: center;
+  }
   .pp-scrim {
     display: none;
   }

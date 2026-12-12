@@ -458,3 +458,12 @@ def test_without_a_panel_there_is_no_panel_page(log):
     client = TestClient(create_app(log))
     assert client.get("/api/status").json()["panel"] is False
     assert client.post("/api/panel/off").status_code == 501
+
+
+def test_the_panel_page_says_how_the_panel_is(log):
+    class Lit:
+        def state(self):
+            return {"brightness": 0, "reachable": True}
+
+    client = TestClient(create_app(log, panel=lambda: Lit()))
+    assert client.get("/api/panel").json() == {"brightness": 0, "reachable": True}

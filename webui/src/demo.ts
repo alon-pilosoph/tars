@@ -1184,6 +1184,7 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
   if (p === "/api/panel/look" || p === "/api/panel/show")
     return { frame: await demoFrame(opts.body instanceof Blob ? opts.body : null) };
   if (p === "/api/panel/off") return ok;
+  if (p === "/api/panel" && method === "GET") return { brightness: 40, reachable: true };
   if (p === "/api/models") return d.models;
   if (p === "/api/status")
     return { aloud: !DEMO_LINK.chatOnly, clustering: true, enroll_at: 5, health: true, talk: true, panel: true };

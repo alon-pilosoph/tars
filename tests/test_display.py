@@ -719,3 +719,55 @@ def test_the_page_finds_the_display_with_a_panel(tmp_path):
     assert found.name == "Panel" and found.panel.host == "10.0.0.9"
     assert display.for_page(devices, tmp_path, {}.get) is None  # no panel key: no Panel page
     assert display.for_page(devices[:1], tmp_path, keys.get) is None
+
+
+# How bright the panel is
+
+
+class StatePanel:
+    """The firmware's side for one command other than frame: hello, key check, the command, one answer line."""
+
+    def __init__(self, answer: bytes, key: str = "panel-key"):
+        import socket
+        import threading
+
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.key, self.answer, self.asked = key.encode(), answer, None
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        import hashlib
+        import hmac
+
+        conn, _ = self.server.accept()
+        with conn, conn.makefile("rwb") as f:
+            f.write(b"tars-panel 1 abc123\n")
+            f.flush()
+            if f.readline().strip() != b"auth " + hmac.new(self.key, b"abc123", hashlib.sha256).hexdigest().encode():
+                return
+            f.write(b"ok\n")
+            f.flush()
+            self.asked = f.readline().strip()
+            f.write(self.answer + b"\n")
+            f.flush()
+
+
+def test_the_panel_says_how_bright_it_is():
+    fake = StatePanel(b"state 40")
+    assert Panel("127.0.0.1", "panel-key", fake.port).brightness() == 40
+    assert fake.asked == b"state"
+
+
+def test_older_firmware_that_cant_say_how_bright_is_none():
+    assert Panel("127.0.0.1", "panel-key", StatePanel(b"failed unknown state").port).brightness() is None
+
+
+def test_a_panel_that_does_not_answer_is_not_reachable(tmp_path):
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]  # nothing listens here once it's closed
+    d = Display("display", OpenAIImages(Images()), tmp_path, Panel("127.0.0.1", "panel-key", port, timeout=0.5))
+    assert d.state() == {"brightness": None, "reachable": False}

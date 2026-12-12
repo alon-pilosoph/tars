@@ -795,6 +795,12 @@ def create_app(
             raise HTTPException(502, f"The panel didn't show it: {e}.") from None
         return {"frame": base64.b64encode(frame.tobytes()).decode()}
 
+    @app.get("/api/panel")
+    def panel_now():
+        """The panel now, for the Panel page: its brightness (0-255; 0, turned off with its buttons; None, not known)
+        and whether it answered."""
+        return the_panel().state()
+
     @app.post("/api/panel/off")
     def panel_off():
         from .home import HomeError

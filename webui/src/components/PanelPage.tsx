@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { post, postImage } from "../api";
+import { getJson, post, postImage } from "../api";
 import { DEMO_LINK } from "../demoParams";
 import { type Crop, PANEL, SENT, clamped, cover, panned, shown, sizeAt, sliderOf, zoomedAt } from "../framing";
 import { type Panel, ledPanel } from "../ledPanel";
@@ -62,6 +62,16 @@ const jpeg = (c: HTMLCanvasElement) =>
   new Promise<Blob>((ok, fail) =>
     c.toBlob(b => (b ? ok(b) : fail(new Error("That photo couldn't be read."))), "image/jpeg", 0.9),
   );
+
+/** What went wrong, in words for people: a request that never reached TARS is the browser's own words otherwise
+    ("Load failed", "Failed to fetch"). */
+const PANEL_GONE = "Couldn't reach the panel.";
+const said = (e: unknown) =>
+  e instanceof TypeError
+    ? "Can't reach TARS."
+    : /^The panel (didn't|isn't)/.test((e as Error).message)
+      ? PANEL_GONE
+      : (e as Error).message;
 
 const fromBase64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
@@ -152,6 +162,16 @@ export function PanelPage() {
   useLook(panel, photo, crop);
   const isShown = Boolean(photo) && panelOn && shownKey === keyOf(photo, crop);
 
+  // How the panel is now: off with its buttons, or not answering, the page says so.
+  useEffect(() => {
+    getJson<{ brightness: number | null; reachable: boolean }>("/api/panel")
+      .then(n => {
+        if (n.brightness === 0) setPanelOn(false);
+        if (!n.reachable) setProblem(PANEL_GONE);
+      })
+      .catch(() => {});
+  }, []);
+
   // The demo's own photo, for the screenshots: made up, drawn in code.
   useEffect(() => {
     if (!DEMO_LINK.photo) return;
@@ -175,7 +195,7 @@ export function PanelPage() {
     try {
       setFramer({ photo: await loadPhoto(file), crop: null, opener: pickedBy.current });
     } catch (e) {
-      toast((e as Error).message);
+      toast(said(e));
     }
   }
 
@@ -204,7 +224,7 @@ export function PanelPage() {
       setPanelOn(true);
       setTimeout(() => done.current?.focus({ preventScroll: true }));
     } catch (e) {
-      setProblem((e as Error).message);
+      setProblem(said(e));
     } finally {
       setSending(false);
     }
@@ -216,7 +236,7 @@ export function PanelPage() {
       await post("/api/panel/off");
       setPanelOn(false);
     } catch (e) {
-      setProblem((e as Error).message);
+      setProblem(said(e));
     }
   }
 
@@ -237,6 +257,11 @@ export function PanelPage() {
               <button className="btn primary" onClick={e => pick(e.currentTarget)}>
                 Choose a photo
               </button>
+              {problem && (
+                <p className="pp-problem" role="alert">
+                  {problem}
+                </p>
+              )}
             </div>
           ) : (
             <div className="pp-group">
@@ -253,6 +278,11 @@ export function PanelPage() {
                   )}
                 </div>
               </div>
+              {problem && (
+                <p className="pp-problem" role="alert">
+                  {problem}
+                </p>
+              )}
               <div className="pp-pair">
                 <button className="btn" onClick={e => setFramer({ photo, crop, opener: e.currentTarget })}>
                   Adjust
@@ -262,11 +292,6 @@ export function PanelPage() {
                 </button>
               </div>
             </div>
-          )}
-          {problem && (
-            <p className="pp-problem" role="alert">
-              {problem}
-            </p>
           )}
           <div className="pp-grow" />
           <button className="btn ghost" disabled={!panelOn} onClick={off}>

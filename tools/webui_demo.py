@@ -494,6 +494,9 @@ class DemoPanel:
     def turn_off(self) -> None:
         print("(demo panel: dark)")
 
+    def state(self) -> dict:
+        return {"brightness": 40, "reachable": True}
+
 
 def scripted_brain(log: EventLog, port: int) -> None:
     """--talk: the body link on `port`, as the voice process would listen, with a brain that holds one scripted turn
