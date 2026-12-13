@@ -20,11 +20,17 @@
 // If the purifier drops the connection mid-request, "unlinked" comes unasked.
 //
 // Its light: red, no Wi-Fi; orange, the purifier hasn't answered for a minute; green, all well.
+//
+// Two guards, after one froze on 2026-12-13 (on Wi-Fi, but no loop: no connections taken, no OTA, until unplugged):
+//   - a watchdog restarts it when the loop is stuck for a minute (a call into the Bluetooth stack that never came
+//     back, most likely). A "link" at its slowest takes under half that.
+//   - a connection from TARS that's gone quiet is let go: one at a time is taken, so a dead one would keep TARS out.
 #include <Arduino.h>
 #include <ArduinoOTA.h>
 #include <ESPmDNS.h>
 #include <NimBLEDevice.h>
 #include <WiFi.h>
+#include <esp_task_wdt.h>
 #include <mbedtls/md.h>
 
 #include "secrets.h"
@@ -35,6 +41,9 @@ static const int TRIES = 5;               // when TARS is waiting for one
 static const uint32_t STATUS_MS = 2500;   // a new connection counts once it's reported a status
 static const uint32_t UNHEARD_MS = 60000;
 static const uint32_t KEEP_MS = 5000;  // a hello this often keeps the ready connection up
+static const uint32_t STUCK_MS = 60000;  // the loop stuck this long: restarted by the watchdog
+static const uint32_t AUTH_MS = 10000;   // for TARS to prove it has the key
+static const uint32_t QUIET_MS = 30000;  // a connection TARS hasn't said anything on for this long is let go
 static const uint8_t HELLO[] = {0xAA, 0x03, 0xAF, 0x00, 0x01, 0xB3, 0xEE};
 static const uint8_t LED = 27;
 static const char *SERVICE_UUID = "ffa0", *WRITE_UUID = "ef01", *LIVE_UUID = "ef02";
@@ -141,6 +150,7 @@ static void light() {
 static WiFiServer server(PORT);
 static WiFiClient tars;
 static bool authed = false, requesting = false;  // requesting: TARS holds the connection for a request
+static uint32_t said = 0;                         // millis() of TARS's last line, or of its connecting
 static String nonce, line;
 
 static void answer(const String &what) { tars.print(what + "\n"); }
@@ -192,26 +202,38 @@ void setup() {
   MDNS.begin(NAME);
   ArduinoOTA.setHostname(NAME);
   ArduinoOTA.setPassword(OTA_PASSWORD);
-  ArduinoOTA.onStart([] { drop(); });
+  ArduinoOTA.onStart([] {
+    disableLoopWDT();  // an upload holds the loop for longer than the watchdog allows
+    drop();
+  });
+  ArduinoOTA.onError([](ota_error_t) { enableLoopWDT(); });
   ArduinoOTA.begin();
   server.begin();
   NimBLEDevice::init("");
   NimBLEDevice::setPower(9);
   NimBLEDevice::deleteAllBonds();  // pairing was tried once and changed nothing: none kept
+  esp_task_wdt_config_t wdt = {.timeout_ms = STUCK_MS, .idle_core_mask = 1 << 0, .trigger_panic = true};
+  esp_task_wdt_reconfigure(&wdt);
+  enableLoopWDT();  // fed after every loop() by the core
+}
+
+// TARS gone without hanging up (a Wi-Fi drop can lose its goodbye): let go, as if it had.
+static void let_go() {
+  tars.stop();
+  if (requesting) drop();
+  requesting = false;
 }
 
 void loop() {
   ArduinoOTA.handle();
   light();
-  if (tars && !tars.connected()) {
-    tars.stop();
-    if (requesting) drop();
-    requesting = false;
-  }
+  if (tars && !tars.connected()) let_go();
+  if (tars && millis() - said >= (authed ? QUIET_MS : AUTH_MS)) let_go();
   if (!tars) {
     tars = server.available();
     if (tars) {
       authed = false;
+      said = millis();
       line = "";
       uint8_t raw[16];
       esp_fill_random(raw, sizeof(raw));
@@ -222,6 +244,7 @@ void loop() {
   while (tars && tars.available()) {
     char c = tars.read();
     if (c == '\n') {
+      said = millis();
       line.trim();
       command(line);
       line = "";
