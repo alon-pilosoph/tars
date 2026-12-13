@@ -8,6 +8,11 @@
 //   frame        followed by 12288 bytes: 64 rows of 64 pixels, RGB, top left first. "shown", or "failed <why>"
 //   clear        all off: "cleared"
 //   state        how bright it is now: "state <0-255>", 0 when the buttons turned it off (TARS's preview follows it)
+//   keep         what it shows is still wanted: "kept"
+//
+// It goes dark by itself an hour after TARS last gave it a frame or a keep, so nothing stays lit for good when TARS
+// restarts and loses its own timers: TARS darkens pictures and words itself when their time is up, and sends keep
+// for what's asked to stay up longer.
 //
 // Brightness is the board's Up and Down buttons (at the panel's edge), a step a press, held to keep going; the
 // lowest step is off. The last lit step is kept across restarts, and a picture from TARS while it's off lights it at
@@ -30,6 +35,7 @@ static const uint8_t LEVELS[] = {0, 8, 16, 28, 40, 60, 85, 120, 160};  // the la
 static const int NLEVELS = sizeof(LEVELS), START_LEVEL = 4;               // 40: right indoors
 static const uint8_t UP = 6, DOWN = 7;                                    // the board's buttons, pressed = low
 static const uint32_t REPEAT_MS = 300;
+static const uint32_t WATCH_MS = 60UL * 60 * 1000;  // dark by itself this long after TARS last sent a frame or keep
 
 // The MatrixPortal S3's HUB75 pins (Adafruit's pinout).
 static const HUB75_I2S_CFG::i2s_pins PINS = {42, 41, 40, 38, 39, 37, 45, 36, 48, 35, 21, 47, 14, 2};
@@ -42,6 +48,8 @@ static bool authed = false, shown_any = false;
 static String nonce, line;
 static Preferences saved;
 static int level = START_LEVEL;
+static bool lit = false;    // showing a frame from TARS, which the watch darkens when TARS goes quiet
+static uint32_t heard = 0;  // when TARS last sent a frame or keep
 
 static String hex(const uint8_t *data, size_t len) {
   static const char *digits = "0123456789abcdef";
@@ -111,11 +119,29 @@ static void show_frame() {
     }
   panel->flipDMABuffer();
   shown_any = true;
+  lit = true;
+  heard = millis();
   if (level == 0) {  // turned off with the buttons: a new picture is asked for to be seen
     level = constrain((int)saved.getUChar("level", START_LEVEL), 1, NLEVELS - 1);
     panel->setBrightness8(LEVELS[level]);
   }
   answer("shown");
+}
+
+static void dark() {
+  for (int b = 0; b < 2; b++) {
+    panel->clearScreen();
+    panel->flipDMABuffer();
+  }
+  shown_any = true;
+  lit = false;
+}
+
+static void watch() {
+  if (lit && millis() - heard > WATCH_MS) {
+    dark();
+    Serial.println("watch: an hour without TARS, dark");
+  }
 }
 
 static void handle(const String &cmd) {
@@ -132,12 +158,11 @@ static void handle(const String &cmd) {
   if (cmd == "frame") {
     show_frame();
   } else if (cmd == "clear") {
-    for (int b = 0; b < 2; b++) {
-      panel->clearScreen();
-      panel->flipDMABuffer();
-    }
-    shown_any = true;
+    dark();
     answer("cleared");
+  } else if (cmd == "keep") {
+    heard = millis();
+    answer("kept");
   } else if (cmd == "state") {
     answer("state " + String(LEVELS[level]));
   } else {
@@ -208,6 +233,7 @@ void loop() {
   ArduinoOTA.handle();
   wifi_dot();
   buttons();
+  watch();
   if (tars && !tars.connected()) tars.stop();
   if (!tars) {
     tars = server.accept();

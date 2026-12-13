@@ -317,8 +317,8 @@ Art that's 64x64 already (Retro Diffusion's) is taken as it is, and anything see
 A photo framed on the [TARS page's Panel page](web-ui.md#pages) is squeezed to 64x64 rather than read on a grid,
 after turning it upright (phones store many sideways, with a tag saying so), stretching its brightness, lifting its
 colours a little (1.15x) and sharpening it, so a face still reads on 64 LEDs. Brightness is stretched across the
-colours together: stretched one colour at a time, skin turned orange. It's shown until something else is, and is the
-last picture after, as one drawn is.
+colours together: stretched one colour at a time, skin turned orange. It's shown for 15 minutes, like a drawn one, and is
+the last picture after, as one drawn is.
 
 Either way, dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the
 panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The last
@@ -329,6 +329,12 @@ panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each p
 page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
 panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
 the firmware's `secrets.h`). **off** darkens it. Asked `state`, the panel says how bright it is (`state <0-255>`, its brightness step from its buttons; 0, off), which the TARS page's [Panel page](web-ui.md#pages) uses to say it's off; firmware older than that answers it as unknown.
+
+Pictures (drawn, shown again, or a photo from the Panel page) stay 15 minutes, then the panel goes dark, unless
+something else is shown first; asked for longer ("leave it up", "for an hour", "all night"), they stay that long, or
+until turned off. TARS's timers don't survive TARS restarting, so the firmware watches too: an hour after TARS last
+gave it a frame or a `keep`, it goes dark by itself. TARS sends `keep` every 20 minutes for whatever was asked to stay
+longer; firmware older than that answers it as unknown and never darkens itself.
 
 **write** puts a few words on the panel, in colour on black, free and at once: TARS's own way to mark a moment, unasked
 and sparingly ("Welcome back" when someone comes in, "News time" when it offers the news, "Good night"), or asked

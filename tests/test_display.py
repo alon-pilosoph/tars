@@ -249,13 +249,13 @@ def test_who_paints_is_one_of_the_two():
 class FakePanel:
     """The firmware's side of the talk, on a socket pair: hello, key check, one frame."""
 
-    def __init__(self, key: str = "panel-key", answer: bytes = b"shown"):
+    def __init__(self, key: str = "panel-key", answer: bytes = b"shown", command: bytes = b"frame"):
         import socket
         import threading
 
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
-        self.key, self.answer, self.got = key.encode(), answer, None
+        self.key, self.answer, self.got, self.command = key.encode(), answer, None, command
         threading.Thread(target=self._serve, daemon=True).start()
 
     def _serve(self):
@@ -273,8 +273,9 @@ class FakePanel:
                 return
             f.write(b"ok\n")
             f.flush()
-            assert f.readline().strip() == b"frame"
-            self.got = f.read(64 * 64 * 3)
+            assert f.readline().strip() == self.command
+            if self.command == b"frame":
+                self.got = f.read(64 * 64 * 3)
             f.write(self.answer + b"\n")
             f.flush()
 
@@ -329,6 +330,9 @@ class SeenPanel:
         if self.off:
             raise HomeError("the panel at panel.test didn't answer (refused)")
         self.cleared += 1
+
+    def keep(self):
+        self.kept = getattr(self, "kept", 0) + 1
 
 
 def other_art() -> np.ndarray:
@@ -771,3 +775,44 @@ def test_a_panel_that_does_not_answer_is_not_reachable(tmp_path):
         port = s.getsockname()[1]  # nothing listens here once it's closed
     d = Display("display", OpenAIImages(Images()), tmp_path, Panel("127.0.0.1", "panel-key", port, timeout=0.5))
     assert d.state() == {"brightness": None, "reachable": False}
+
+
+def test_a_picture_stays_fifteen_minutes_unless_asked_for_longer(tmp_path):
+    from voice_assistant.home import Request
+
+    d = Display("display", OpenAIImages(Images(drawn(ART))), tmp_path, SeenPanel())
+    assert "the panel shows a red fox for 15 minutes" in d.call("draw", {"goal": "a red fox"}, Collected().request)
+    turn = Collected()
+    asked = Request(heard="draw a fox and leave it up all night", emit=turn.request.emit)
+    assert "until turned off" in d.call("draw", {"goal": "a fox", "minutes": 0}, asked)
+    assert d.call("show", {"goal": "a fox"}, Collected().request).endswith("for 15 minutes")
+
+
+def test_a_photo_from_the_page_goes_dark_when_its_time_is_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(display, "PICTURE_MINUTES", 0.002)
+    panel = SeenPanel()
+    Display("display", OpenAIImages(Images()), tmp_path, panel).show_photo(ART)
+    assert wait_for(lambda: panel.cleared == 1)
+
+
+def test_what_stays_up_longer_is_kept_up_on_the_panel_until_something_else_comes(tmp_path, monkeypatch):
+    from voice_assistant.home import Request
+
+    monkeypatch.setattr(display, "KEEP_S", 0.05)
+    panel = SeenPanel()
+    d = Display("display", OpenAIImages(Images()), tmp_path, panel)
+    d.call("write", {"goal": "Hi", "minutes": 0}, Request(heard="write hi and leave it up"))
+    assert wait_for(lambda: getattr(panel, "kept", 0) >= 2)
+    d.call("off", {}, Collected().request)
+    import time
+
+    time.sleep(0.15)
+    kept = panel.kept
+    time.sleep(0.2)
+    assert panel.kept == kept and panel.cleared == 1  # off: no more keeps, and nothing darkened it twice
+
+
+@pytest.mark.parametrize("answer", [b"kept", b"failed unknown keep"])  # firmware older than keep doesn't watch
+def test_keep_takes_the_panel_saying_kept_or_not_knowing_it(answer):
+    fake = FakePanel(answer=answer, command=b"keep")
+    Panel("127.0.0.1", "panel-key", fake.port).keep()

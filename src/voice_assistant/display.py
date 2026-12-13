@@ -29,6 +29,7 @@ import json
 import re
 import socket
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime
@@ -57,6 +58,10 @@ LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, 
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
 LISTED = 15  # pictures drawn before, newest first, in the status the model reads
 WORDS_MINUTES = 1.0  # words written stay this long unless told otherwise: they're for the moment
+PICTURE_MINUTES = 15.0  # a picture (drawn, shown again, a page's photo) stays this long unless told otherwise
+# The panel's firmware darkens itself an hour after TARS last gave it anything (a TARS restart loses TARS's timers), so
+# whatever is asked to stay longer is kept up by telling the panel it's still wanted, this often.
+KEEP_S = 20 * 60
 # What someone says when they want them up longer ("for ten minutes", "leave it up", "all night").
 ASKS_HOW_LONG = re.compile(
     r"\b(seconds?|minutes?|mins?|hours?|until|till|stays?|keep|leave|longer|forever|all (day|night|evening|morning))\b",
@@ -409,6 +414,21 @@ class OpenAIImages:
 # The panel itself
 
 
+def _minutes(args: dict, request: Request, usual: float) -> float:
+    """How long to show it: `usual`, or what they asked for (0, until turned off). Longer than usual only when they
+    said how long: a model's own idea of "longer" isn't theirs."""
+    minutes = args.get("minutes")
+    minutes = usual if minutes is None else float(minutes)
+    longer = minutes > usual or minutes <= 0
+    if longer and request.heard and not ASKS_HOW_LONG.search(request.heard):
+        return usual
+    return minutes
+
+
+def _stays(minutes: float) -> str:
+    return f"for {minutes:g} minute{'s' * (minutes != 1)}" if minutes > 0 else "until turned off"
+
+
 class Panel:
     """The MatrixPortal's firmware: it says "tars-panel 1 <nonce>", is answered with an HMAC of the nonce under the
     shared key, then takes "frame" and 64x64 RGB bytes and says "shown"."""
@@ -423,6 +443,13 @@ class Panel:
     def clear(self) -> None:
         """All dark. Raises HomeError when the panel doesn't answer."""
         self._ask(b"clear\n", "cleared")
+
+    def keep(self) -> None:
+        """What it shows is still wanted: its hour before it darkens itself starts again. Firmware older than that
+        never darkens itself, so its "unknown" is fine. Raises HomeError when it doesn't answer."""
+        said = self._talk(b"keep\n")
+        if said != "kept" and not said.startswith("failed unknown"):
+            raise HomeError(f"the panel said {said or 'nothing'}")
 
     def brightness(self) -> int | None:
         """How bright it is now, 0-255 (0: turned off with its buttons); None from firmware too old to say.
@@ -495,10 +522,12 @@ class Display(Device):
         )
         return (
             f"the {self.name}, a 64x64 LED panel: {writes}draw (goal: what to draw, in their own few words; the "
-            "image model fills in the details) paints it as pixel art, "
+            f"image model fills in the details; minutes: only if they say how long, else {PICTURE_MINUTES:g}) "
+            "paints it as pixel art, "
             + ("shows it on the panel, " if self.panel else "")
             + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; show (goal: "
-            "which picture, the last drawn or one saved, as its status lists them) puts it back without painting it "
+            "which picture, the last drawn or one saved, as its status lists them; minutes: as for draw) puts it "
+            "back without painting it "
             "again, free; save keeps the last picture drawn, only when they ask to save or keep it: no other is kept, "
             "and you never offer; delete (goal: which, as its status lists them, one a call) drops a saved picture "
             "for good, only when they ask for that; off darkens the panel. Asked to show something again, "
@@ -654,16 +683,32 @@ class Display(Device):
     # What the panel shows
 
     def _put(self, frame: np.ndarray, seconds: float | None = None) -> None:
-        """The frame on the panel; with `seconds`, dark again after, unless something else is shown by then.
-        Raises HomeError when the panel doesn't take it."""
+        """The frame on the panel; with `seconds`, dark again after, unless something else is shown by then; without,
+        until something else is or it's turned off. Raises HomeError when the panel doesn't take it."""
         with self._shown_lock:
             self._shown += 1
             mine = self._shown
         self.panel.show(frame)
-        if seconds:
-            timer = threading.Timer(seconds, self._darken_if, args=(mine,))
-            timer.daemon = True
-            timer.start()
+        self._tick_later(mine, time.monotonic() + seconds if seconds else None)
+
+    def _tick_later(self, mine: int, end: float | None) -> None:
+        wait = KEEP_S if end is None else min(KEEP_S, end - time.monotonic())
+        timer = threading.Timer(max(0.0, wait), self._tick, args=(mine, end))
+        timer.daemon = True
+        timer.start()
+
+    def _tick(self, mine: int, end: float | None) -> None:
+        """Its time up, dark; still to stay, the panel told it's still wanted. Only while nothing else came since."""
+        with self._shown_lock:
+            if self._shown != mine:
+                return
+        if end is not None and time.monotonic() >= end - 0.5:
+            return self._darken_if(mine)
+        try:
+            self.panel.keep()
+        except HomeError as e:
+            print(f"(display: couldn't tell the panel to keep it up: {e})")
+        self._tick_later(mine, end)
 
     def _darken(self) -> None:
         with self._shown_lock:
@@ -671,13 +716,13 @@ class Display(Device):
         self.panel.clear()
 
     def _darken_if(self, mine: int) -> None:
-        """Once the words' time is up, quietly: nobody's waiting to hear about it."""
+        """Once its time is up, quietly: nobody's waiting to hear about it."""
         with self._shown_lock:
             if self._shown != mine:
                 return
         try:
             self._darken()
-            print(f"(display: {self.name} dark, the words' time is up)")
+            print(f"(display: {self.name} dark, its time is up)")
         except HomeError as e:
             print(f"(display: couldn't darken the panel: {e})")
 
@@ -690,26 +735,21 @@ class Display(Device):
         font = str(args.get("font") or "clean").strip().lower()
         colours = [c.strip() for c in str(args.get("colors") or "").split(",") if c.strip()]
         colours = colours or list(display_text.DEFAULT_COLOURS)
-        minutes = args.get("minutes")
-        minutes = WORDS_MINUTES if minutes is None else float(minutes)
-        longer = minutes > WORDS_MINUTES or minutes <= 0  # 0: until turned off
-        if longer and request.heard and not ASKS_HOW_LONG.search(request.heard):
-            minutes = WORDS_MINUTES  # the model's own idea: nobody asked for it
+        minutes = _minutes(args, request, WORDS_MINUTES)
         try:
             frame = display_text.render(words, font, colours)
         except display_text.TextError as e:
             raise HomeError(str(e)) from None
         self._put(frame, minutes * 60 if minutes > 0 else None)
         self._looks.appendleft(f"{font} in {', '.join(colours)}")
-        stays = f"for {minutes:g} minute{'s' * (minutes != 1)}" if minutes > 0 else "until turned off"
-        return f"done: the panel shows {words!r} in {font}, {stays}"
+        return f"done: the panel shows {words!r} in {font}, {_stays(minutes)}"
 
     def call(self, action: str, args: dict, request: Request) -> str:
         if action == WRITE:
             return self._write(args, request)
         if action in (SHOW, DELETE):
             which = str(args.get("goal") or args.get("title") or "").strip()  # a model may take it for a title
-            return self._again(which, request) if action == SHOW else self._delete(which)
+            return self._again(which, args, request) if action == SHOW else self._delete(which)
         if action == SAVE:
             return self._save(str(args.get("goal") or args.get("title") or "").strip())
         if action == OFF:
@@ -726,6 +766,7 @@ class Display(Device):
             raise HomeError(f"there's nowhere to send the {self.name}'s picture to from here")
         if usage.capped():
             raise HomeError("this month's spending cap is reached, so no picture: each one costs money")
+        minutes = _minutes(args, request, PICTURE_MINUTES)
         frame = fit(self.painter.paint(goal))
         self._drew(goal, frame)
         name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
@@ -734,19 +775,20 @@ class Display(Device):
         if not self.panel:
             return "sent: " + sent
         try:
-            self._put(frame)
+            self._put(frame, minutes * 60 if minutes > 0 else None)
         except HomeError as e:
             return f"not confirmed: the panel didn't show it ({e}); {sent}"
-        return f"done: the panel shows {goal}, and {sent}"
+        return f"done: the panel shows {goal} {_stays(minutes)}, and {sent}"
 
     # From the TARS page
 
     def show_photo(self, frame: np.ndarray, goal: str = PHOTO_GOAL) -> None:
-        """A photo framed on the TARS page, on the panel until something else is shown or it's turned off; the last
-        picture now, so it can be saved, or shown again, by voice. Raises HomeError when the panel doesn't take it."""
+        """A photo framed on the TARS page, on the panel for PICTURE_MINUTES unless something else is shown or it's
+        turned off first; the last picture now, so it can be saved, or shown again, by voice. Raises HomeError when the
+        panel doesn't take it."""
         if not self.panel:
             raise HomeError(f"the {self.name} has no panel set (host)")
-        self._put(frame)
+        self._put(frame, PICTURE_MINUTES * 60)
         self._drew(goal, frame, PHOTO)
 
     def state(self) -> dict:
@@ -765,7 +807,7 @@ class Display(Device):
             raise HomeError(f"the {self.name} has no panel set (host)")
         self._darken()
 
-    def _again(self, asked: str, request: Request) -> str:
+    def _again(self, asked: str, args: dict, request: Request) -> str:
         """The last picture or a saved one, back on the panel (or, with none, in the chat): nothing painted or paid."""
         if not asked:
             raise HomeError("say which picture, as goal")
@@ -777,8 +819,9 @@ class Display(Device):
         goal = entry["goal"]
         if self.panel:
             try:
-                self._put(frame)
-                return f"done: the panel shows {goal} again, drawn {entry['when'][:10]}"
+                minutes = _minutes(args, request, PICTURE_MINUTES)
+                self._put(frame, minutes * 60 if minutes > 0 else None)
+                return f"done: the panel shows {goal} again, drawn {entry['when'][:10]}, {_stays(minutes)}"
             except HomeError as e:
                 if request.emit is None:
                     raise
