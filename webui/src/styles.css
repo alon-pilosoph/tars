@@ -2763,6 +2763,11 @@ details.how {
   aspect-ratio: 1;
   background: #000;
 }
+/* On a phone it takes a paste (PanelPage): no caret, no ring. */
+.pp-led[contenteditable] {
+  outline: none;
+  caret-color: transparent;
+}
 .pp-led canvas {
   display: block;
   width: 100%;
@@ -2780,9 +2785,6 @@ details.how {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.pp-grow {
-  flex: 1;
 }
 .pp-copy {
   margin-bottom: 6px;
@@ -3091,9 +3093,6 @@ details.how {
   .pp-side .btn {
     min-height: var(--tap);
     font-size: 15px;
-  }
-  .pp-grow {
-    display: none;
   }
   .pp-pair {
     display: grid;
