@@ -166,6 +166,11 @@ void setup() {
   HUB75_I2S_CFG cfg(W, H, 1, PINS);
   cfg.clkphase = false;
   cfg.double_buff = true;
+  // The library's defaults (10 MHz, at least 60 Hz) land near 70 Hz, a faint flicker seen from across the room on a
+  // still picture. 20 MHz and at least 120 Hz land near 130 Hz; what it costs is the darkest shades, which the
+  // library's brightness curve already leaves unused.
+  cfg.i2sspeed = HUB75_I2S_CFG::HZ_20M;
+  cfg.min_refresh_rate = 120;
 #ifdef PANEL_DRIVER
   cfg.driver = HUB75_I2S_CFG::PANEL_DRIVER;  // panels whose driver chips need setting up first (FM6126A, ICN2038S)
 #endif
