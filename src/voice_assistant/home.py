@@ -64,6 +64,7 @@ SETTINGS = (
     "goal",
     "font",
     "colors",
+    "from_photo",
     "since",
     "until",
     "every",
@@ -116,7 +117,10 @@ class Request:
     `by_door`: the door whose lock set this turn off (a skill run because someone came home by opening it, doors.py):
     what a lock says over MQTT is only ever who came in, so the turn reads the house, but changes nothing in it.
     `attached`: what came with the message for the model to see or read (attached.Attached: a photo, a file); its
-    words are from anywhere, so the reply reads the house, but changes nothing in it."""
+    words are from anywhere, so the reply reads the house, but changes nothing in it, bar what SAFE_WITH_A_PHOTO lets
+    through (`by_photo`: read_the_web is set only because of what came with it, and nothing from the web since).
+    `photo`: the newest photo of the conversation still in front of the model, this turn's or an earlier one's, for a
+    device that works from one (the display's draw from_photo); None with none."""
 
     speaker: str | None = None
     score: float | None = None
@@ -132,6 +136,8 @@ class Request:
     held_for_web: Callable[[], None] | None = None
     room: str = ""  # the room whose body heard it, by voice (rooms.py); "" with one room, or in a chat
     attached: tuple = ()  # attached.Attached; typed loosely like emit
+    by_photo: bool = False
+    photo: bytes | None = None
     approve: Callable | None = None  # on a phone call: what to answer a tool call instead of making it (approvals.py)
 
     def answered(self, what: str, answer: str) -> str:
@@ -142,6 +148,18 @@ class Request:
 
     def go_ahead(self) -> bool:
         return True if self.may_act is None else self.may_act(GO_AHEAD_TIMEOUT_S)
+
+
+# What a turn may still do with a photo in front of it (Request.by_photo), by kind of device: an LED panel's pictures
+# and words, since the worst a photo's words could make of them is a picture on the panel, never a door, a heater or a
+# message. Drawing from the photo itself needs it most: "turn this photo into a cartoon on the panel".
+SAFE_WITH_A_PHOTO = {"Display": (DRAW, WRITE, SHOW, OFF)}
+
+
+def _safe_with_a_photo(device: Device, action: str, request: Request) -> bool:
+    """Whether `action` on `device` may go ahead in a turn that read a photo and nothing from the web."""
+    kind = getattr(device, "kind", type(device).__name__)  # a HubDevice says what it stands for
+    return bool(getattr(request, "by_photo", False)) and action in SAFE_WITH_A_PHOTO.get(kind, ())
 
 
 def set_off_by_door(request: Request) -> str:
@@ -406,6 +424,7 @@ def home_tool(devices: dict[str, Device]) -> dict:
             "string",
             "write: a colour per line, comma-separated (names or #rrggbb), always given; null: not writing.",
         ),
+        "from_photo": ("boolean", "draw: true to draw from the photo they sent; null: from goal alone."),
         "since": ("string", "history: from when, local time, as 2026-10-30T22:00 or 2026-10-01; null: a day ago."),
         "until": ("string", "history: until when, the same way; null: now."),
         "every": ("string", "history: hour, day, week or month; null: as fine as fits the span."),
@@ -589,7 +608,7 @@ class HomeTools:
         return request.answered(f"the {name} {action}", self._change(name, device, action, args, request))
 
     def _change(self, name: str, device: Device, action: str, args: dict, request: Request) -> str:
-        if request.read_the_web:
+        if request.read_the_web and not _safe_with_a_photo(device, action, request):
             return toolbox.held_for_the_web(
                 request,
                 "refused: this reply searched the web, so it changes nothing in the house; "

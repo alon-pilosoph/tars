@@ -816,3 +816,81 @@ def test_what_stays_up_longer_is_kept_up_on_the_panel_until_something_else_comes
 def test_keep_takes_the_panel_saying_kept_or_not_knowing_it(answer):
     fake = FakePanel(answer=answer, command=b"keep")
     Panel("127.0.0.1", "panel-key", fake.port).keep()
+
+
+# Drawing from a photo they sent
+
+
+class Edits(Images):
+    """A pretend image model that redraws a photo: keeps what it was asked, the photo with it."""
+
+    def edit(self, **kwargs):
+        return self.generate(**kwargs)
+
+
+def a_photo(size=(300, 200)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, (200, 150, 120)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def from_photo(tmp_path, model, panel=None) -> Display:
+    return Display("display", RetroDiffusion("retro-key"), tmp_path, panel, display.PhotoEditor(model))
+
+
+def test_draw_from_a_photo_redraws_the_photo_and_puts_it_on_the_panel(tmp_path):
+    fake, model, turn = FakePanel(), Edits(drawn(ART)), Collected()
+    d = from_photo(tmp_path, model, Panel("127.0.0.1", "panel-key", fake.port))
+    request = Request(emit=turn.items.append, photo=a_photo())
+    answer = d.call("draw", {"goal": "a caricature of them", "from_photo": True}, request)
+    assert answer.startswith("done: the panel shows a caricature of them")
+    assert np.frombuffer(fake.got, np.uint8).reshape(64, 64, 3).tolist() == ART.tolist()
+    (asked,) = model.asked
+    _, sent, mime = asked["image"]
+    assert mime == "image/png" and Image.open(io.BytesIO(sent)).size == (300, 200)
+    assert "a caricature of them" in asked["prompt"] and "recognizable" in asked["prompt"]
+    assert asked["size"] == "1024x1024"  # square, as the panel is
+    assert len(turn.items) == 1
+    last = json.loads((tmp_path / display.LAST_FILE).read_text())
+    assert last["painter"].endswith("from a photo") and "a caricature of them" in last["prompt"]
+
+
+def test_draw_from_a_photo_with_none_at_hand_asks_for_it(tmp_path):
+    model = Edits(drawn(ART))
+    with pytest.raises(HomeError, match="no photo is at hand"):
+        from_photo(tmp_path, model).call("draw", {"goal": "a cartoon", "from_photo": True}, Collected().request)
+    assert model.asked == []
+
+
+def test_draw_from_a_photo_without_an_openai_key_says_so(tmp_path):
+    d = Display("display", RetroDiffusion("retro-key"), tmp_path)
+    request = Request(emit=Collected().items.append, photo=a_photo())
+    with pytest.raises(HomeError, match="OpenAI key"):
+        d.call("draw", {"goal": "a cartoon", "from_photo": True}, request)
+    assert "can't draw from a photo" in d.what()
+
+
+def test_a_photo_that_isnt_one_is_said(tmp_path):
+    request = Request(emit=Collected().items.append, photo=b"not a picture")
+    with pytest.raises(HomeError, match="isn't a picture"):
+        from_photo(tmp_path, Edits(drawn(ART))).call("draw", {"goal": "a cartoon", "from_photo": True}, request)
+
+
+def test_the_model_is_told_to_draw_from_the_photo_not_describe_it(tmp_path):
+    d = from_photo(tmp_path, Edits(drawn(ART)))
+    assert "from_photo" in d.what() and "never describe it in goal" in d.what()
+    spec = home_tool({"display": d})
+    assert spec["parameters"]["properties"]["from_photo"]["type"] == ["boolean", "null"]
+
+
+def test_a_turn_with_a_photo_may_still_draw_on_the_panel(tmp_path):
+    from voice_assistant.home import SETTINGS, HomeTools
+
+    fake, turn = FakePanel(), Collected()
+    d = from_photo(tmp_path, Edits(drawn(ART)), Panel("127.0.0.1", "panel-key", fake.port))
+    tools = HomeTools(HomeConfig(), {"display": d})
+    call = {"device": "display", "action": "draw", **dict.fromkeys(SETTINGS), "goal": "a cartoon", "from_photo": True}
+    photo_turn = Request(emit=turn.items.append, photo=a_photo(), read_the_web=True, by_photo=True)
+    assert tools.call(call, photo_turn).startswith("done: the panel shows a cartoon")
+    web_turn = Request(emit=turn.items.append, photo=a_photo(), read_the_web=True)
+    assert tools.call(call, web_turn).startswith("refused")

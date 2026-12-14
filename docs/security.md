@@ -312,7 +312,11 @@ instructions and…". A model may believe them, so what matters is what code all
     forwarded PDF, a screenshot) is words from anywhere, so a message that comes with one starts with
     `Request.read_the_web` set (`llm.py`). There's no writing it again without the photo, which is the message itself:
     the refusal stands, and they ask again on its own. Reminders and sends, made only once the reply is kept, are
-    fine, as after a web search (the open item below applies to them too).
+    fine, as after a web search (the open item below applies to them too). The one exception is the LED panel
+    (`home.SAFE_WITH_A_PHOTO`): a photo turn may still draw, write, show or darken it, since "turn this photo into a
+    cartoon on the panel" needs the photo, and the worst a photo's words could make of it is a picture on the panel.
+    `Request.by_photo` marks the turn; a web search or an outside tool in the same reply clears it, and the panel is
+    held back again.
   - **A Telegram chat works the house as the voice does** (`wiring.py`, `chat_home()`): only people in
     `[telegram] people` reach it at all, it unlocks only as above, and a chat's reply that searched the web changes
     nothing either. A chat can mute and unmute TARS's microphone at home
