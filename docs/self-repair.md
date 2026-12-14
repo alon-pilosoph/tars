@@ -40,15 +40,16 @@ wanted, what TARS did instead, the likely cause, a short key for the cause (`cau
 `home-assistant-timeout`), and whether it's not the code's to fix (`not_code`: a device off, an outage). What went
 wrong is kept in the `mistakes` table.
 
-Each morning, in the four hours after `[repair] morning_hour`, the maintainers get the morning report on Telegram, one
-message: what went wrong since the last one, a line a cause (the same cause twice is one line, "2 times"), with the
-conversation's number for the web UI, and how many "hey TARS" were probably missed (a near-miss a real wake followed
-within 10 s, already labelled real by [self-learning](self-learning.md)). Each line has two buttons:
+Each morning, in the four hours after `[repair] morning_hour`, the maintainers get the morning report on Telegram, a
+message a cause (the same cause twice is one message, "2 times"), the first saying how many things went wrong since the
+last one. Each gives the conversation's number for the web UI and when it went wrong (not when it was noticed); the
+last adds how many "hey TARS" were probably missed (a near-miss a real wake followed within 10 s, already labelled real
+by [self-learning](self-learning.md)). Each message has its own two buttons:
 
 - **Worth fixing**: kept, for phase 2 to build.
 - **Not a problem**: kept, and shown to the model from then on, so it stops finding that kind of thing.
 
-A tap marks every mistake with that cause so far, and takes that line's buttons away. A day with nothing wrong sends
+A tap marks every mistake with that cause so far, and takes that message's buttons away. A day with nothing wrong sends
 no report.
 
 Held in code:

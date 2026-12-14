@@ -173,16 +173,20 @@ def test_each_morning_one_report_a_line_a_cause_and_none_on_a_good_day(log, conv
     assert not told.sent  # not morning yet
     now[0] = MORNING
     repair.tick()
-    [(text, rows)] = told.sent
-    assert "3 things went wrong" in text and "(2 times)" in text and "Heard Dana as Donna" in text
-    assert "Probably missed 1" in text
-    assert [label for label, _ in rows[0]] == ["1. Worth fixing", "1. Not a problem"]
-    assert len(rows) == 2
+    [(first, first_rows), (last, last_rows)] = told.sent  # a message a cause, each with its own buttons
+    assert first.startswith("3 things went wrong") and "Heard Dana as Donna" in first
+    assert "(2 times)" in last and "Probably missed 1" in last and "went wrong since" not in last
+    for rows in (first_rows, last_rows):
+        assert [[label for label, _ in row] for row in rows] == [["Worth fixing", "Not a problem"]]
+    noticed = datetime.fromtimestamp(EVENING + 3600).astimezone().strftime("%a %H:%M")
+    assert noticed not in first  # when it went wrong, not when it was noticed
+    when = datetime.fromtimestamp(EVENING + 121).astimezone().strftime("%a %H:%M")
+    assert f"Conversation 3, {when}" in first
     repair.tick()
-    assert len(told.sent) == 1  # once a day
+    assert len(told.sent) == 2  # once a day
     now[0] = MORNING + 86400
     repair.tick()
-    assert len(told.sent) == 1  # nothing new: nothing sent
+    assert len(told.sent) == 2  # nothing new: nothing sent
 
 
 def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(log, convos, now, told):
@@ -193,7 +197,7 @@ def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(lo
     repair.tick()
     now[0] = MORNING
     repair.tick()
-    [(_, rows)] = told.sent
+    rows = [row for _, rows in told.sent for row in rows]
 
     class Bot:
         def __init__(self):
@@ -208,7 +212,7 @@ def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(lo
     bot = Bot()
     take = tap_listener(repair, {"Sam": 1}, bot)
     markup = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in rows]}
-    fine = next(d for row in rows for t, d in row if d.startswith(f"{TAP}{FINE}") and "1." in t)
+    fine = next(d for row in rows for t, d in row if d.startswith(f"{TAP}{FINE}"))
     assert take({"callback_query": {"id": "a", "data": fine, "from": {"id": 2}, "message": {}}})  # not a maintainer
     assert log.store.rows("SELECT * FROM mistakes WHERE verdict IS NOT NULL") == []
     tap = {"id": "b", "data": fine, "from": {"id": 1}, "message": {"message_id": 7, "reply_markup": markup}}
