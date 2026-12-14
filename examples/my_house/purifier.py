@@ -195,6 +195,7 @@ ATOM_KEY = "PURIFIER_ATOM_KEY"  # the key it and TARS share, in .env
 LOOPBACK = ("127.0.0.1", "localhost")  # an "Atom" there is the bridge on this machine (bridge.py)
 LINK_S = 20.0  # how long the Atom gets to connect to the purifier; it tries several times itself
 REPLY_S = 5.0  # for anything else it's asked
+HELLO_S = 10.0  # for its greeting, which waits while it makes its ready connection to the purifier (~5 s)
 
 
 class Atom:
@@ -279,12 +280,12 @@ class _AtomSession:
             self._reader, self._writer = await asyncio.wait_for(
                 asyncio.open_connection(await _ipv4(self.host), ATOM_PORT), CONNECT_S
             )
-            hello = (await asyncio.wait_for(self._reader.readline(), REPLY_S)).decode().split()
+            hello = (await asyncio.wait_for(self._reader.readline(), HELLO_S)).decode().split()
             if hello[:2] != ["tars-bt", "1"] or len(hello) != 3:
                 raise OSError("it isn't running TARS's firmware (firmware/atom-lite-bt)")
             proof = hmac.new(self._key.encode(), hello[2].encode(), hashlib.sha256).hexdigest()
             self._writer.write(f"auth {proof}\n".encode())
-            if (await asyncio.wait_for(self._reader.readline(), REPLY_S)).strip() != b"ok":
+            if (await asyncio.wait_for(self._reader.readline(), HELLO_S)).strip() != b"ok":
                 raise OSError(f"it refused the key: is {ATOM_KEY} the one in its secrets.h?")
         except (OSError, TimeoutError, UnicodeDecodeError) as e:
             _found.pop(self.host, None)  # it may have moved: looked up again next time
