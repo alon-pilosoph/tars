@@ -2,7 +2,7 @@
    in the tap that starts talking: phones only let a page make sound after a tap. */
 import { post } from "../api";
 import workletUrl from "./capture.worklet.ts?worker&url";
-import { type Events, type Mic, PageBody, type Speaker } from "./protocol";
+import { type Events, linkUrl, type Mic, PageBody, type Speaker } from "./protocol";
 import { toFloat } from "./resample";
 
 const LEAD_S = 0.06; // the first piece of a reply waits this long, so the next arrives before it ends
@@ -103,7 +103,9 @@ export class BrowserSpeaker implements Speaker {
 interface Ticket {
   ticket: string;
   scheme: "ws" | "wss";
-  port: number;
+  port: number | null;
+  /** Through a tunnel that carries only the page's own name: the path on it that leads to the body link. */
+  path: string | null;
   person: string | null;
 }
 
@@ -117,7 +119,7 @@ export function cantTalk(): string | null {
 /** Opens the body link with a fresh ticket, and keeps the page's half of it: the returned body, and a way to close. */
 export async function connect(events: Events): Promise<{ body: PageBody; close: () => void; person: string | null }> {
   const got = await post<Ticket>("/api/talk/ticket");
-  const ws = new WebSocket(`${got.scheme}://${location.hostname}:${got.port}`);
+  const ws = new WebSocket(linkUrl(got, location));
   ws.binaryType = "arraybuffer";
   const body = new PageBody(
     message => ws.readyState === WebSocket.OPEN && ws.send(message),

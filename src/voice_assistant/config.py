@@ -224,6 +224,11 @@ class WebConfig:
     # tailscale cert). "": plain HTTP.
     tls_cert: str = ""
     tls_key: str = ""
+    # Through a tunnel that carries one name to the web UI (docs/web-ui.md#from-outside-the-house): the path on that
+    # name the tunnel sends on to the body listener's secure port, "/talk-link". A Talk page opened by a name in
+    # allowed_hosts opens its link there, on its own address, rather than on the listener's port, which the tunnel
+    # doesn't carry. "": always the port.
+    talk_path: str = ""
 
 
 @dataclass
@@ -829,6 +834,8 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[home] local_first hears house commands first: it needs commands_on_pi = true")
     if bool(cfg.web.tls_cert) != bool(cfg.web.tls_key):
         problems.append("[web] tls_cert and tls_key go together: the certificate and its key")
+    if cfg.web.talk_path and not re.fullmatch(r"/[A-Za-z0-9._~/-]*", cfg.web.talk_path):
+        problems.append('[web] talk_path is a path on the web UI\'s own name, as "/talk-link"')
     if any("sensor" in d for d in cfg.presence.doors) and not cfg.home.url:
         problems.append("[[presence.doors]] sensor is read from Home Assistant: set [home] url")
     if not cfg.audio.enabled:

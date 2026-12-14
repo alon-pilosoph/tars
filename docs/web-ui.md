@@ -186,8 +186,14 @@ link = "https://home.example.com"
 ```
 
 Passkeys are per name, so everyone makes one at the new name (`--web-invite`); those made at the Tailscale name keep
-working there. The Talk page doesn't work this way yet: its audio goes to the body listener on its own port
-([Talk](#talk)), which the tunnel doesn't carry; at home, or on Tailscale, it does.
+working there.
+
+4. **The Talk page.** Its audio goes to the body listener on a port of its own ([Talk](#talk)), which a tunnel that
+   carries one name doesn't reach. So the tunnel gets a second route on the same name, *above* the first (routes are
+   matched in order): path `^/talk-link$` to `https://localhost:8767` (the listener's secure port, `[bodies]
+   secure_port`), with the same Origin Server Name and Access settings. And `[web] talk_path = "/talk-link"`: a Talk
+   page opened by a name in `allowed_hosts` then asks for its link at `wss://<that name>/talk-link`, where Access's
+   cookie goes with it, rather than on the port; by the Tailscale name, or at home, it still uses the port.
 
 ### A committed build
 

@@ -256,6 +256,7 @@ def create_app(
     talk: tuple[int, int] | None = None,
     relearn: Callable[[], object] | None = None,
     panel: Callable[[], object | None] | None = None,
+    talk_path: str = "",
 ) -> FastAPI:
     """`aloud`: this home has TARS's microphone and speaker ([audio] enabled); without, the page hides what's about
     hearing (Review, Voices, Models). `recluster` regroups the voices (see clustering.regroup); None hides the
@@ -270,6 +271,8 @@ def create_app(
     thread of its own, once a recording session's last prompt is done (to enroll a voice from it). `accounts`
     (signin.Accounts): with [web] sign_in, everything but the sign-in pages needs a session; None: no sign-in.
     `talk`: the body listener's ports (ws://, wss://) for the Talk page ([bodies] on); None: no Talk page.
+    `talk_path`: where a Talk page opened by a name in `allowed_hosts` finds the body link on its own address, for a
+    tunnel that carries only that name ([web] talk_path); "": on the listener's port, always.
     `relearn()`: the voiceprints made again from the people's requests (clustering.enroll_named), the night after the
     Voices page changes whose a request is (people.People.relearn); None with speaker ID off. `panel()`: the LED
     panel's display (display.Display, made on first use), for the Panel page; None: no panel, no Panel page."""
@@ -437,10 +440,15 @@ def create_app(
 
         person = accounts.session(request.cookies.get(COOKIE)) if accounts is not None else None
         secure = request.url.scheme == "https"
+        ticket = Tickets(log.store).issue(person)
+        name = request.headers.get("host", "").rsplit(":", 1)[0].lower()
+        if talk_path and secure and name in extra:  # through the tunnel: its own name, at the path it carries on
+            return {"ticket": ticket, "scheme": "wss", "port": None, "path": talk_path, "person": person}
         return {
-            "ticket": Tickets(log.store).issue(person),
+            "ticket": ticket,
             "scheme": "wss" if secure else "ws",
             "port": talk[1] if secure else talk[0],
+            "path": None,
             "person": person,
         }
 

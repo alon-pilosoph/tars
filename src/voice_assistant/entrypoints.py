@@ -150,6 +150,7 @@ def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
         tls=(root / cfg.web.tls_cert, root / cfg.web.tls_key) if cfg.web.tls_cert else None,
         aloud=cfg.audio.enabled,
         talk=(cfg.bodies.port, cfg.bodies.secure_port) if cfg.bodies.enabled else None,
+        talk_path=cfg.web.talk_path,
         relearn=functools.partial(enroll_named, log, speaker_id) if speaker_id else None,
         panel=panel_for_page(cfg, root),
     )

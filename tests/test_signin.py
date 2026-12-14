@@ -404,3 +404,14 @@ def test_with_sign_in_off_a_talk_ticket_is_for_nobody_in_particular(tmp_path):
     client = TestClient(create_app(log, talk=(8766, 8767)), base_url=ORIGIN, headers={"Origin": ORIGIN})
     got = client.post("/api/talk/ticket").json()
     assert got["person"] is None and Tickets(log.store).redeem(got["ticket"]) == (True, None)
+
+
+def test_a_talk_page_through_the_tunnel_opens_its_link_at_the_path_on_its_own_name(tmp_path):
+    log = EventLog(tmp_path / "events")
+    app = create_app(log, talk=(8766, 8767), allowed_hosts=frozenset({"home.example.com"}), talk_path="/talk-link")
+    away = "https://home.example.com"
+    got = TestClient(app, base_url=away, headers={"Origin": away}).post("/api/talk/ticket").json()
+    assert (got["scheme"], got["port"], got["path"]) == ("wss", None, "/talk-link")
+    home = "https://pi.tail.ts.net:8080"
+    got = TestClient(app, base_url=home, headers={"Origin": home}).post("/api/talk/ticket").json()
+    assert (got["scheme"], got["port"], got["path"]) == ("wss", 8767, None)  # Tailscale: the port, as always

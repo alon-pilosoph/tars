@@ -318,3 +318,15 @@ def test_a_speech_to_text_server_at_home_needs_an_address(tmp_path):
         tmp_path, '[stt]\nprovider = "local"\nlocal_url = "http://192.168.1.20:8101/v1"\nlocal_model = "small.en"'
     )
     assert with_keys(cfg, {"OPENAI_API_KEY"})[0].stt.local_url == "http://192.168.1.20:8101/v1"
+
+
+def test_a_talk_path_is_a_path():
+    import dataclasses
+
+    from voice_assistant.config import _problems as problems
+
+    cfg = load_config(REPO_CONFIG, local=False)
+    good = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, talk_path="/talk-link"))
+    bad = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, talk_path="talk-link"))
+    assert not [p for p in problems(good) if "talk_path" in p]
+    assert [p for p in problems(bad) if "talk_path" in p]
