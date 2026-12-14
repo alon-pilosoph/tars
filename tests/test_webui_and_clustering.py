@@ -467,3 +467,20 @@ def test_the_panel_page_says_how_the_panel_is(log):
 
     client = TestClient(create_app(log, panel=lambda: Lit()))
     assert client.get("/api/panel").json() == {"brightness": 0, "reachable": True}
+
+
+def test_the_panel_page_draws_on_the_panel_as_it_goes(log):
+    class Drawn:
+        def __init__(self):
+            self.frames = []
+
+        def draw_live(self, frame, done):
+            self.frames.append((frame.shape, frame[0, 0].tolist(), done))
+
+    drawn = Drawn()
+    client = TestClient(create_app(log, panel=lambda: drawn))
+    frame = bytes([200, 30, 30]) + bytes(64 * 64 * 3 - 3)
+    assert client.post("/api/panel/draw", content=frame).status_code == 200
+    assert client.post("/api/panel/draw?done=true", content=frame).status_code == 200
+    assert drawn.frames == [((64, 64, 3), [200, 30, 30], False), ((64, 64, 3), [200, 30, 30], True)]
+    assert client.post("/api/panel/draw", content=b"short").status_code == 422

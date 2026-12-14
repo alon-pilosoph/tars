@@ -339,7 +339,7 @@ page and chat, and TARS says so; when the panel doesn't answer, the picture stil
 panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
 the firmware's `secrets.h`). **off** darkens it. Asked `state`, the panel says how bright it is (`state <0-255>`, its brightness step from its buttons; 0, off), which the TARS page's [Panel page](web-ui.md#pages) uses to say it's off; firmware older than that answers it as unknown.
 
-Pictures (drawn, shown again, or a photo from the Panel page) stay 15 minutes, then the panel goes dark, unless
+Pictures (drawn, shown again, a photo from the Panel page, or a drawing from its Draw once they pause) stay 15 minutes, then the panel goes dark, unless
 something else is shown first; asked for longer ("leave it up", "for an hour", "all night"), they stay that long, or
 until turned off. TARS's timers don't survive TARS restarting, so the firmware watches too: an hour after TARS last
 gave it a frame or a `keep`, it goes dark by itself. TARS sends `keep` every 20 minutes for whatever was asked to stay

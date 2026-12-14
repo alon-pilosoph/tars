@@ -3084,6 +3084,64 @@ details.how {
   display: none;
 }
 
+.pp-area[hidden] {
+  display: none;
+}
+/* Photo or Draw, under the title. */
+.pp-mode {
+  margin: -8px 0 12px -10px; /* the first label lines up with the page's edge */
+}
+
+/* Draw: the panel is the canvas. A finger on it draws, never scrolls the page. Swatches are square, as the panel's
+   pixels are. */
+.pd-canvas canvas {
+  touch-action: none;
+  cursor: crosshair;
+}
+.pd-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pd-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, var(--tap));
+  gap: 8px;
+}
+.pd-swatch {
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: var(--r-s);
+  border: 1px solid var(--line-strong);
+}
+.pd-swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--ink);
+}
+.pd-swatch:focus-visible {
+  box-shadow: var(--focus);
+}
+.pd-swatch[aria-checked="true"]:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--ink),
+    var(--focus);
+}
+/* The eraser: an unlit LED, crossed. */
+.pd-eraser {
+  background:
+    linear-gradient(to top right, transparent calc(50% - 1px), var(--muted) 50%, transparent calc(50% + 1px)), #161618;
+}
+.pd-brush {
+  margin-left: -10px;
+}
+.pd-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
 /* A phone: the panel above the actions, and framing full screen, like the phone's own photo picker. */
 @media (max-width: 720px) {
   .pp-area {
@@ -3097,6 +3155,9 @@ details.how {
   .pp-pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
+  }
+  .pd-swatches {
+    justify-content: space-between;
   }
   .pp-done {
     text-align: center;
