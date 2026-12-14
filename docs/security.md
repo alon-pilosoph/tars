@@ -31,6 +31,12 @@ Each threat lists its **defenses** (with where they live), the **tests** that ch
 - **Tests:** none: it follows from what's served, not from code that could regress quietly.
 - **Open:** a router that forwards a port, or a Tailscale node shared outside the household, would undo this; neither
   is checked.
+- **The web UI from outside, when set up** ([from outside the house](web-ui.md#from-outside-the-house)): still
+  nothing listens at home, since `cloudflared` dials out, but the page is then on the internet behind two locks.
+  Cloudflare Access lets in only the emails its policy lists, and the tunnel itself checks Access's token, so a
+  request that skipped Access never reaches TARS. Behind that, every page still needs a passkey session, and the host
+  check still answers only the names TARS lists. What's left open is what Access can't see: someone with a
+  household member's email inbox and their phone's passkey.
 
 ### A guest, or a compromised device, on the home network
 
