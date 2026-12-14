@@ -195,3 +195,12 @@ export class PageBody {
     this.send(JSON.stringify(message));
   }
 }
+
+/** Where the body link is: on the listener's own port, or, through a tunnel that carries only the page's own name, at
+ * a path on the page's own address. */
+export function linkUrl(
+  got: { scheme: "ws" | "wss"; port: number | null; path: string | null },
+  where: { host: string; hostname: string },
+): string {
+  return got.path ? `${got.scheme}://${where.host}${got.path}` : `${got.scheme}://${where.hostname}:${got.port}`;
+}

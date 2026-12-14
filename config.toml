@@ -276,6 +276,9 @@ sign_in = false
 # tailscale cert <its name>.ts.net makes both; then link = "https://<its name>.ts.net:8080".
 tls_cert = ""
 tls_key = ""
+# Through a tunnel that carries one name (docs/web-ui.md#from-outside-the-house): the path on it the tunnel sends on to
+# the body listener's secure port, "/talk-link", so the Talk page works there too. "": the Talk page uses the port.
+talk_path = ""
 
 [telegram]
 # Chat with TARS on Telegram, and get what it sends you there (docs/telegram.md): voice-assistant --telegram, with a

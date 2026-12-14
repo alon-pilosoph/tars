@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Events, type Line, type Mic, PageBody, type Speaker, type TalkState } from "./protocol";
+import { type Events, type Line, linkUrl, type Mic, PageBody, type Speaker, type TalkState } from "./protocol";
 import { downsampler, toFloat, toInt16 } from "./resample";
 
 const sine = (hz: number, rate: number, seconds: number, level = 0.5) =>
@@ -189,5 +189,18 @@ describe("the Talk page's half of the body link", () => {
     t.body.lost();
     expect(t.body.state).toBe("gone");
     expect(t.mic.heard).toBeNull();
+  });
+});
+
+describe("where the body link is", () => {
+  const home = { host: "pi.tail.ts.net:8080", hostname: "pi.tail.ts.net" };
+  const away = { host: "home.example.com", hostname: "home.example.com" };
+
+  it("is on the listener's own port at home", () => {
+    expect(linkUrl({ scheme: "wss", port: 8767, path: null }, home)).toBe("wss://pi.tail.ts.net:8767");
+  });
+
+  it("is at the tunnel's path on the page's own address from outside", () => {
+    expect(linkUrl({ scheme: "wss", port: null, path: "/talk-link" }, away)).toBe("wss://home.example.com/talk-link");
   });
 });
