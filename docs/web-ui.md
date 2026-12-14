@@ -164,6 +164,31 @@ the page was opened by: one made at `https://<pi-name>.<tailnet>.ts.net:8080` wo
 always use that address (`link` makes TARS's own links use it; with HTTPS, `--web-invite` won't make a link without
 it). `--check` says whether sign-in is on, and fails if it's on without HTTPS, or `link` isn't an `https://` name.
 
+### From outside the house
+
+Away from home without Tailscale, the page can be reached through a Cloudflare Tunnel, behind Cloudflare Access, so
+two locks stand in front of it and nothing at home listens to the internet (`cloudflared` dials out):
+
+1. **Access first.** In Zero Trust, a self-hosted application for the name (say `home.example.com`), with one Allow
+   policy listing the household's emails; Cloudflare's one-time email code is enough as the login. A long session
+   (a month) keeps it from asking every day: the passkey still guards every page behind it.
+2. **Then the route.** On the tunnel, a published application from that name to `https://localhost:8080`, with
+   *Origin Server Name* set to the Tailscale name (`<pi-name>.<tailnet>.ts.net`) so the tunnel checks TARS's own
+   certificate, and *Protect with Access* on (the team name and the application's AUD tag), so the tunnel itself
+   refuses a request without Access's token, whatever the DNS says.
+3. **TARS.** The name in `[web] allowed_hosts` (anything else is still answered 421), and `link` set to it, so
+   invites and TARS's links work from anywhere:
+
+```toml
+[web]
+allowed_hosts = ["home.example.com"]
+link = "https://home.example.com"
+```
+
+Passkeys are per name, so everyone makes one at the new name (`--web-invite`); those made at the Tailscale name keep
+working there. The Talk page doesn't work this way yet: its audio goes to the body listener on its own port
+([Talk](#talk)), which the tunnel doesn't carry; at home, or on Tailscale, it does.
+
 ### A committed build
 
 `npm run build` writes the page into `src/voice_assistant/webui_static/`, which is committed, so the Pi runs the web
