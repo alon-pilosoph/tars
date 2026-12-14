@@ -84,6 +84,19 @@ def has_parts(item: dict) -> bool:
     return isinstance(item.get("content"), list)
 
 
+def latest_photo(history: list[dict]) -> bytes | None:
+    """The newest image still at hand in `history` (put_away hasn't dropped it), as it was sent; None with none. What
+    a tool that works on a photo (the display's draw from it) is handed on a turn that didn't bring one itself."""
+    for item in reversed(history):
+        if item.get("role") != "user" or not has_parts(item):
+            continue
+        for part in reversed(item["content"]):
+            url = part.get("image_url") if part.get("type") == "input_image" else None
+            if url and "," in url:
+                return base64.b64decode(url.partition(",")[2])
+    return None
+
+
 def put_away(history: list[dict], keep: int = KEEP_TURNS) -> None:
     """Each message in `history` (in place) that came with something more than `keep` of theirs ago keeps only its
     words, and that it came with something: sent again on every turn, a photo would cost its tokens each time, and

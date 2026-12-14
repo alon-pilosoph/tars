@@ -306,6 +306,15 @@ Who paints (`service`):
   paints a 1024x1024 picture, prompted for retro pixel art in a limited palette on an exact 64x64 grid with features
   at least 2 cells thick; colours and mood come from what was asked.
 
+**Drawing from a photo.** Send a photo in a Telegram chat and ask for it on the panel in some form ("turn this into
+a caricature on the panel", "us as astronauts"), and draw goes with `from_photo`: OpenAI's image model (whoever paints
+from words, since Retro Diffusion takes no photo) is given the photo and asked to redraw it as the same 1024x1024 square
+pixel art, keeping the people and things in it recognizable (faces, hair, glasses, clothes, poses), cropped so faces
+fill the square, with what was asked for as what to make of it. It's read onto the panel like any OpenAI art, below.
+The photo is the newest one still in front of the model, so "try again" a message later works; after a few turns
+it's put away for the model and for drawing alike. Without an OpenAI key the tool says it can't, before drawing
+anything. It's the one change a message with a photo may make ([security](security.md)).
+
 OpenAI's art has to be read onto the panel. Asking for "64x64" doesn't get 64 cells, and the grid it draws drifts a
 pixel here and there, so the grid is found, not assumed: the cell counts whose lines sit on the most colour edges are
 tried, each line moved to the strongest edge near it, and the grid whose flat cells rebuild the image best is read, a

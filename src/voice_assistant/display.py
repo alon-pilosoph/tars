@@ -91,6 +91,18 @@ PROMPT = (
 )
 
 
+# From a photo they sent: the same pixel art, with the photo's people and things kept recognizable. Square, as the
+# panel is, whatever shape the photo was.
+FROM_PHOTO = (
+    "Redraw the given photo as retro pixel art for a 64x64 LED matrix, in a limited palette of about 8 to 12 colors. "
+    "Draw on an exact 64x64 grid: the 1024x1024 square image is 64 columns and 64 rows of solid 16x16-pixel squares, "
+    "every square one flat color, no anti-aliasing, no border, no text unless asked for. Every feature at least 2 "
+    "squares thick. Keep who and what is in the photo recognizable: the same people (faces, hair, glasses, beards, "
+    "skin tones, clothes and their colors), animals and things, in the same poses; crop to what matters, so faces "
+    "fill the square. What to make of it: {goal}."
+)
+
+
 # Reading the art's grid
 
 
@@ -411,7 +423,70 @@ class OpenAIImages:
         return base64.b64decode(data)
 
 
+class PhotoEditor:
+    """OpenAI's image model, given a photo they sent and asked to redraw it as the panel's pixel art (FROM_PHOTO): a
+    caricature, a cartoon, them as astronauts. Whoever paints from words alone (Retro Diffusion takes no photo)."""
+
+    what = "about 30 seconds, a few cents"
+
+    def __init__(self, client, model: str = MODEL, quality: str = QUALITY):
+        self._client, self.model, self.quality = client, model, quality
+        self.name = f"OpenAI, {model}, from a photo"
+
+    def prompt(self, goal: str) -> str:
+        return FROM_PHOTO.format(goal=goal)
+
+    def paint(self, goal: str, image: bytes) -> bytes:
+        from openai import OpenAIError
+
+        try:
+            r = self._client.images.edit(
+                model=self.model,
+                image=("photo.png", _as_png(image), "image/png"),
+                prompt=self.prompt(goal),
+                size="1024x1024",
+                quality=self.quality,
+                n=1,
+            )
+        except OpenAIError as e:
+            raise HomeError(f"the image model didn't draw it: {e}") from e
+        used = getattr(r, "usage", None)
+        usage.llm(
+            OPENAI,
+            self.model,
+            input=int(getattr(used, "input_tokens", 0) or 0),
+            output=int(getattr(used, "output_tokens", 0) or 0),
+            reported=used is not None,
+        )
+        data = r.data[0].b64_json if r.data else None
+        if not data:
+            raise HomeError("the image model answered with no picture")
+        return base64.b64decode(data)
+
+
+def _as_png(image: bytes) -> bytes:
+    """A photo (JPEG, PNG, WebP...) upright, as a PNG no bigger than the model works at: a phone's photo is often
+    stored sideways, and a big one only costs upload time. Raises HomeError when it isn't a picture."""
+    from PIL import Image
+
+    try:
+        im = _upright(Image.open(io.BytesIO(image)))
+        im.load()
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        raise HomeError("the photo isn't a picture TARS can open") from e
+    im = im.convert("RGB")
+    im.thumbnail((1536, 1536))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
 # The panel itself
+
+
+def _yes(value) -> bool:
+    """A model's true, however it wrote it."""
+    return value is True or str(value).strip().lower() in ("true", "yes", "1")
 
 
 def _minutes(args: dict, request: Request, usual: float) -> float:
@@ -500,9 +575,9 @@ def _words(text: str) -> set[str]:
 class Display(Device):
     actions = (STATUS, WRITE, DRAW, SHOW, SAVE, DELETE, OFF)
 
-    def __init__(self, name: str, painter, root: Path, panel: Panel | None = None):
+    def __init__(self, name: str, painter, root: Path, panel: Panel | None = None, editor: PhotoEditor | None = None):
         super().__init__(name)
-        self.painter, self._root, self.panel = painter, root, panel
+        self.painter, self._root, self.panel, self.editor = painter, root, panel, editor
         if not panel:  # nothing to write on, nor to darken
             self.actions = tuple(x for x in self.actions if x not in (WRITE, OFF))
         self._history_lock = threading.Lock()
@@ -525,7 +600,17 @@ class Display(Device):
             f"image model fills in the details; minutes: only if they say how long, else {PICTURE_MINUTES:g}) "
             "paints it as pixel art, "
             + ("shows it on the panel, " if self.panel else "")
-            + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; show (goal: "
+            + f"and sends a picture of the panel to the TARS page and chat, {self.painter.what} each; "
+            + (
+                "from_photo: true draws it from the photo they sent (this message's or one still in front of you), "
+                "keeping the people and things in it recognizable, with goal what to make of it (a caricature, a "
+                f"cartoon, them as astronauts; just the photo: 'the photo as it is'), {self.editor.what}; whenever "
+                "they ask for a photo they sent on the panel, in any form, use from_photo, never describe it in "
+                "goal instead; "
+                if self.editor
+                else "it can't draw from a photo they send (that needs an OpenAI key): say so before drawing; "
+            )
+            + "show (goal: "
             "which picture, the last drawn or one saved, as its status lists them; minutes: as for draw) puts it "
             "back without painting it "
             "again, free; save keeps the last picture drawn, only when they ask to save or keep it: no other is kept, "
@@ -570,10 +655,11 @@ class Display(Device):
                 continue  # a line cut short by a crash: the rest still count
         return entries[::-1]
 
-    def _drew(self, goal: str, frame: np.ndarray, painter: str = "") -> None:
+    def _drew(self, goal: str, frame: np.ndarray, painter: str = "", prompt: str = "") -> None:
         """The last picture and what it is, in place of the one before: gone with the next, unless it's saved.
-        `painter`: who made it, when not the painter (PHOTO: someone's photo, from the TARS page)."""
-        prompt = "" if painter else self.painter.prompt(goal)
+        `painter`: who made it, when not the painter (PHOTO: someone's photo, from the TARS page; the photo editor),
+        with `prompt`, what it was asked, if anything."""
+        prompt = prompt if painter else self.painter.prompt(goal)
         entry = {"when": datetime.now().astimezone().isoformat(timespec="milliseconds"), "goal": goal,
                  "prompt": prompt, "painter": painter or self.painter.name}  # fmt: skip
         with self._history_lock:
@@ -767,8 +853,16 @@ class Display(Device):
         if usage.capped():
             raise HomeError("this month's spending cap is reached, so no picture: each one costs money")
         minutes = _minutes(args, request, PICTURE_MINUTES)
-        frame = fit(self.painter.paint(goal))
-        self._drew(goal, frame)
+        if _yes(args.get("from_photo")):
+            if self.editor is None:
+                raise HomeError("drawing from a photo needs OpenAI's image model, and there's no OpenAI key in .env")
+            if not getattr(request, "photo", None):
+                raise HomeError("no photo is at hand in this conversation: ask them to send it again")
+            frame = fit(self.editor.paint(goal, request.photo))
+            self._drew(goal, frame, self.editor.name, self.editor.prompt(goal))
+        else:
+            frame = fit(self.painter.paint(goal))
+            self._drew(goal, frame)
         name = "panel-" + "-".join(goal.lower().split()[:4]) + ".png"
         request.emit(SentItem(FILE, goal[:80], file_name=name, file_bytes=preview(frame), mime="image/png"))
         sent = f"a picture of {goal} as the panel shows it is on the TARS page and in the chat"
@@ -889,7 +983,8 @@ def make(name: str, spec: dict, context) -> Display:
         key = context.secret(RETRO_KEY)
         if not key:
             raise ValueError(f"it draws with Retro Diffusion, and there's no {RETRO_KEY} in .env")
-        return Display(name, RetroDiffusion(key, spec.get("style") or RETRO_STYLE), context.root, panel)
+        painter = RetroDiffusion(key, spec.get("style") or RETRO_STYLE)
+        return Display(name, painter, context.root, panel, _editor(spec, context))
     from openai import OpenAI
 
     key = context.secret(OPENAI_KEY)
@@ -897,7 +992,19 @@ def make(name: str, spec: dict, context) -> Display:
         raise ValueError(f"it draws with an image model: put {RETRO_KEY} (or {OPENAI_KEY}) in .env")
     client = OpenAI(api_key=key, timeout=TIMEOUT_S, max_retries=1)
     painter = OpenAIImages(client, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
-    return Display(name, painter, context.root, panel)
+    return Display(name, painter, context.root, panel, _editor(spec, context))
+
+
+def _editor(spec: dict, context) -> PhotoEditor | None:
+    """What draws from a photo they sent: OpenAI's image model, whoever paints from words; None without its key."""
+    from .config import OPENAI_KEY
+
+    if not (key := context.secret(OPENAI_KEY)):
+        return None
+    from openai import OpenAI
+
+    client = OpenAI(api_key=key, timeout=TIMEOUT_S, max_retries=1)
+    return PhotoEditor(client, spec.get("model") or MODEL, spec.get("quality") or QUALITY)
 
 
 def for_page(devices: list[dict], root: Path, secret: Callable[[str], str | None]) -> Display | None:
