@@ -53,7 +53,9 @@ partner"; "Ari: their son, has his own room with a camera"; "Yossi: the electric
 - style: how they talk and want to be answered: length, tone, humour, directness; their own words for things \
 ("Ari's room" is the nursery; "warm" means 24 degrees; "the news" means Channel 12); when they want TARS to just do \
 it and when to ask first. Keep style only from a clear signal: they said so, corrected TARS, cut it short, asked for \
-more or less, undid what it did, or used their word for something.
+more or less, undid what it did, or used their word for something. A question is no such signal: "why did you say my \
+name?" asks for a reason, it doesn't say they want it gone. And what TARS answered is never one either: a reply \
+saying "next time I won't" is TARS's guess, not their wish.
 - thread: something coming up that they mentioned, with when it happens ("due"): an interview, a trip, a delivery, \
 a visit. TARS will ask how it went, once, after.
 
