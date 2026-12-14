@@ -41,6 +41,9 @@ says otherwise.
     anything else is a guess.
   - Never kept: one-off requests, small talk, codes and passwords, and anything about health, money, relationships,
     religion or politics that the person didn't plainly say about themselves.
+  - A style note only from a clear signal: they said so, corrected TARS, cut it short, undid what it did. A question
+    ("why did you say my name?") isn't one, and neither is TARS's own reply ("next time I won't"): that's TARS's
+    guess, not their wish.
   - At most 8 changes a conversation; most need none. Each one is logged.
 
   It costs about a fifth of a cent a conversation with Luna. Off with `[memory] look_back = false`; without an
