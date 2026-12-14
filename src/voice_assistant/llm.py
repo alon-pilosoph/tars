@@ -20,7 +20,7 @@ from typing import Protocol
 from openai import OpenAI, OpenAIError, RateLimitError
 
 from . import hangup, usage
-from .attached import has_parts, put_away, with_parts
+from .attached import has_parts, latest_photo, put_away, with_parts
 from .config import LLMConfig
 from .conversations import FILE, HOUSEHOLD, KINDS, LINK, LIST, NOTE, PERSON, SentItem
 from .home import ONE_MOMENT, HomeTools, Request
@@ -976,13 +976,17 @@ class OpenAIChat:
             self.sent, self.changes = [], []
             self._handed_back = None
             self._writing = writing = _Writing(self.first_answerer)
+            photo = latest_photo(self._history)
             if request.attached:
                 # Its words are from anywhere, as a web page's are, and are the message itself: there's no writing
                 # it again without them, so what it holds back stays held back, and they ask again on its own.
-                writing.request = dataclasses.replace(request, emit=self._emit, read_the_web=True, held_for_web=None)
+                # by_photo: the panel may still draw from it (home.SAFE_WITH_A_PHOTO).
+                writing.request = dataclasses.replace(
+                    request, emit=self._emit, read_the_web=True, by_photo=True, held_for_web=None, photo=photo
+                )
             else:
                 writing.request = dataclasses.replace(
-                    request, emit=self._emit, held_for_web=lambda: setattr(writing, "held_for_web", True)
+                    request, emit=self._emit, held_for_web=lambda: setattr(writing, "held_for_web", True), photo=photo
                 )
             # Set up now rather than on the first read, so an interrupt() in between isn't lost.
             return self._stream_reply(_with_what_it_did(self._history), writing)
@@ -1033,7 +1037,7 @@ class OpenAIChat:
                         yield piece
                 elif event.type.startswith("response.web_search_call"):
                     # What the search brings back can say anything: from here on, the house is only read.
-                    writing.request = dataclasses.replace(writing.request, read_the_web=True)
+                    writing.request = dataclasses.replace(writing.request, read_the_web=True, by_photo=False)
                     if event.type == "response.web_search_call.in_progress" and not (answer.strip() or said):
                         said = f"{SEARCHING} "
                         yield said
@@ -1220,7 +1224,7 @@ class OpenAIChat:
             return self._toolbox.call(tool, args, turn)
         output = self._outside_lock(lambda: self._toolbox.call(tool, args, turn), writing)
         if tool.outside:  # what it brought back can say anything, as a web search's results can: the house is only read
-            writing.request = dataclasses.replace(writing.request, read_the_web=True)
+            writing.request = dataclasses.replace(writing.request, read_the_web=True, by_photo=False)
         return output
 
     def _outside_lock(self, call: Callable[[], str], writing: _Writing) -> str:

@@ -82,3 +82,24 @@ def test_qwen_never_answers_while_a_photo_is_in_front_of_the_conversation():
 
 def test_the_voice_is_told_to_ask_for_a_photo_only_with_someone_to_send_it():
     assert "Alon, Stacey" in ask_for_a_photo(["Alon", "Stacey"]) and ask_for_a_photo([]) == ""
+
+
+def test_the_photo_is_at_hand_for_the_panel_on_its_turn_and_the_next_few():
+    client = fake_openai_chat(lambda m: "Okay.")
+    brain = OpenAIChat(client, LLMConfig(web_search=False, send=False, memory_minutes=60))
+    "".join(brain.stream_reply("[Photo] make this a cartoon on the panel", with_photo()))
+    request = brain._writing.request
+    assert request.by_photo and request.photo == b"jpeg"
+    "".join(brain.stream_reply("try again"))
+    request = brain._writing.request
+    assert not request.by_photo and not request.read_the_web and request.photo == b"jpeg"
+    for turn in range(KEEP_TURNS):
+        "".join(brain.stream_reply(f"more {turn}"))
+    assert brain._writing.request.photo is None  # put away, as it is for the model
+
+
+def test_a_photo_turn_that_searches_the_web_loses_the_panel_too():
+    client = fake_openai_chat(lambda m: "Okay.", search_for=lambda m: ["response.web_search_call.in_progress"])
+    brain = OpenAIChat(client, LLMConfig(web_search=True, send=False))
+    "".join(brain.stream_reply("[Photo] who is this?", with_photo()))
+    assert brain._writing.request.read_the_web and not brain._writing.request.by_photo

@@ -753,3 +753,10 @@ def test_a_device_is_written_for_speech_to_text_as_it_is_said(name, label, spoke
     device = Device(name)
     device.label = label
     assert spoken_name(device) == spoken
+
+
+def test_a_turn_with_a_photo_still_changes_nothing_but_the_panel():
+    h = house(boiler="off")
+    photo_turn = Request("alon", by_chat=True, read_the_web=True, by_photo=True)
+    assert h.tools.call(args("boiler", "on"), photo_turn).startswith("refused")
+    assert h.ha.state("switch.boiler") == "off"

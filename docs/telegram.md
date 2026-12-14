@@ -45,6 +45,7 @@ the chat instead.
 | "what's 17 times 23?" | TARS answers in the chat |
 | a voice message: "remind me to call mum at six" | written down by speech to text, as at home, and answered in writing |
 | a photo of a rash: "what is this?" | OpenAI's model sees it and answers; with no words, TARS says what it is |
+| a photo of the two of you: "turn this into a caricature on the panel" | redrawn from the photo as pixel art, kept recognizable, on the [panel](home.md#a-display) and in the chat |
 | the school's PDF notice, or a photo of the invitation | read; it says what's in it, and offers a reminder ("the day before?") |
 | "what's the weather?" | handed to OpenAI with web search, as by voice; "typing..." while it looks |
 | "remind me at 6 to call mum" | set, and posted to this chat at 6:00 |
