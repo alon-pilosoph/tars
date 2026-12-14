@@ -10,9 +10,9 @@ A conversation is checked once it has been quiet for QUIET_S. First for signs, w
 Most conversations have none, and are done. One with a sign goes to [llm] model once (structured output), with the
 log lines around it: did something really go wrong, what did they want, what happened instead, and the likely cause.
 What it finds is kept as a mistake. Every morning, after [repair] morning_hour, the maintainers get the morning report:
-what went wrong since the last one (the same cause seen twice is one line), how many wakes were probably missed, and
-two buttons a line: Worth fixing and Not a problem. Their answers are kept: what was not a problem is shown to the
-model next time, so it stops finding that, and phase 2 will build what's worth fixing.
+what went wrong since the last one, a message a cause (the same cause seen twice is one), how many wakes were
+probably missed, and two buttons a message: Worth fixing and Not a problem. Their answers are kept: what was not a
+problem is shown to the model next time, so it stops finding that, and phase 2 will build what's worth fixing.
 
 Held in code:
 - What was only overheard is never read, and a conversation about music is left out whole: Spotify's terms forbid
@@ -229,46 +229,63 @@ class Repair:
         found = self.store.rows("SELECT * FROM mistakes WHERE told IS NULL AND verdict IS NULL ORDER BY id")
         if not found:
             return []
-        text, rows = self.message(found, self.missed_wakes())
+        messages = self.message(found, self.missed_wakes())
         self.store.write(
             f"UPDATE mistakes SET told=? WHERE id IN ({','.join('?' * len(found))})",
             (self._clock(), *(m["id"] for m in found)),
         )
+        reached: list[str] = []
         try:
-            reached = self._tell(text, rows)
+            for text, rows in messages:
+                reached = sorted(set(reached) | set(self._tell(text, rows)))
         except Exception as e:  # noqa: BLE001 - kept, and answered from the next message
             print(f"(repair: couldn't tell the maintainers: {e!r})")
-            return []
+            return reached
         print(f"(repair: told {', '.join(reached) or 'nobody'} of {len(found)} mistakes in the morning report)")
         return reached
 
-    def message(self, found: list[dict], missed: int) -> tuple[str, list[list[tuple[str, str]]]]:
-        """The morning report and its buttons: one line a cause, newest cause first."""
+    def message(self, found: list[dict], missed: int) -> list[tuple[str, list[list[tuple[str, str]]]]]:
+        """The morning report: a message a cause, newest cause first, each with its own two buttons (so they need no
+        numbers); the first opens with how many, the last ends with the missed "hey TARS"."""
         groups: dict[str, list[dict]] = {}
         for m in sorted(found, key=lambda m: m["id"], reverse=True):
             groups.setdefault(m["cause_key"], []).append(m)
         shown = list(groups.values())[:MOST_LINES]
         things = "thing" if len(found) == 1 else "things"
-        lines = [f"{len(found)} {things} went wrong since I last told you:"]
-        rows = []
-        for n, group in enumerate(shown, start=1):
+        messages = []
+        for group in shown:
             first = group[0]
             times = f" ({len(group)} times)" if len(group) > 1 else ""
-            when = datetime.fromtimestamp(first["at"]).astimezone().strftime("%a %H:%M")
-            lines.append(f"\n{n}. {first['happened']}{times}\nWanted: {first['wanted'] or 'not clear'}")
+            when = datetime.fromtimestamp(self._happened_at(first)).astimezone().strftime("%a %H:%M")
+            lines = [f"{first['happened']}{times}\nWanted: {first['wanted'] or 'not clear'}"]
             lines.append(f"Likely cause: {first['cause'] or 'not clear'}")
             lines.append(f"Conversation {first['conversation_id']}, {when}")
             if first["not_code"]:
                 lines.append("Not the code's to fix.")
             number = first["id"]
-            rows.append(
-                [(f"{n}. Worth fixing", f"{TAP}{FIX}:{number}"), (f"{n}. Not a problem", f"{TAP}{FINE}:{number}")]
-            )
+            rows = [[("Worth fixing", f"{TAP}{FIX}:{number}"), ("Not a problem", f"{TAP}{FINE}:{number}")]]
+            messages.append(("\n".join(lines), rows))
+        head = f"{len(found)} {things} went wrong since I last told you:\n\n"
+        messages[0] = (head + messages[0][0], messages[0][1])
+        tail = []
         if len(groups) > MOST_LINES:
-            lines.append(f"\nAnd {len(groups) - MOST_LINES} more causes: see the conversations in the web UI.")
+            tail.append(f"And {len(groups) - MOST_LINES} more causes: see the conversations in the web UI.")
         if missed:
-            lines.append(f'\nProbably missed {missed} "hey TARS" (said again within seconds); they\'re learned from.')
-        return "\n".join(lines), rows
+            tail.append(f'Probably missed {missed} "hey TARS" (said again within seconds); they\'re learned from.')
+        if tail:
+            messages[-1] = (messages[-1][0] + "\n\n" + "\n".join(tail), messages[-1][1])
+        return messages
+
+    def _happened_at(self, mistake: dict) -> float:
+        """When it went wrong: the turn it went wrong at, else the conversation's start; not when it was noticed."""
+        row = None
+        if mistake.get("turn_id"):
+            row = self.store.row("SELECT ts FROM turns WHERE id=?", (mistake["turn_id"],))
+        if not row:
+            row = self.store.row(
+                "SELECT MIN(ts) AS ts FROM turns WHERE conversation_id=?", (mistake["conversation_id"],)
+            )
+        return row["ts"] if row and row["ts"] is not None else mistake["at"]
 
     def missed_wakes(self) -> int:
         """Over the last day, real wakes a near-miss came just before: a "hey TARS" missed, and said again."""
@@ -397,7 +414,7 @@ def _when(at: float) -> str:
 
 def tap_listener(repair: Repair, maintainers: dict[str, int], bot):
     """For the Telegram service (TelegramTars.listen_first): a maintainer's tap on Worth fixing or Not a problem is
-    kept, and that line's buttons go. Anyone else's tap is only acknowledged. `maintainers`: name to chat."""
+    kept, and that message's buttons go. Anyone else's tap is only acknowledged. `maintainers`: name to chat."""
     names = {chat: name for name, chat in maintainers.items()}
 
     def take(update: dict) -> bool:

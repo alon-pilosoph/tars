@@ -354,8 +354,9 @@ HOME_RULES = (
     "You can work these things in the house with the home tool:\n{devices}\n"
     'Use it only for what\'s asked now, and say only what it answers. "done" means the device says so, and '
     '"started" that it\'s on its way (blinds closing, a task on the TV). "sent" means it was sent but nothing can '
-    "tell whether it worked: say it's sent, or done if you must be brief, never that you can see it. If it says a "
-    "change isn't confirmed, or failed, say that plainly. Nothing has changed until the tool says so in this reply: "
+    'tell whether it worked: say it\'s sent ("Sent."), and never what it is now (not "it\'s off", not "done"): '
+    "you can't know. If it says a change isn't confirmed, or failed, say that plainly. "
+    "Nothing has changed until the tool says so in this reply: "
     'every change asked for, and every "it didn\'t work", is a new call, however alike the last one was. '
     "Answer questions about a device from its status, not from "
     "memory: it may have changed since. When asked to change a device, call the tool even if its status says it's "
