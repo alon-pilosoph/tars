@@ -22,6 +22,12 @@ const LONGEST = 2400; // a photo is shrunk to this on its long side when it's pi
 const INSET = 28; // the desktop dialog shows this much of the photo around the square, dimmed
 const WIDE = "(min-width: 721px)"; // a computer, or a tablet held wide: a dialog, not a phone's full-screen framing
 
+/** How to paste a photo here: a phone holds the panel for its own Paste, a computer has the keys. */
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const PASTE_HINT = TOUCH
+  ? "Hold the panel to paste one."
+  : `Paste one with ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘V" : "Ctrl+V"}.`;
+
 type Photo = { id: string; img: HTMLImageElement; url: string; w: number; h: number };
 
 /** Whether the screen is wide (WIDE), kept up to date as the window is resized. */
@@ -190,7 +196,21 @@ export function PanelPage() {
     picker.current?.click();
   };
 
-  async function picked(file: File | undefined) {
+  // A photo pasted anywhere on the page (Cmd+V, Ctrl+V) is picked, as if chosen; not while framing one.
+  useEffect(() => {
+    if (framer) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const file = [...(e.clipboardData?.files ?? [])].find(f => f.type.startsWith("image/"));
+      if (!file) return;
+      e.preventDefault();
+      pickedBy.current = null;
+      void picked(file);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [framer]);
+
+  async function picked(file: Blob | undefined) {
     if (!file) return;
     try {
       setFramer({ photo: await loadPhoto(file), crop: null, opener: pickedBy.current });
@@ -244,7 +264,16 @@ export function PanelPage() {
     <>
       <PageHead title="Panel" sub="Put a photo on the LED panel." />
       <section className="pp-area">
-        <div className="pp-led">
+        {/* On a phone the panel takes a paste: held, the phone offers its own Paste, and nothing can be typed. */}
+        <div
+          className="pp-led"
+          {...(TOUCH && {
+            contentEditable: true,
+            suppressContentEditableWarning: true,
+            inputMode: "none" as const,
+            onBeforeInput: (e: React.FormEvent) => e.preventDefault(),
+          })}
+        >
           <canvas ref={canvas} role="img" aria-label="How the LED panel will show it" />
         </div>
         <div className="pp-side">
@@ -252,7 +281,7 @@ export function PanelPage() {
             <div className="pp-group">
               <div className="pp-copy">
                 <p className="pp-lead">No photo yet</p>
-                <p className="pp-meta">Only the square you frame is sent.</p>
+                <p className="pp-meta">{PASTE_HINT}</p>
               </div>
               <button className="btn primary" onClick={e => pick(e.currentTarget)}>
                 Choose a photo
@@ -293,7 +322,6 @@ export function PanelPage() {
               </div>
             </div>
           )}
-          <div className="pp-grow" />
           <button className="btn ghost" disabled={!panelOn} onClick={off}>
             {panelOn ? "Turn the panel off" : "The panel is off"}
           </button>
