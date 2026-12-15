@@ -81,6 +81,16 @@ export function PanelDraw({
   }, []);
   useEffect(() => () => clearTimeout(settle.current), []);
 
+  // iOS Safari turns a finger held still into a text selection or callout; touch-action alone doesn't stop it.
+  // React's touch listeners are passive, so this one is added by hand.
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const hold = (e: TouchEvent) => e.preventDefault();
+    el.addEventListener("touchstart", hold, { passive: false });
+    return () => el.removeEventListener("touchstart", hold);
+  }, []);
+
   /** The page's panel redrawn, the real one sent the frame, and once they pause, sent as done. */
   function changed() {
     panel.current?.draw(px.current, 3);
@@ -174,6 +184,7 @@ export function PanelDraw({
           onPointerMove={moved}
           onPointerUp={up}
           onPointerCancel={up}
+          onContextMenu={e => e.preventDefault()}
         />
       </div>
       <div className="pp-side">

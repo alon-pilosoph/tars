@@ -3094,6 +3094,11 @@ details.how {
 
 /* Draw: the panel is the canvas. A finger on it draws, never scrolls the page. Swatches are square, as the panel's
    pixels are. */
+.pd-canvas {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .pd-canvas canvas {
   touch-action: none;
   cursor: crosshair;
