@@ -1311,9 +1311,11 @@ def make_repair(cfg: Config, root: Path, store):
         return None
     from .health import PROCESSES
     from .reflect import openai_asker
-    from .repair import SCHEMA, Repair, journal
+    from .repair import SCHEMA, TIDY_SCHEMA, Repair, git_changes, journal
 
-    ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "repair")
+    client = make_openai_client(env)
+    ask = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "repair")
+    tidy = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, TIDY_SCHEMA, "repair_tidy")
     log = journal([unit for _, unit in PROCESSES.values()])
     return Repair(
         store,
@@ -1321,6 +1323,8 @@ def make_repair(cfg: Config, root: Path, store):
         log,
         lambda text, rows: tell_maintainers(cfg, root, text, rows=rows),
         cfg.repair.morning_hour,
+        tidy=tidy,
+        changes=git_changes(root),
     )
 
 
