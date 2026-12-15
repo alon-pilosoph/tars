@@ -13,7 +13,8 @@
    ?failed=items,reminders...: those parts of the load fail (store/core.ts LoadPart)
    ?chatonly=1: a chat-only home ([audio] enabled = false): no pages about hearing
    ?talk=listening|speaking|long|insecure|refused|gone: the Talk page in that state (none: ready)
-   ?photo=framing|chosen|shown: the Panel page with a made-up photo being framed, chosen, or shown */
+   ?photo=framing|chosen|shown: the Panel page with a made-up photo being framed, chosen, or shown
+   ?draw=blank|drawn: the Panel page's Draw, empty or with a made-up doodle */
 import { PARAMS, idParam, oneOf } from "./params";
 import type { LoadPart } from "./store/core";
 
@@ -30,6 +31,7 @@ export const DEMO_LINK = {
   remindersOff: PARAMS.get("reminders") === "off",
   chatOnly: PARAMS.get("chatonly") === "1",
   photo: oneOf(PARAMS.get("photo"), ["framing", "chosen", "shown"] as const),
+  draw: oneOf(PARAMS.get("draw"), ["blank", "drawn"] as const),
   talk: oneOf(PARAMS.get("talk"), ["listening", "speaking", "long", "insecure", "refused", "gone"] as const),
   state: oneOf(PARAMS.get("state"), ["loading", "error"] as const),
   seenAll: PARAMS.get("seen") === "all",

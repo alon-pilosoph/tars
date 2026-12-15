@@ -16,6 +16,7 @@ import { type Panel, ledPanel } from "../ledPanel";
 import { toast } from "../store";
 import { PageHead } from "./Blocks";
 import { Icon } from "./Icon";
+import { PanelDraw } from "./PanelDraw";
 
 const LOOK_AFTER_MS = 200; // after the last drag or zoom, TARS is asked for the panel's exact look
 const LONGEST = 2400; // a photo is shrunk to this on its long side when it's picked: plenty to frame, light to move
@@ -151,7 +152,10 @@ const keyOf = (p: Photo | null, c: Crop | null) =>
 
 type Framer = { photo: Photo; crop: Crop | null; opener: HTMLElement | null };
 
+type Mode = "photo" | "draw";
+
 export function PanelPage() {
+  const [mode, setMode] = useState<Mode>(DEMO_LINK.draw ? "draw" : "photo");
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [crop, setCrop] = useState<Crop | null>(null);
   const [framer, setFramer] = useState<Framer | null>(null);
@@ -260,10 +264,46 @@ export function PanelPage() {
     }
   }
 
+  const problemLine = problem && (
+    <p className="pp-problem" role="alert">
+      {problem}
+    </p>
+  );
+  const offButton = (
+    <button className="btn ghost" disabled={!panelOn} onClick={off}>
+      {panelOn ? "Turn the panel off" : "The panel is off"}
+    </button>
+  );
+  const modes = (
+    <div className="seg pp-mode" role="group" aria-label="What to put on the panel">
+      {(["photo", "draw"] as const).map(m => (
+        <button
+          key={m}
+          aria-pressed={mode === m}
+          onClick={() => {
+            setMode(m);
+            setProblem("");
+          }}
+        >
+          {m === "photo" ? "Photo" : "Draw"}
+        </button>
+      ))}
+    </div>
+  );
+
+  // Both stay on the page, one hidden: switching back finds the photo, or the drawing, as it was left.
   return (
     <>
-      <PageHead title="Panel" sub="Put a photo on the LED panel." />
-      <section className="pp-area">
+      <PageHead
+        title="Panel"
+        sub={mode === "draw" ? "Draw on the LED panel, live." : "Put a photo on the LED panel."}
+      />
+      {modes}
+      <PanelDraw hidden={mode !== "draw"} onProblem={setProblem} onShown={() => setPanelOn(true)}>
+        {problemLine}
+        {offButton}
+      </PanelDraw>
+      <section className="pp-area" hidden={mode === "draw"}>
         {/* On a phone the panel takes a paste: held, the phone offers its own Paste, and nothing can be typed. */}
         <div
           className="pp-led"
@@ -322,9 +362,7 @@ export function PanelPage() {
               </div>
             </div>
           )}
-          <button className="btn ghost" disabled={!panelOn} onClick={off}>
-            {panelOn ? "Turn the panel off" : "The panel is off"}
-          </button>
+          {offButton}
         </div>
       </section>
       <input

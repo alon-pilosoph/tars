@@ -803,6 +803,26 @@ def create_app(
             raise HTTPException(502, f"The panel didn't show it: {e}.") from None
         return {"frame": base64.b64encode(frame.tobytes()).decode()}
 
+    @app.post("/api/panel/draw")
+    async def panel_draw(request: Request, done: bool = False):
+        """A drawing from the page's Draw, as it's drawn: 64x64 RGB, 3 bytes a pixel, row by row. `done`: they've
+        paused, so it stays up like any picture and can be saved by voice."""
+        import numpy as np
+
+        from . import display
+        from .home import HomeError
+
+        device = the_panel()
+        data = await request.body()
+        if len(data) != display.SIZE * display.SIZE * 3:
+            raise HTTPException(422, "A drawing is 64x64 pixels, 3 bytes each.")
+        frame = np.frombuffer(data, np.uint8).reshape(display.SIZE, display.SIZE, 3)
+        try:
+            await run_in_threadpool(device.draw_live, frame, done)
+        except HomeError as e:
+            raise HTTPException(502, f"The panel didn't show it: {e}.") from None
+        return {"ok": True}
+
     @app.get("/api/panel")
     def panel_now():
         """The panel now, for the Panel page: its brightness (0-255; 0, turned off with its buttons; None, not known)

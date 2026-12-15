@@ -1,5 +1,6 @@
 /* Demo data for ?demo: a sample household, so every state can be opened from a link. */
 import type { Opts } from "./api";
+import { type Frame, type Rgb, blank, dab, line } from "./drawing";
 import { DEMO_LINK } from "./demoParams";
 import { personName } from "./format";
 import type { LoadPart } from "./store/core";
@@ -1184,6 +1185,7 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
   if (p === "/api/panel/look" || p === "/api/panel/show")
     return { frame: await demoFrame(opts.body instanceof Blob ? opts.body : null) };
   if (p === "/api/panel/off") return ok;
+  if (p === "/api/panel/draw") return ok;
   if (p === "/api/panel" && method === "GET") return { brightness: 40, reachable: true };
   if (p === "/api/models") return d.models;
   if (p === "/api/status")
@@ -1673,4 +1675,42 @@ async function demoFrame(image: Blob | null): Promise<string> {
   let bin = "";
   for (let i = 0; i < 64 * 64; i++) bin += String.fromCharCode(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
   return btoa(bin);
+}
+
+/* The Panel page's Draw demo: a made-up doodle (a sun over a hill, a heart), drawn with the page's own brushes. */
+export function demoDrawing(): Frame {
+  const px = blank();
+  const sun: Rgb = [255, 230, 0];
+  for (let a = 0; a < 360; a += 4) {
+    const r = 7;
+    dab(
+      px,
+      Math.round(18 + r * Math.cos((a * Math.PI) / 180)),
+      Math.round(18 + r * Math.sin((a * Math.PI) / 180)),
+      2,
+      sun,
+    );
+  }
+  for (let a = 0; a < 360; a += 45) {
+    const c = Math.cos((a * Math.PI) / 180);
+    const s = Math.sin((a * Math.PI) / 180);
+    line(
+      px,
+      Math.round(18 + 11 * c),
+      Math.round(18 + 11 * s),
+      Math.round(18 + 15 * c),
+      Math.round(18 + 15 * s),
+      1,
+      sun,
+    );
+  }
+  for (let x = 0; x < 64; x++) line(px, x, Math.round(50 - 9 * Math.sin((x / 64) * Math.PI)), x, 63, 1, [40, 220, 60]);
+  const heart: Rgb = [255, 40, 40];
+  for (let y = 0; y < 14; y++)
+    for (let x = 0; x < 16; x++) {
+      const u = (x - 7.5) / 7;
+      const v = (6 - y) / 6.5;
+      if ((u * u + v * v - 1) ** 3 - u * u * v * v * v <= 0) dab(px, 40 + x, 12 + y, 1, heart);
+    }
+  return px;
 }

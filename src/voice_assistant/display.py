@@ -53,6 +53,8 @@ QUALITY = "medium"
 TIMEOUT_S = 120  # about 20 s an image, but the image endpoint has its slow moments
 PHOTO = "photo"  # who made a picture that's someone's photo, framed on the TARS page
 PHOTO_GOAL = "a photo from the TARS page"  # what it's called when it's saved or asked for again
+DRAWN = "drawn"  # who made a picture that's someone's drawing, from the TARS page's Draw
+DRAWING_GOAL = "a drawing from the TARS page"
 FRAME_FILE = Path("display") / "last.png"
 LAST_FILE = Path("display") / "last.json"  # what was asked for it, the prompt, who painted it, when
 HISTORY_DIR = Path("display") / "history"  # a PNG per picture, and history.jsonl: what was asked, the prompt, when
@@ -884,6 +886,22 @@ class Display(Device):
             raise HomeError(f"the {self.name} has no panel set (host)")
         self._put(frame, PICTURE_MINUTES * 60)
         self._drew(goal, frame, PHOTO)
+
+    def draw_live(self, frame: np.ndarray, done: bool = False) -> None:
+        """A drawing being drawn on the TARS page, on the panel as it goes: each stroke a frame, put up at once with
+        no timers of its own (a timer from before finds it's no longer the latest and does nothing). `done`: they've
+        stopped for a moment, so it stays PICTURE_MINUTES like any picture and is the last picture, to save or show
+        again by voice. Raises HomeError when the panel doesn't take it."""
+        if not self.panel:
+            raise HomeError(f"the {self.name} has no panel set (host)")
+        frame = _lift(frame)
+        if done:
+            self._put(frame, PICTURE_MINUTES * 60)
+            self._drew(DRAWING_GOAL, frame, DRAWN)
+            return
+        with self._shown_lock:
+            self._shown += 1
+        self.panel.show(frame)
 
     def state(self) -> dict:
         """The panel as the TARS page shows it: its brightness (0-255, 0 when its buttons turned it off; None from

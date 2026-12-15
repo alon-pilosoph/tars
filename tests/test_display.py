@@ -894,3 +894,31 @@ def test_a_turn_with_a_photo_may_still_draw_on_the_panel(tmp_path):
     assert tools.call(call, photo_turn).startswith("done: the panel shows a cartoon")
     web_turn = Request(emit=turn.items.append, photo=a_photo(), read_the_web=True)
     assert tools.call(call, web_turn).startswith("refused")
+
+
+def test_a_drawing_goes_up_live_and_stays_once_they_pause(tmp_path, monkeypatch):
+    shown = []
+
+    class Quick:
+        host = "panel"
+
+        def show(self, frame):
+            shown.append(frame.copy())
+
+    d = Display("display", OpenAIImages(Images()), tmp_path, Quick())
+    timers = []
+    monkeypatch.setattr(d, "_tick_later", lambda *a: timers.append(a))
+    art = np.zeros((64, 64, 3), np.uint8)
+    art[0, 0] = (20, 0, 0)  # dim: lifted so the panel lights it
+    d.draw_live(art)
+    d.draw_live(art)
+    assert len(shown) == 2 and timers == [] and shown[0][0, 0, 0] == display.FLOOR
+    assert not (tmp_path / FRAME_FILE).exists()  # not a picture yet: they're still drawing
+    d.draw_live(art, done=True)
+    assert len(shown) == 3 and len(timers) == 1  # stays its PICTURE_MINUTES
+    assert json.loads((tmp_path / display.LAST_FILE).read_text())["goal"] == display.DRAWING_GOAL
+
+
+def test_a_drawing_needs_a_panel(tmp_path):
+    with pytest.raises(HomeError, match="no panel"):
+        Display("display", OpenAIImages(Images()), tmp_path).draw_live(np.zeros((64, 64, 3), np.uint8))
