@@ -3157,7 +3157,10 @@ details.how {
     grid-template-columns: 1fr 1fr;
   }
   .pd-swatches {
-    justify-content: space-between;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .pd-swatch {
+    width: 100%;
   }
   .pp-done {
     text-align: center;
