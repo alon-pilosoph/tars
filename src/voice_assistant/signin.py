@@ -358,8 +358,8 @@ def _page(title: str, lead: str, button: str, kind: str) -> str:
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><title>{title}</title>
 <style>
-body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0e1012; color: #e8e6e1;
-  font: 16px/1.5 system-ui, -apple-system, sans-serif; }}
+body {{ margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; background: #0e1012;
+  color: #e8e6e1; font: 16px/1.5 system-ui, -apple-system, sans-serif; }}
 main {{ width: min(22rem, 100% - 3rem); }}
 h1 {{ font-size: 1.4rem; font-weight: 600; margin: 0 0 .4rem; }}
 p {{ color: #a7a49c; margin: 0 0 1.4rem; }}
