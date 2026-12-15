@@ -37,14 +37,27 @@ A conversation with no sign is done, at no cost: most are. One with a sign gets 
 (structured output) with the conversation, the signs, TARS's log from 15 s before it to 45 s after, and what the
 maintainers said was not a problem before. It says whether something really went wrong for the person, what they
 wanted, what TARS did instead, the likely cause, a short key for the cause (`cause_key`, like
-`home-assistant-timeout`), and whether it's not the code's to fix (`not_code`: a device off, an outage). What went
-wrong is kept in the `mistakes` table.
+`home-assistant-timeout`), and whether it's not the code's to fix (`not_code`: a device off, an outage). The model
+also sees the causes found in the last two weeks that are still open, with their keys, and reuses a key when the cause
+is the same. What went wrong is kept in the `mistakes` table, a cause at most once per conversation (a conversation
+checked again after it went on doesn't add the same thing twice).
 
-Each morning, in the four hours after `[repair] morning_hour`, the maintainers get the morning report on Telegram, a
-message a cause (the same cause twice is one message, "2 times"), the first saying how many things went wrong since the
-last one. Each gives the conversation's number for the web UI and when it went wrong (not when it was noticed); the
-last adds how many "hey TARS" were probably missed (a near-miss a real wake followed within 10 s, already labelled real
-by [self-learning](self-learning.md)). Each message has its own two buttons:
+Each morning, in the four hours after `[repair] morning_hour`, the maintainers get the morning report on Telegram.
+Before it goes, the model tidies it, in one request: it sees the mistakes since the last report and the changes merged
+since the oldest of them (`git log` of the checkout TARS runs from), and
+
+- groups the mistakes that are one problem, however each was worded or keyed, from one conversation or several; a
+  group is then kept under one key, so a tap marks it all;
+- says which group a change merged after it happened has fixed: those aren't asked about again (verdict `fixed`, the
+  commit kept).
+
+Without that request (it failed, or no OpenAI key) the mistakes are grouped by key alone. Then, a message a problem
+the code could fix (the same problem twice is one message, "2 times"), the first saying how many there are. Each gives
+the conversation's number for the web UI and when it went wrong (not when it was noticed). The last adds, a line each
+and with no buttons, what isn't the code's to fix, what was already fixed since (and by which change), and how many
+"hey TARS" were probably missed (a near-miss a real wake followed within 10 s, already labelled real by
+[self-learning](self-learning.md)). A morning where everything was fixed since sends nothing. Each problem's message
+has its own two buttons:
 
 - **Worth fixing**: kept, for phase 2 to build.
 - **Not a problem**: kept, and shown to the model from then on, so it stops finding that kind of thing.

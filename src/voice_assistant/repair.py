@@ -9,10 +9,14 @@ A conversation is checked once it has been quiet for QUIET_S. First for signs, w
 
 Most conversations have none, and are done. One with a sign goes to [llm] model once (structured output), with the
 log lines around it: did something really go wrong, what did they want, what happened instead, and the likely cause.
-What it finds is kept as a mistake. Every morning, after [repair] morning_hour, the maintainers get the morning report:
-what went wrong since the last one, a message a cause (the same cause seen twice is one), how many wakes were
-probably missed, and two buttons a message: Worth fixing and Not a problem. Their answers are kept: what was not a
-problem is shown to the model next time, so it stops finding that, and phase 2 will build what's worth fixing.
+What it finds is kept as a mistake; the model is shown the causes still open, so the same cause gets the same key.
+Every morning, after [repair] morning_hour, the maintainers get the morning report. Before it goes, the model tidies
+what's in it, once: mistakes with the same cause are one, however they were worded, and one a change merged since it
+happened has fixed is left out (git's log on the machine TARS runs from says what was merged). Then: a message a
+cause, with two buttons, Worth fixing and Not a problem; what isn't the code's to fix (a device off, an outage) and
+what was fixed since are a line each, with no buttons; and how many wakes were probably missed. Their answers are
+kept: what was not a problem is shown to the model next time, so it stops finding that, and phase 2 will build what's
+worth fixing.
 
 Held in code:
 - What was only overheard is never read, and a conversation about music is left out whole: Spotify's terms forbid
@@ -39,6 +43,7 @@ from .verify import ANSWER
 
 TAP = "repair:"  # what a button sends back: repair:fix:N or repair:fine:N, N a mistake's id
 FIX, FINE = "fix", "fine"
+FIXED = "fixed"  # a verdict no one tapped: a change merged since fixed it (verdict_by: the commit)
 TICK_S = 60.0
 MORNING_HOURS = 4  # the morning report goes within this many hours of morning_hour, or waits for the next morning
 QUIET_S = 10 * 60.0  # a conversation is checked once it's been quiet this long
@@ -51,6 +56,10 @@ SLOW_S = 4.0  # from the end of a request to TARS's first sound (ideas.SLOW_S)
 AGAIN_S = 5 * 60.0  # the same thing asked again within this, in one conversation
 MOST_FINE = 30  # of what maintainers said was not a problem, the newest, shown to the model
 MOST_LINES = 8  # causes in one morning report
+OPEN_DAYS = 14  # causes found this recently, not yet fixed or said fine, are shown to the model with their keys
+MOST_OPEN = 30
+MOST_CHANGES = 40  # commits shown to the morning tidy-up, the newest
+CHANGE_CHARS = 400
 SINCE, DAY = "repair_since", "repair_day"  # in the meta table: when it was turned on; the last morning it told
 TEXT_MAX, ERROR_CHARS = 300, 160
 
@@ -100,13 +109,49 @@ When it went wrong:
 home-assistant-timeout, said-done-without-tool).
 - not_code: true when it isn't TARS's code to fix: a device off or unplugged, the network down, a service's outage.
 - turn: the turn where it went wrong, as numbered.
+You also see the causes already found lately, each with its key. When it's one of them (the same thing behind it, \
+however it shows), use that key, word for word; a new key only for a new cause.
 When nothing went wrong: wrong false, and the rest empty (turn null). Most conversations brought to you are fine."""
+
+TIDY_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["groups"],
+    "properties": {
+        "groups": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["ids", "fixed_by"],
+                "properties": {
+                    "ids": {"type": "array", "items": {"type": "integer"}},
+                    "fixed_by": {"type": "string", "description": "the commit that fixed it, or empty"},
+                },
+            },
+        }
+    },
+}
+
+TIDY_INSTRUCTIONS = """You tidy the morning report of TARS, a household's voice assistant: the mistakes it found in \
+its own conversations since the last report, before they're sent to the people who look after it. Each mistake has \
+its number, when it happened, what happened and its likely cause. You also see the changes merged into TARS's code \
+since the oldest of them, newest first, each with its commit and when it was merged.
+
+- Group the mistakes that are one problem: the same thing behind them, so one fix would cure them all, even when \
+they were in different conversations, worded differently or keyed differently. Different problems stay apart. Every \
+mistake goes in exactly one group; one alone is a group of one.
+- fixed_by: a commit merged after the group's last mistake happened that clearly fixes that very problem, from what \
+it says it changes; empty when none does or you aren't sure."""
 
 
 class Repair:
     """`ask(instructions, text)`: the model's answer, as JSON text matching SCHEMA. `log(start, end)`: the log's lines
     between two times (seconds), oldest first; [] without one. `tell(text, rows)`: to the maintainers' chats, with rows
-    of buttons; who was told. `morning_hour`: local time, after which the morning report goes. `clock`: seconds."""
+    of buttons; who was told. `morning_hour`: local time, after which the morning report goes. `clock`: seconds.
+    `tidy(instructions, text)`: the model's answer as JSON text matching TIDY_SCHEMA; without it the report groups by
+    cause_key alone. `changes(since)`: the commits merged since a time, newest first, as dicts of commit, at (seconds)
+    and text; [] without git."""
 
     def __init__(
         self,
@@ -116,9 +161,12 @@ class Repair:
         tell: Callable[[str, list[list[tuple[str, str]]]], list[str]],
         morning_hour: int = 8,
         clock: Callable[[], float] = time.time,
+        tidy: Callable[[str, str], str] | None = None,
+        changes: Callable[[float], list[dict]] | None = None,
     ):
         self.store, self._ask, self._log, self._tell = store, ask, log, tell
         self.morning_hour, self._clock = morning_hour, clock
+        self._tidy, self._changes = tidy, changes
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self._forever, daemon=True, name="repair")
@@ -207,6 +255,11 @@ class Repair:
         if not mistake["happened"]:
             print(f"(repair: conversation {conversation_id} went wrong, the model said, but not how; dropped)")
             return None
+        if self.store.row(
+            "SELECT 1 FROM mistakes WHERE conversation_id=? AND cause_key=?", (conversation_id, mistake["cause_key"])
+        ):
+            print(f"(repair: conversation {conversation_id}: {mistake['cause_key']} already kept for it)")
+            return None
         mistake["id"] = self.store.write(
             "INSERT INTO mistakes (at, conversation_id, turn_id, signs, wanted, happened, cause, cause_key, not_code) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -229,11 +282,15 @@ class Repair:
         found = self.store.rows("SELECT * FROM mistakes WHERE told IS NULL AND verdict IS NULL ORDER BY id")
         if not found:
             return []
-        messages = self.message(found, self.missed_wakes())
+        groups, fixed = self.tidy(found)
+        messages = self.message(groups, self.missed_wakes(), fixed)
         self.store.write(
             f"UPDATE mistakes SET told=? WHERE id IN ({','.join('?' * len(found))})",
             (self._clock(), *(m["id"] for m in found)),
         )
+        if not messages:
+            print(f"(repair: all {len(found)} mistakes were fixed since; no morning report)")
+            return []
         reached: list[str] = []
         try:
             for text, rows in messages:
@@ -244,37 +301,117 @@ class Repair:
         print(f"(repair: told {', '.join(reached) or 'nobody'} of {len(found)} mistakes in the morning report)")
         return reached
 
-    def message(self, found: list[dict], missed: int) -> list[tuple[str, list[list[tuple[str, str]]]]]:
-        """The morning report: a message a cause, newest cause first, each with its own two buttons (so they need no
-        numbers); the first opens with how many, the last ends with the missed "hey TARS"."""
-        groups: dict[str, list[dict]] = {}
-        for m in sorted(found, key=lambda m: m["id"], reverse=True):
-            groups.setdefault(m["cause_key"], []).append(m)
-        shown = list(groups.values())[:MOST_LINES]
-        things = "thing" if len(found) == 1 else "things"
+    def tidy(self, found: list[dict]) -> tuple[list[list[dict]], list[tuple[list[dict], dict]]]:
+        """The morning report's mistakes as groups of one cause each (newest first, newest first within), and those a
+        change merged since has fixed, with that change. The model's look, once; by cause_key alone without it. A
+        group is kept under one cause_key, so a tap marks it all; a fixed one gets verdict FIXED."""
+        by_id = {m["id"]: m for m in found}
+        grouped: list[list[int]] = []
+        fixed_by: dict[int, dict] = {}  # a group's index to its change
+        changes = []
+        if self._tidy:
+            try:
+                changes = self._changes(min(self._happened_at(m) for m in found)) if self._changes else []
+            except Exception as e:  # noqa: BLE001 - tidied without them
+                print(f"(repair: couldn't read what was merged: {e!r})")
+            try:
+                with usage.turn(None, usage.BACKGROUND):
+                    answer = json.loads(self._tidy(TIDY_INSTRUCTIONS, self._tidy_text(found, changes)))
+                commits = {c["commit"]: c for c in changes}
+                seen: set[int] = set()
+                for group in answer["groups"]:
+                    ids = [i for i in group["ids"] if i in by_id and i not in seen]
+                    if not ids:
+                        continue
+                    seen.update(ids)
+                    grouped.append(ids)
+                    change = commits.get(str(group.get("fixed_by") or "").strip())
+                    if change and change["at"] > max(self._happened_at(by_id[i]) for i in ids):
+                        fixed_by[len(grouped) - 1] = change
+                grouped += [[i] for i in by_id if i not in seen]
+            except Exception as e:  # noqa: BLE001 - grouped by key instead
+                print(f"(repair: couldn't tidy the morning report: {e!r})")
+                grouped, fixed_by = [], {}
+        if not grouped:
+            keys: dict[str, list[int]] = {}
+            for m in found:
+                keys.setdefault(m["cause_key"], []).append(m["id"])
+            grouped = list(keys.values())
+        groups, fixed = [], []
+        for n, ids in enumerate(grouped):
+            group = sorted((by_id[i] for i in ids), key=lambda m: m["id"], reverse=True)
+            key, ids = group[0]["cause_key"], [m["id"] for m in group]
+            marks = ",".join("?" * len(ids))
+            if any(m["cause_key"] != key for m in group):
+                self.store.write(f"UPDATE mistakes SET cause_key=? WHERE id IN ({marks})", (key, *ids))
+            if change := fixed_by.get(n):
+                self.store.write(
+                    f"UPDATE mistakes SET verdict=?, verdict_by=?, verdict_at=? WHERE id IN ({marks})",
+                    (FIXED, change["commit"], self._clock(), *ids),
+                )
+                fixed.append((group, change))
+            else:
+                groups.append(group)
+        groups.sort(key=lambda g: g[0]["id"], reverse=True)
+        return groups, fixed
+
+    def message(
+        self, groups: list[list[dict]], missed: int, fixed: list[tuple[list[dict], dict]] = ()
+    ) -> list[tuple[str, list[list[tuple[str, str]]]]]:
+        """The morning report: a message a cause the code could fix, each with its own two buttons (so they need no
+        numbers); the first opens with how many. What isn't the code's to fix and what was fixed since are a line
+        each, after them, with the missed "hey TARS": no buttons, nothing to decide. [] when there's nothing to say."""
+        code = [g for g in groups if not all(m["not_code"] for m in g)]
+        outside = [g for g in groups if all(m["not_code"] for m in g)]
+        shown = code[:MOST_LINES]
         messages = []
         for group in shown:
             first = group[0]
-            times = f" ({len(group)} times)" if len(group) > 1 else ""
-            when = datetime.fromtimestamp(self._happened_at(first)).astimezone().strftime("%a %H:%M")
-            lines = [f"{first['happened']}{times}\nWanted: {first['wanted'] or 'not clear'}"]
+            lines = [f"{first['happened']}{_times(group)}\nWanted: {first['wanted'] or 'not clear'}"]
             lines.append(f"Likely cause: {first['cause'] or 'not clear'}")
-            lines.append(f"Conversation {first['conversation_id']}, {when}")
-            if first["not_code"]:
-                lines.append("Not the code's to fix.")
+            lines.append(f"Conversation {first['conversation_id']}, {self._when(first)}")
             number = first["id"]
             rows = [[("Worth fixing", f"{TAP}{FIX}:{number}"), ("Not a problem", f"{TAP}{FINE}:{number}")]]
             messages.append(("\n".join(lines), rows))
-        head = f"{len(found)} {things} went wrong since I last told you:\n\n"
-        messages[0] = (head + messages[0][0], messages[0][1])
         tail = []
-        if len(groups) > MOST_LINES:
-            tail.append(f"And {len(groups) - MOST_LINES} more causes: see the conversations in the web UI.")
+        if len(code) > MOST_LINES:
+            tail.append(f"And {len(code) - MOST_LINES} more: see the conversations in the web UI.")
+        if outside:
+            tail.append("Not the code's to fix:")
+            tail += [f"- {g[0]['happened']}{_times(g)}, {self._when(g[0])}" for g in outside]
+        if fixed:
+            tail.append("Already fixed since:")
+            tail += [f"- {g[0]['happened']}{_times(g)}: {c['text'].splitlines()[0]}" for g, c in fixed]
+        if not messages and not outside:
+            return []
         if missed:
             tail.append(f'Probably missed {missed} "hey TARS" (said again within seconds); they\'re learned from.')
+        if code:
+            things = "thing" if len(code) == 1 else "things"
+            messages[0] = (
+                f"{len(code)} {things} to look at since I last told you:\n\n" + messages[0][0],
+                messages[0][1],
+            )
+        else:
+            messages.append(("Nothing for the code since I last told you.", []))
         if tail:
             messages[-1] = (messages[-1][0] + "\n\n" + "\n".join(tail), messages[-1][1])
         return messages
+
+    def _when(self, mistake: dict) -> str:
+        return datetime.fromtimestamp(self._happened_at(mistake)).astimezone().strftime("%a %H:%M")
+
+    def _tidy_text(self, found: list[dict], changes: list[dict]) -> str:
+        said = [
+            f"[mistake {m['id']}, {self._when(m)}] {m['happened']} Cause: {m['cause'] or 'not clear'}"
+            + (" (not the code's to fix)" if m["not_code"] else "")
+            for m in found
+        ]
+        merged = [
+            f"[{c['commit']}, {datetime.fromtimestamp(c['at']).astimezone().strftime('%a %H:%M')}] {c['text']}"
+            for c in changes
+        ]
+        return "The mistakes:\n" + "\n".join(said) + "\n\nMerged since:\n" + ("\n".join(merged) or "nothing")
 
     def _happened_at(self, mistake: dict) -> float:
         """When it went wrong: the turn it went wrong at, else the conversation's start; not when it was noticed."""
@@ -330,6 +467,11 @@ class Repair:
         fine = self.store.rows(
             "SELECT happened, cause FROM mistakes WHERE verdict=? ORDER BY id DESC LIMIT ?", (FINE, MOST_FINE)
         )
+        open_ = self.store.rows(
+            "SELECT cause_key, MAX(cause) AS cause FROM mistakes WHERE (verdict IS NULL OR verdict=?) AND at > ? "
+            "GROUP BY cause_key ORDER BY MAX(id) DESC LIMIT ?",
+            (FIX, self._clock() - OPEN_DAYS * 86400, MOST_OPEN),
+        )
         return (
             f"The conversation, {where}:\n"
             + "\n".join(said)
@@ -339,6 +481,8 @@ class Repair:
             + ("\n".join(lines) or "nothing")
             + "\n\nSaid not to be a problem before:\n"
             + ("\n".join(f"- {r['happened']} ({r['cause']})" for r in fine) or "nothing yet")
+            + "\n\nCauses already found lately:\n"
+            + ("\n".join(f"- {r['cause_key']}: {r['cause']}" for r in open_) or "none")
         )
 
     def _done(self, conversation_id: int, last: int) -> None:
@@ -399,6 +543,10 @@ def _total(turn: dict) -> float | None:
     return float(total) if isinstance(total, int | float) else None
 
 
+def _times(group: list[dict]) -> str:
+    return f" ({len(group)} times)" if len(group) > 1 else ""
+
+
 def _key(value) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")[:60]
 
@@ -457,5 +605,30 @@ def journal(units: list[str], run=None) -> Callable[[float, float], list[str]]:
             capture_output=True, text=True, timeout=20, check=False,
         )  # fmt: skip
         return [prefix.sub(r"\1 ", raw) for raw in (done.stdout or "").splitlines() if prefix.match(raw)]
+
+    return read
+
+
+def git_changes(root, run=None) -> Callable[[float], list[dict]]:
+    """The commits merged into the code at `root` since a time, newest first: commit, at (seconds), text (the subject,
+    then the start of the body); [] where there's no git."""
+    run = run or subprocess.run
+
+    def read(since: float) -> list[dict]:
+        if not shutil.which("git"):
+            return []
+        done = run(
+            ["git", "-C", str(root), "log", f"--since=@{int(since)}", f"-{MOST_CHANGES}",
+             "--format=%h%x1f%ct%x1f%B%x1e"],
+            capture_output=True, text=True, timeout=20, check=False,
+        )  # fmt: skip
+        found = []
+        for record in (done.stdout or "").split("\x1e"):
+            parts = record.strip().split("\x1f")
+            if len(parts) == 3 and parts[1].isdigit():
+                subject, _, body = parts[2].strip().partition("\n")
+                text = f"{subject.strip()}\n{' '.join(body.split())}".strip()
+                found.append({"commit": parts[0], "at": float(parts[1]), "text": text[:CHANGE_CHARS]})
+        return found
 
     return read
