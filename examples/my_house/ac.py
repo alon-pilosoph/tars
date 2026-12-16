@@ -7,7 +7,9 @@ on, and a press without it changes the settings and leaves the power alone. IR g
 which it is: it keeps track of what it sent (voice_data/ac/state.json), and is told when that's wrong ("the AC is on").
 Asked to turn it on or off when TARS thinks it already is, it sends the toggle anyway: whoever asks can see the AC,
 and TARS can't. Not within RESEND_S of sending that same toggle itself, though: that's the same ask twice (said
-again, or retried), and a second toggle would switch the AC straight back.
+again, or retried), and a second toggle would switch the AC straight back. "Turn on the AC on heat" is a turn-on
+even when the model calls it a set (the words heard say so): a set leaves the power alone, so with TARS wrong about
+the AC being on, it would stay off while TARS said it was done.
 
 With a sensor that sees the AC's own light ([[home.devices]] state), it reads that instead, toggles only when it has
 to, and checks the light changed. A toggle the AC missed is sent again, once: only when the sensor has reported again
@@ -16,6 +18,7 @@ slow sensor's from before the AC answered, and a second toggle on it would turn 
 toggle, only a change since it counts."""
 
 import json
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -29,6 +32,12 @@ from voice_assistant.home import OFF, ON, SET, STATUS, Check, Device, HomeError
 
 # Someone saying the AC is really on or off ("someone turned it on from the wall"): noted, nothing sent.
 IS_ON, IS_OFF = "is_on", "is_off"
+# The words heard ask for the AC to come on ("turn on the AC", "switch it on", "turn the AC on on heat"): a set for
+# them is taken as on.
+TURN_ON = re.compile(
+    r"\b(?:turn|switch|put)\s+(?:on\b|(?:the\s+)?(?:ac|a\.c\.?|air\s*con\w*|air\s+conditioner|it)\s+on\b)",
+    re.IGNORECASE,
+)
 
 MODES = ("cool", "heat", "fan", "dry", "auto")
 FANS = ("low", "medium", "high", "auto")
@@ -46,7 +55,8 @@ MAX_PULSE_US = 65535  # a Tuya code is 16-bit microseconds
 AC_RULES = (
     "The AC can't tell TARS whether it's on: TARS keeps track of what it sent. When the tool says what it sent rather "
     "than what the AC did, say it's sent, not that it's on. on and off switch its power: call them when asked to "
-    "turn it on or off, even if TARS thinks it already is; to change the settings of an AC that's on, use set. When "
+    "turn it on or off, even if TARS thinks it already is. on takes the same mode, temperature and fan as set, so "
+    '"turn on the AC on heat" is on with mode heat, never set; set is only for changing an AC that\'s on. When '
     'someone says the AC is really on or off ("it didn\'t turn on", "someone turned it on from the wall"), tell the '
     "tool with is_on or is_off, which sends nothing, then do what they asked."
 )
@@ -285,6 +295,8 @@ class AC(Device):
                 state.on, state.how, state.at = action == IS_ON, "told", self._clock()
                 state.save(self._path)
                 return f"noted: the AC is {'on' if state.on else 'off'}; nothing was sent"
+            if action == SET and request is not None and TURN_ON.search(request.heard or ""):
+                action = ON
             settings, problem = self._settings(state, args)
             if problem:
                 return f"error: {problem}"
