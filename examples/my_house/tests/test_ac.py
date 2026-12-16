@@ -30,7 +30,7 @@ from examples.my_house.ac_onboard import (
     published,
     run_fit,
 )
-from voice_assistant.home import HomeError
+from voice_assistant.home import HomeError, Request
 
 ELECTRA_MODES = {"cool": 1, "heat": 2, "auto": 3, "dry": 4, "fan": 5}
 ELECTRA_FANS = {"low": 0, "medium": 1, "high": 2, "auto": 3}
@@ -308,6 +308,32 @@ def test_the_same_ask_again_soon_after_doesnt_toggle_it_back(tmp_path):
     unit.call("is_off", NOTHING)
     assert unit.call("off", NOTHING).startswith("sent: turn off")  # told, not sent: a correction, then the ask
     assert [toggle for toggle, _ in sent.codes] == [True, True, False, True, True]
+
+
+TURN_ON_WORDS = ["Turn on the AC on heat.", "Turn the AC on on heat.", "Turn ac on heat", "switch it on"]
+
+
+@pytest.mark.parametrize("heard", TURN_ON_WORDS)
+def test_a_set_for_turn_on_words_turns_it_on_even_when_tars_thinks_its_on(tmp_path, heard):
+    # Someone turned it off with the remote; TARS still has it as on, and the model asked for a set, not an on.
+    unit, sent, path = ac(tmp_path)
+    unit.call("is_on", NOTHING)
+    said = unit.call("set", {**NOTHING, "mode": "heat"}, Request(heard=heard))
+    assert said.startswith("sent: turn on, set to heat") and sent.codes[-1][0] is True and State.load(path).on
+
+
+def test_a_set_for_turn_on_words_while_off_turns_it_on(tmp_path):
+    unit, sent, _ = ac(tmp_path)
+    said = unit.call("set", {**NOTHING, "mode": "heat"}, Request(heard="turn on the air conditioner on heat"))
+    assert said.startswith("sent: turn on, set to heat") and sent.codes[-1][0] is True
+
+
+@pytest.mark.parametrize("heard", ["turn the AC to heat", "turn the temperature down on the AC", "set it on heat", ""])
+def test_a_set_for_other_words_leaves_the_power_alone(tmp_path, heard):
+    unit, sent, _ = ac(tmp_path)
+    unit.call("is_on", NOTHING)
+    said = unit.call("set", {**NOTHING, "mode": "heat"}, Request(heard=heard))
+    assert said.startswith("sent: heat") and sent.codes[-1][0] is False
 
 
 def test_set_while_off_says_so_and_sends_nothing(tmp_path):

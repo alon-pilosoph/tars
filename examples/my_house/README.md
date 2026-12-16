@@ -83,7 +83,9 @@ the toggle:
 - **on**, **off**: the toggle, even when TARS thinks the AC is already that way: whoever asks can see it, and TARS
   can't. Not within a minute of TARS sending that same toggle itself, though: that's the same ask twice (said again,
   or retried), and a second toggle would switch the AC straight back. An **on** then sends only its settings.
-- **set** (a temperature, a mode, a fan speed): only the settings, never the power.
+- **set** (a temperature, a mode, a fan speed): only the settings, never the power. Unless the words heard ask for it
+  to come on ("turn on the AC on heat"): then it's an **on** with those settings, whatever the model called it, so an
+  AC someone turned off with the remote doesn't stay off while TARS says it's done.
 - **is_on**, **is_off**: someone says "the AC is on", and TARS corrects what it thinks, sending nothing.
 
 IR goes one way: TARS knows what it sent, not what the AC did. It keeps what it believes in `voice_data/ac/state.json`,
