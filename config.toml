@@ -591,6 +591,9 @@ secure_port = 8767
 # what's for someone not heard lately in another room ("": this machine's room, or the room paired first).
 room = "home"
 main_room = ""
+# A paired body gone this many minutes, or not back this long after TARS starts, is told to the maintainers
+# ([household]) in their chats, and again when it's back. 0 = never.
+gone_tell_minutes = 10
 
 [updates]
 # TARS updates itself, from a timer every ten minutes (docs/deployment.md#updates): what's merged into `branch` is

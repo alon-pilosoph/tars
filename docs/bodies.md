@@ -40,7 +40,7 @@ uv run voice-assistant --body ws://homepi.local:8766
 It uses its own `[audio]` devices and `[wake]` word, with the same double-check as the Pi, so it says `wake:
 verified` and nothing leaves the room before its name is confirmed there. It needs no model keys and no database.
 It makes the connection again when it drops (waiting 1, 2, 4... up to 30 s between tries), and when someone calls
-TARS while the brain can't be reached, it says one line it has with it: "I can't reach my brain right now. Give me
+TARS while the brain can't be reached (its own double-check has confirmed the name), it says one line it has with it: "I can't reach my brain right now. Give me
 a minute, then try again." `deploy/voice-assistant-body.service` runs it at boot, sandboxed like the voice
 assistant but tighter. Its protocol handling is [`bodyclient.py`](../src/voice_assistant/bodyclient.py)'s
 `BodyProtocol`, a small state machine with no devices in it: the ESP32 and the web page are held to the same
@@ -94,6 +94,18 @@ each one's room, and whether it's connected (the voice process writes `bodies.js
 and go); `--check` says the same. A wake heard by a body that runs only the wake word is kept in the wake log with its
 room and audio, as the Pi's are, under the body's own wake model (`atom:<version>`), so Review shows it;
 the Pi's buttons and the control socket act on its own room only.
+
+### When a body goes
+
+A body makes the connection again by itself. Until it does, the brain can't hear in its room. A paired body gone
+for `[bodies] gone_tell_minutes` (10 by default; 0 = never), or not back that long after TARS starts, is told to the
+maintainers ([household]) in their Telegram chats: "I can't hear the Bedroom: its speaker has been off the network
+for 10 minutes...". Its coming back is told too, only after that. A body that's unpaired meanwhile is forgotten.
+
+The body itself, meanwhile, answers the button with its "can't reach my brain" line. Its wake word alone it lets
+pass in silence when it can't confirm it on the brain (`wake: model`, like the Atom): such a model fires on plenty
+that isn't its name, and the brain's double-check is what turns those away. A body that confirms its name itself
+(`wake: verified`) still says the line when it's called.
 
 ## The web page
 
