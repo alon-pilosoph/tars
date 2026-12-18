@@ -60,25 +60,28 @@ automatically when either starts. Code: `store.py` (the database and files), `ev
 ## Labels, mostly automatic
 
 Each wake needs one answer for training: was it really "hey TARS"? Most answer themselves, from what happened next.
-The rules run when reading, so they can change without touching stored data:
+Each also gets one **status**, which Review, the Models page, training and pruning all go by (`events.status`), so
+their numbers always agree. The rules run when reading, so they can change without touching stored data:
 
-| What happened | Automatic label |
-|---|---|
-| a request followed | real |
-| "Did you call me?" and they answered | real |
-| a near-miss, followed within 10 s by a real wake | real (a missed "hey TARS", said again louder) |
-| the check heard something else | not real |
-| the check heard nothing like the name, not even a "hey" | not real, and out of Review |
-| the reply wasn't meant for TARS | not real |
-| "Did you call me?" and nobody answered | not real |
-| it woke and nobody spoke; a lone near-miss | no guess |
+| What happened | TARS's guess | Status |
+|---|---|---|
+| a request followed, and the check heard the name | real | learned from |
+| "Did you call me?" and they answered | real | learned from |
+| the reply wasn't meant for TARS | not real | learned from |
+| "Did you call me?" and nobody answered | not real | learned from |
+| the check turned it down, though it heard the name ("hey tars", "guitars", "stars") | not real | **waits in Review** |
+| the check turned it down on other words ("hey cars", "nothing clear") | not real | settled |
+| a request followed, but the check didn't hear the name (answered by its learned layer, the sure rule or a second chance) | none: often a TV, whose next words count as a request | settled |
+| a near-miss followed within 10 s by a real wake | real (a missed "hey TARS"?) | settled |
+| it woke and nobody spoke; a lone near-miss | none | settled |
 
-A person's answer always wins over the automatic one. The web UI's **Review** tab shows only the wakes no
-conversation explained, so reviewing is a few taps a day. A wake the check turned down having heard nothing like the
-name ("nothing clear", "there", "jarvis", and no "hey") isn't shown either: of the first 248 such wakes answered in
-one household, none was "hey TARS", and the one real wake the check turned down there had been heard as "guitars".
-Its **Listen** button plays what's left one clip after another under TARS's guess: a clip left to play to its end
-takes the guess, a tap gives the other answer, and Back takes the last answer back. A wake that led to a conversation can still be marked
+A person's answer always wins, and makes any wake learned from. Only one kind waits for a person: a wake the check
+turned down although it heard the name, the one place the check may be wrong in a way only a listener can tell, a
+handful a day. Of the first 362 such turned-down wakes one household answered, one was really "hey TARS", and it had
+been heard as "guitars". Everything else settles itself: nothing learns from it, and its audio goes after
+`keep_audio_days`. The web UI's **Review** tab shows the waiting ones, and its **Listen** button plays them one clip
+after another under TARS's guess: a clip left to play to its end takes the guess, a tap gives the other answer, and
+Back takes the last answer back. A wake that led to a conversation can still be marked
 "Not meant for TARS" from the conversation's menu (a TV line TARS answered, for example).
 
 ## Voices
@@ -135,14 +138,14 @@ through that weren't for TARS) and is no worse on anything else
 anything. Its Models page shows the pair in use and how it tested, how much new labeled data is waiting, and the
 version history, where "Use this" switches back.
 
-**What training learns from** (`events.learning_label`): every labeled wake and near-miss, with a person's label
-winning over the automatic one. Near-misses marked real are the most valuable: they're the "hey TARS" the wake model
-missed. Two automatic labels are left out. "The double-check heard something else" is only the check's own opinion:
+**What training learns from** (`events.learning_label`): every wake whose status is "learned from", with a person's
+label winning over the automatic one. Near-misses marked real are the most valuable: they're the "hey TARS" the wake
+model missed. What settles itself is left out. "The check heard something else" is only the check's own opinion:
 when it wrongly turns down a soft "t" and nobody reviews it, learning from that would teach both stages to ignore
-that voice harder. And a near-miss guessed a missed "hey TARS" is guessed only from when it came (a real wake within
-10 s), so any sound in those seconds would be taught as one. Both wait in Review, and a person's answer makes them
-count. A wake turned down on nothing like the name leaves Review but still teaches nothing on its own: its audio is
-pruned like any unanswered wake's, as a TV makes dozens a day.
+that voice harder. A near-miss is a missed "hey TARS" only by when it came, so any sound in those seconds would be
+taught as one. And a request after a wake the check didn't hear the name in is too often the TV: in one household's
+first seven weeks, 48 of 249 automatic "real" wakes were such, and a closer listen heard other words in 41 of them.
+Trained on with them, a retrained wake model let more lookalikes and TV through.
 
 **Versions** (`versions.py`). A trained pair (the wake model, the check's learned layer, and the threshold and check
 window they were tuned for, with the test results it was chosen on) is installed with `voice-assistant

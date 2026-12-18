@@ -83,7 +83,8 @@ def test_training_learns_from_people_and_from_what_happened_but_not_from_the_che
 
 def test_what_is_waiting_to_be_learned_from(log):
     log.set_label(log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=100), REAL)  # answered in Review
-    log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=101)  # the check's own verdict: waits for Review
+    log.add_wake(AUDIO, 0.9, IGNORE, "guitars", 0.1, ts=101)  # the check's own verdict, the name in it: Review
+    log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=101.2)  # turned down on other words: settles itself
     log.set_label(log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=102), NOT_REAL)
     log.set_label(log.add_near_miss(AUDIO, 0.4, ts=103), REAL)
     assert log.learning() == {"real": 1, "not_real": 1, "missed": 1, "to_review": 1}
@@ -103,7 +104,7 @@ def test_a_near_miss_is_a_miss_only_if_an_answered_wake_follows_within_the_windo
 
 def test_review_gets_the_newest_waiting_and_answered_events(log, monkeypatch):
     monkeypatch.setattr(events, "REVIEW_SHOWN", 2)
-    _, waiting, newest_waiting = (log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=t) for t in (1, 2, 3))
+    _, waiting, newest_waiting = (log.add_wake(AUDIO, 0.9, IGNORE, "guitars", 0.1, ts=t) for t in (1, 2, 3))
     old, new = (log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=t) for t in (4, 5))
     log.set_label(old, REAL)
     log.set_label(new, NOT_REAL)
@@ -116,18 +117,18 @@ def test_review_gets_the_newest_waiting_and_answered_events(log, monkeypatch):
 def test_wakes_that_settle_themselves_never_take_a_waiting_ones_place(log, monkeypatch):
     monkeypatch.setattr(events, "REVIEW_SHOWN", 2)
     monkeypatch.setattr(events, "REVIEW_CHUNK", 3)
-    older = [log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=t) for t in (1, 2, 3)]
-    for t in range(10, 20):  # the TV, turned down on nothing like the name
-        log.add_wake(AUDIO, 0.9, IGNORE, "nothing clear", 0.1, ts=t)
+    older = [log.add_wake(AUDIO, 0.9, IGNORE, "hey tars", 0.1, ts=t) for t in (1, 2, 3)]
+    for t in range(10, 20):  # the TV, turned down on other words
+        log.add_wake(AUDIO, 0.9, IGNORE, "nothing clear" if t % 2 else "hey cars", 0.1, ts=t)
     assert [e["id"] for e in log.for_review()] == [older[2], older[1]]
 
 
 def test_review_leaves_out_wakes_a_request_settled_and_ones_without_audio(log):
     settled = log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=1)
     log.set_follow(settled, ASKED)
-    log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=2)  # turned away and unreviewed: its audio is pruned
+    log.add_wake(AUDIO, 0.9, IGNORE, "guitars", 0.1, ts=2)  # turned away and unreviewed: its audio is pruned
     log.prune_audio(keep_days=0, now=1e9)
-    waiting = log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=3)
+    waiting = log.add_wake(AUDIO, 0.9, IGNORE, "guitars", 0.1, ts=3)
     assert [e["id"] for e in log.for_review()] == [waiting]
 
 
@@ -138,40 +139,22 @@ def clip(ms: float) -> np.ndarray:
     return pcm
 
 
-def test_review_skips_a_near_miss_with_nothing_to_hear_and_keeps_it_in_the_log(log):
-    click = log.add_near_miss(clip(60), 0.18, ts=100)
-    said = log.add_near_miss(clip(500), 0.18, ts=110)
-    log.add_wake(clip(600), 0.9, ANSWER, "hey tars", 0.95, ts=112)
-    shown = [e["id"] for e in log.for_review()]
-    assert said in shown and click not in shown
-    assert click in [e["id"] for e in log.events()]
+def test_near_misses_never_wait_in_review_but_stay_in_the_log(log):
+    log.add_near_miss(AUDIO, 0.2, ts=10)  # any sound that came near
+    missed = log.add_near_miss(clip(500), 0.25, ts=100)  # perhaps "hey TARS", missed, then said again
+    log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.95, ts=100 + events.MISSED_WINDOW_S - 1)
+    assert not [e for e in log.for_review() if e["kind"] == events.NEAR_MISS]
+    rows = {e["id"]: e for e in log.events()}
+    # Still TARS's guess, shown with the wake, but a miss only by when it came: nothing learns from it unanswered.
+    assert rows[missed]["auto_label"] == REAL and rows[missed]["status"] == events.SETTLED
+    assert learning_label(rows[missed]) is None
+    assert len([e for e in log.events() if e["kind"] == events.NEAR_MISS]) == 2
 
 
 def test_a_blank_near_miss_someone_answered_stays_in_review(log):
     click = log.add_near_miss(clip(60), 0.18, ts=100)
     log.set_label(click, NOT_REAL)
     assert click in [e["id"] for e in log.for_review()]
-
-
-def test_a_near_miss_whose_audio_is_gone_is_left_to_review(log):
-    gone = log.add_near_miss(clip(600), 0.18, ts=100)
-    log.add_wake(clip(600), 0.9, ANSWER, "hey tars", 0.95, ts=102)
-    (log.folder / log.get(gone)["audio"]).unlink()
-    assert gone in [e["id"] for e in log.for_review()]
-
-
-def test_review_has_only_the_near_misses_a_real_wake_followed_soon_after(log):
-    log.add_near_miss(AUDIO, 0.2, ts=10)  # any sound that came near: kept, but not reviewed
-    missed = log.add_near_miss(clip(500), 0.25, ts=100)  # "hey TARS", missed, then said again
-    log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.95, ts=100 + events.MISSED_WINDOW_S - 1)
-    log.add_near_miss(AUDIO, 0.2, ts=200)  # a turned-away wake after it doesn't make it a miss
-    log.add_wake(AUDIO, 0.4, IGNORE, "nothing clear", 0.1, ts=202)
-    late = log.add_near_miss(AUDIO, 0.2, ts=300)
-    log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.95, ts=300 + events.MISSED_WINDOW_S + 1)
-    near = [e for e in log.for_review() if e["kind"] == events.NEAR_MISS]
-    assert [e["id"] for e in near] == [missed] and near[0]["auto_label"] == REAL
-    assert late not in [e["id"] for e in log.for_review()]
-    assert len([e for e in log.events() if e["kind"] == events.NEAR_MISS]) == 4  # all still in the log
 
 
 def test_requests_keep_audio_transcript_and_voice(log):
@@ -498,25 +481,43 @@ def test_with_recording_on_the_same_turn_keeps_its_audio(tmp_path):
     assert kept.turn(turn)["audio"] and len(audio_files(kept.events.folder)) == 1
 
 
-def test_a_wake_turned_down_on_nothing_like_the_name_settles_itself_out_of_review(log):
-    # On the household's first 271 answered wakes like these, none was "hey TARS"; the one real one the check turned
-    # down was heard as "guitars", which stays.
-    far = [
+def test_only_a_wake_turned_down_with_the_name_in_it_waits_in_review(log):
+    # Of a household's 362 answered wakes the check turned down, the one that was real had been heard as "guitars".
+    other = [
         log.add_wake(AUDIO, 0.4, IGNORE, heard, 0.0, ts=t)
-        for t, heard in enumerate(["nothing clear", "[unk]", "there"])
+        for t, heard in enumerate(["nothing clear", "[unk]", "there", "[unk] hey", "hey there", "tara", "lars"])
     ]
-    close = [
+    named = [
         log.add_wake(AUDIO, 0.4, IGNORE, heard, 0.0, ts=10 + t)
-        for t, heard in enumerate(["guitars", "[unk] hey", "hey there", "tara", "lars"])
+        for t, heard in enumerate(["guitars", "hey tars", "[unk] darts", "stars"])
     ]
     answered = log.add_wake(AUDIO, 0.4, IGNORE, "[unk]", 0.0, ts=20)
     log.set_label(answered, REAL)  # someone said otherwise: it stays, among the answered
     shown = {e["id"] for e in log.for_review()}
-    assert not shown & set(far) and set(close) <= shown and answered in shown
+    assert not shown & set(other) and set(named) <= shown and answered in shown
     rows = {e["id"]: e for e in log.events()}
-    assert all(rows[i]["auto_label"] == NOT_REAL for i in far)
-    assert rows[far[0]]["auto_reason"] == "the double-check heard nothing like hey TARS"
-    assert all(learning_label(rows[i]) is None for i in far)  # still only the check's verdict: not taught
+    assert all(rows[i]["auto_label"] == NOT_REAL and rows[i]["status"] == events.SETTLED for i in other)
+    assert rows[other[0]]["auto_reason"] == "the double-check heard nothing like hey TARS"
+    assert all(rows[i]["status"] == events.REVIEW for i in named)
+    assert all(learning_label(rows[i]) is None for i in other + named)  # only the check's verdict: not taught
+    assert rows[answered]["status"] == events.TRAIN and learning_label(rows[answered]) == REAL
+
+
+def test_a_request_counts_as_a_real_wake_only_if_the_check_heard_the_name(log):
+    heard = log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=1)
+    log.set_follow(heard, ASKED)
+    tv = log.add_wake(AUDIO, 0.9, ANSWER, "hey bars", 0.6, ts=2)  # answered all the same: the sure rule, say
+    log.set_follow(tv, ASKED)  # and the TV's next words counted as a request
+    asked = log.add_wake(AUDIO, 0.7, ASK, "hey bars", 0.1, ts=3)
+    log.set_follow(asked, ASKED)  # someone answered "Did you call me?": real whatever the check heard
+    rows = {e["id"]: e for e in log.events()}
+    assert (rows[heard]["status"], learning_label(rows[heard])) == (events.TRAIN, REAL)
+    assert (rows[tv]["status"], learning_label(rows[tv]), rows[tv]["auto_label"]) == (events.SETTLED, None, None)
+    assert "maybe the TV" in rows[tv]["auto_reason"]
+    assert (rows[asked]["status"], learning_label(rows[asked])) == (events.TRAIN, REAL)
+    assert tv not in {e["id"] for e in log.for_review()}
+    log.set_label(tv, REAL)  # a person said it was them after all
+    assert learning_label(log._labeled([log.get(tv)])[0]) == REAL
 
 
 def test_a_numpy_score_is_kept_as_a_number(log):

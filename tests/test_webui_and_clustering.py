@@ -11,7 +11,7 @@ from voice_assistant import webui
 from voice_assistant.clustering import MIN_REQUESTS_TO_ENROLL, _unit, enroll_named, recluster
 from voice_assistant.events import NOT_PERSON, PERSON, REAL, UNKNOWN
 from voice_assistant.reminders import NewReminder, Reminders
-from voice_assistant.verify import ANSWER
+from voice_assistant.verify import ANSWER, IGNORE
 from voice_assistant.webui import allowed_host, create_app
 
 from .conftest import AUDIO
@@ -35,14 +35,14 @@ def test_a_score_kept_as_bytes_reads_back_as_its_number(log, client):
     """A wake logged before scores were made floats has its NumPy float32's bytes in the database."""
     import struct
 
-    event = log.add_wake(AUDIO, 0.5, "ignore", "hey tara", None)
+    event = log.add_wake(AUDIO, 0.5, "ignore", "hey tars", None)  # turned down with the name in it: in Review
     log.store.write("UPDATE events SET wake_score=? WHERE id=?", (struct.pack("<f", 0.618), event))
     (row,) = client.get("/api/events").json()
     assert row["wake_score"] == pytest.approx(0.618)
 
 
 def test_api_lists_labels_retags_and_deletes(log, client):
-    event = log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9)
+    event = log.add_wake(AUDIO, 0.9, IGNORE, "hey tars", 0.3)  # waits in Review
     (row,) = client.get("/api/events").json()
     assert row["id"] == event and row["has_wake_audio"] and not row["has_request_audio"]
     assert set(row) == {

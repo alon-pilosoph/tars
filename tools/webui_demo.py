@@ -129,6 +129,10 @@ def build(folder: Path) -> None:
     request(
         wake(clip("alon", "lookalike", 2), 0.64, ASK, "hey mars", 0.1, 90), clip("alon", "say", 8), "No.", NOT_FOR_US
     )
+    # Turned down with the name in them: the wakes Review asks a person about.
+    wake(clip("alon", "lookalike", 4), 0.61, IGNORE, "guitars", 0.08, 125)
+    wake(tv[1][:48000], 0.62, IGNORE, "[unk] hey tars", 0.21, 115)
+    wake(clip("alon", "wake", 5), 0.6, IGNORE, "hey darts", 0.3, 105)
     wake(clip("alon", "lookalike", 3), 0.58, IGNORE, "hey stars", 0.04, 80)
     wake(tv[0][:48000], 0.55, IGNORE, "[unk] stars", 0.02, 70)
     relabeled = wake(clip("alon", "wake", 9), 0.73, IGNORE, "bars", 0.16, 60)  # it WAS hey TARS: the check got it wrong

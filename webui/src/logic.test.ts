@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { post, writesDone, writesMade } from "./api";
-import { demoAuto } from "./demo";
+import { demoAuto, demoHeardName } from "./demo";
 import { tabIn } from "./params";
 import {
   ago,
@@ -409,6 +409,17 @@ describe("the demo's automatic labels", () => {
       "they answered “Did you call me?”",
     ]);
     expect(demoAuto(wake("answer", "said_nothing"), [])).toEqual([null, "it woke, but nobody spoke"]);
+  });
+
+  it("count a request as a real wake only if the check heard the name", () => {
+    expect(label({ ...wake("answer", "asked"), heard: "hey darts" })).toBe("real");
+    expect(demoAuto({ ...wake("answer", "asked"), heard: "hey bars" }, [])).toEqual([
+      null,
+      "a request followed, but the double-check didn't hear the name: maybe the TV",
+    ]);
+    expect(label({ ...wake("ask", "asked"), heard: "hey bars" })).toBe("real"); // they answered "Did you call me?"
+    expect(["guitars", "[unk] stars", "hey tars"].every(demoHeardName)).toBe(true);
+    expect(["hey bars", "tara", "[unk]", null].some(demoHeardName)).toBe(false);
   });
 
   it("count a near-miss right before a real wake as a missed hey TARS", () => {
