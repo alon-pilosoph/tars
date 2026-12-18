@@ -113,6 +113,15 @@ def test_review_gets_the_newest_waiting_and_answered_events(log, monkeypatch):
     assert len(log.events()) == 6
 
 
+def test_wakes_that_settle_themselves_never_take_a_waiting_ones_place(log, monkeypatch):
+    monkeypatch.setattr(events, "REVIEW_SHOWN", 2)
+    monkeypatch.setattr(events, "REVIEW_CHUNK", 3)
+    older = [log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=t) for t in (1, 2, 3)]
+    for t in range(10, 20):  # the TV, turned down on nothing like the name
+        log.add_wake(AUDIO, 0.9, IGNORE, "nothing clear", 0.1, ts=t)
+    assert [e["id"] for e in log.for_review()] == [older[2], older[1]]
+
+
 def test_review_leaves_out_wakes_a_request_settled_and_ones_without_audio(log):
     settled = log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=1)
     log.set_follow(settled, ASKED)
