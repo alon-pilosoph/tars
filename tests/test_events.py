@@ -90,6 +90,17 @@ def test_what_is_waiting_to_be_learned_from(log):
     assert log.learning(since=101.5) == {"real": 0, "not_real": 1, "missed": 1, "to_review": 0}
 
 
+def test_a_near_miss_is_a_miss_only_if_an_answered_wake_follows_within_the_window():
+    def label(ts, answered):
+        return events.auto_label({"kind": events.NEAR_MISS, "ts": ts}, answered)[0]
+
+    w = events.MISSED_WINDOW_S
+    assert label(10, [5, 10 + w]) == REAL  # the edge of the window counts
+    assert label(10, [5, 10 + w + 0.01]) is None  # just past it doesn't
+    assert label(10, [10]) is None  # one at the same moment isn't after it
+    assert label(10, [1, 2, 3]) is None and label(10, []) is None
+
+
 def test_review_gets_the_newest_waiting_and_answered_events(log, monkeypatch):
     monkeypatch.setattr(events, "REVIEW_SHOWN", 2)
     _, waiting, newest_waiting = (log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=t) for t in (1, 2, 3))

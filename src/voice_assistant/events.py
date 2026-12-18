@@ -5,6 +5,7 @@ Only raw facts are stored (see store.py). The automatic "was this really hey TAR
 win over the automatic ones.
 """
 
+import bisect
 import sqlite3
 import time
 import wave
@@ -357,7 +358,15 @@ class EventLog:
 
     def learning(self, since: float | None = None) -> dict:
         """Counts of what training would learn from (see learning_label), plus wakes still waiting in Review."""
-        rows = [e for e in self.events() if e["audio"] and (since is None or e["ts"] > since)]
+        # Only rows with audio, picked in SQL: near-misses are kept by the thousand a day, and reading every row
+        # made the page wait seconds for these four numbers.
+        rows = self._labeled(
+            self.store.rows(
+                "SELECT id, ts, kind, label, outcome, follow, transcript, heard FROM events "
+                "WHERE audio IS NOT NULL AND ts > ?",
+                (float("-inf") if since is None else since,),
+            )
+        )
         labels = [(e["kind"], learning_label(e)) for e in rows]
         return {
             "real": labels.count((WAKE, REAL)),
@@ -461,10 +470,11 @@ def learning_label(event: dict) -> str | None:
 
 
 def auto_label(event: dict, answered_wake_times: list[float]) -> tuple[str | None, str]:
-    """Whether someone really said the wake phrase, with the reason shown in the UI."""
+    """Whether someone really said the wake phrase, with the reason shown in the UI. `answered_wake_times` is sorted."""
     if event["kind"] == NEAR_MISS:
-        later = [t for t in answered_wake_times if 0 < t - event["ts"] <= MISSED_WINDOW_S]
-        if later:
+        # answered_wake_times is sorted: the first one after this near-miss decides.
+        i = bisect.bisect_right(answered_wake_times, event["ts"])
+        if i < len(answered_wake_times) and answered_wake_times[i] - event["ts"] <= MISSED_WINDOW_S:
             return REAL, "a real wake followed within seconds, so it was probably a missed hey TARS"
         return None, "it never woke up"
     follow, outcome = event["follow"], event["outcome"]
