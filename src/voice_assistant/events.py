@@ -8,25 +8,24 @@ win over the automatic ones.
 import bisect
 import sqlite3
 import time
-import wave
 from collections.abc import Collection
 from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
 
-from .audio import read_wav, sound_ms
 from .store import Store
-from .verify import ANSWER, ASK, IGNORE, sounds_like_name
+from .verify import ANSWER, ASK, IGNORE, PHRASES, sounds_like_name
 
 WAKE, NEAR_MISS = "wake", "near_miss"
 ASKED, SAID_NOTHING, NOT_FOR_US = "asked", "said_nothing", "not_for_us"
 REAL, NOT_REAL = "real", "not_real"
+# What a wake is for (`status`): training learns from it, it waits in Review for a person, or it settles itself.
+TRAIN, REVIEW, SETTLED = "train", "review", "settled"
 PERSON, NOT_PERSON, UNKNOWN = "person", "not_person", "unknown"
 MISSED_WINDOW_S = 10.0  # a near-miss followed this soon by a real wake was probably a missed "hey TARS"
 DAY_S = 24 * 3600
 SETTLED_S = 30.0  # by now a wake that follows a near-miss is in the log
-BLANK_MS = 150.0  # a near-miss with less sound than this has nothing to hear: the shortest real "hey TARS" has 488 ms
 REVIEW_SHOWN = 500  # Review shows this many of the newest wakes waiting for an answer, and as many answered ones
 REVIEW_CHUNK = 1000  # read this many at a time while looking for them
 # The newest requests of each voice stay on the machine whatever a backup does: a person's voiceprint is rebuilt from
@@ -319,24 +318,19 @@ class EventLog:
         )
 
     def for_review(self) -> list[dict]:
-        """Newest first: the events waiting for an answer, and the newest answered ones. A wake a request followed
-        settles itself, and one whose audio is gone can't be listened to, so neither waits. A near-miss waits only
-        when a real wake followed within MISSED_WINDOW_S (probably a missed "hey TARS", said again): the rest are
-        any sound that came near, dozens a day with a lenient model, and stay in the log, out of Review. So does one
-        with nothing to hear, a click before the real wake: there's no answering it. And so does a wake turned down
-        on nothing like the name (`nothing_like`): it settles itself as not for TARS."""
-        # The ones that settle themselves are dropped before counting, so they never take a waiting wake's place:
-        # a TV turns down dozens a day, and the newest REVIEW_SHOWN would otherwise be mostly those.
+        """Newest first: the wakes waiting for a person (`status` REVIEW) and the newest answered ones. Only a wake
+        the double-check turned down although it heard the name waits: the one place the check may be wrong in a way
+        only a person can tell. The rest settle themselves (see `status`)."""
+        # Read a chunk at a time, so the ones that settle themselves never take a waiting wake's place.
         waiting: list[dict] = []
         offset = 0
         while len(waiting) < REVIEW_SHOWN:
             rows = self.store.rows(
-                "SELECT * FROM events e WHERE label IS NULL AND audio IS NOT NULL AND follow IS NOT ? "
-                "AND (kind IS NOT ? OR EXISTS (SELECT 1 FROM events w WHERE w.kind=? AND w.outcome=? "
-                "AND w.ts > e.ts AND w.ts <= e.ts + ?)) ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
-                (ASKED, NEAR_MISS, WAKE, ANSWER, MISSED_WINDOW_S, REVIEW_CHUNK, offset),
+                "SELECT * FROM events WHERE label IS NULL AND audio IS NOT NULL AND kind=? AND outcome=? "
+                "ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+                (WAKE, IGNORE, REVIEW_CHUNK, offset),
             )
-            waiting += [r for r in rows if not self._blank(r) and not nothing_like(r)]
+            waiting += [r for r in rows if heard_name(r.get("heard") or "")]
             if len(rows) < REVIEW_CHUNK:
                 break
             offset += len(rows)
@@ -346,19 +340,11 @@ class EventLog:
         rows = sorted(waiting[:REVIEW_SHOWN] + answered, key=lambda r: r["ts"], reverse=True)
         return self._labeled(rows)
 
-    def _blank(self, event: dict) -> bool:
-        """An unanswered near-miss with next to no sound in it. One whose audio can't be read is left to Review."""
-        if event["kind"] != NEAR_MISS or event["label"] is not None:
-            return False
-        try:
-            return sound_ms(read_wav(self.folder / event["audio"])) < BLANK_MS
-        except OSError, EOFError, wave.Error:
-            return False
-
     def _labeled(self, rows: list[dict]) -> list[dict]:
         answered = self._answered_times(rows)
         for r in rows:
             r["auto_label"], r["auto_reason"] = auto_label(r, answered)
+            r["status"] = status(r)
         return rows
 
     def _answered_times(self, rows: list[dict]) -> list[float]:
@@ -397,7 +383,7 @@ class EventLog:
             "real": labels.count((WAKE, REAL)),
             "not_real": labels.count((WAKE, NOT_REAL)),
             "missed": labels.count((NEAR_MISS, REAL)),
-            "to_review": labels.count((WAKE, None)),
+            "to_review": sum(e["status"] == REVIEW for e in rows),
         }
 
     def cluster(self, cluster_id: int) -> dict | None:
@@ -483,15 +469,40 @@ def nothing_like(event: dict) -> bool:
     return event["kind"] == WAKE and event["outcome"] == IGNORE and not sounds_like_name(event.get("heard") or "")
 
 
+def heard_name(heard: str, phrase: str = "hey tars") -> bool:
+    """Whether the double-check heard the name in a word: one ending in the last word of a phrase it accepts ("tars",
+    "darts", and so "guitars", "stars"). Of a household's 362 answered wakes the check turned down, the one that was
+    real had been heard as "guitars"."""
+    names = tuple(a.split()[-1] for a in PHRASES[phrase]["accept"])
+    return any(w.endswith(names) for w in heard.split())
+
+
+def status(event: dict) -> str:
+    """What a wake is for, the one answer Review, the Models page, training and pruning all go by (needs its
+    auto_label, from `_labeled`):
+    - TRAIN: a person answered it, or what happened next says what it was (a request followed a wake the check
+      heard the name in, nobody answered "Did you call me?", the reply wasn't meant for TARS).
+    - REVIEW: the check turned it down although it heard the name. That's where the check may be wrong in a way
+      only a person can tell, a handful a day.
+    - SETTLED: everything else, learned from by nobody: a wake turned down on other words (the TV, dozens a day), a
+      near-miss (one is a missed "hey TARS" only by when it came), a wake nobody spoke after. Its audio goes after
+      keep_audio_days.
+    Never the check's own verdict: learning from it would teach both stages what the check already thinks,
+    including its mistakes on a soft "t"."""
+    if event["label"]:
+        return TRAIN
+    if event["kind"] == WAKE and event["outcome"] == IGNORE:
+        return REVIEW if heard_name(event.get("heard") or "") else SETTLED
+    if event["kind"] == NEAR_MISS:
+        return SETTLED
+    return TRAIN if event["auto_label"] else SETTLED
+
+
 def learning_label(event: dict) -> str | None:
-    """The label training learns from: a person's, else the automatic one, unless that is only the check's own
-    verdict, or a guessed miss. Learning from the check's verdict would teach both stages what the check already
-    thinks, including its mistakes on a soft "t"; a near-miss is a missed "hey TARS" only by when it came (a real
-    wake soon after), and any sound in those seconds would be taught as one. A person's answer in Review makes
-    either count."""
+    """The label training learns from: a person's, else the automatic one where `status` says it's TRAIN."""
     if event["label"]:
         return event["label"]
-    return None if event["outcome"] == IGNORE or event["kind"] == NEAR_MISS else event["auto_label"]
+    return event["auto_label"] if status(event) == TRAIN else None
 
 
 def auto_label(event: dict, answered_wake_times: list[float]) -> tuple[str | None, str]:
@@ -508,7 +519,13 @@ def auto_label(event: dict, answered_wake_times: list[float]) -> tuple[str | Non
             return NOT_REAL, "the double-check heard nothing like hey TARS"
         return NOT_REAL, "the double-check heard something else"
     if follow == ASKED or (follow is None and event["transcript"]):  # a request but no follow: the reply failed
-        return REAL, "a request followed" if outcome == ANSWER else "they answered “Did you call me?”"
+        if outcome != ANSWER:
+            return REAL, "they answered “Did you call me?”"
+        if heard_name(event.get("heard") or ""):
+            return REAL, "a request followed"
+        # Answered without the check hearing the name (its learned layer, the sure rule, a second chance): often a
+        # TV, whose next words then count as a request.
+        return None, "a request followed, but the double-check didn't hear the name: maybe the TV"
     if follow == NOT_FOR_US:
         return NOT_REAL, "the reply wasn't meant for TARS"
     if follow == SAID_NOTHING:

@@ -348,6 +348,8 @@ const WAKES: WakeRow[] = [
     follow: "not_for_us",
     cluster: 1,
   },
+  { minutesAgo: 120, outcome: "ignore", score: 0.61, heard: "guitars", confidence: 0.08 },
+  { minutesAgo: 110, outcome: "ignore", score: 0.62, heard: "[unk] hey tars", confidence: 0.21 },
   { minutesAgo: 80, outcome: "ignore", score: 0.58, heard: "hey stars", confidence: 0.04 },
   { minutesAgo: 70, outcome: "ignore", score: 0.55, heard: "[unk] stars", confidence: 0.02 },
   { minutesAgo: 60, outcome: "ignore", score: 0.73, heard: "bars", confidence: 0.16, label: "real" },
@@ -877,6 +879,10 @@ function build(): DemoData {
   };
 }
 
+/** Mirrors the server's heard_name (events.py): a word ending in the name the check accepts. */
+export const demoHeardName = (heard: string | null) =>
+  (heard ?? "").split(" ").some(w => w.endsWith("tars") || w.endsWith("darts"));
+
 /** Mirrors the server's auto_label (events.py); logic.test.ts pins the cases tests/test_events.py does. */
 export function demoAuto(e: DemoEvent, answered: number[]): [Label | null, string] {
   if (e.kind === "near_miss") {
@@ -888,7 +894,10 @@ export function demoAuto(e: DemoEvent, answered: number[]): [Label | null, strin
   if (e.outcome === "ignore") return ["not_real", "the double-check heard something else"];
   // A request but no follow: the reply failed.
   if (e.follow === "asked" || (e.follow == null && e.transcript)) {
-    return ["real", e.outcome === "answer" ? "a request followed" : "they answered “Did you call me?”"];
+    if (e.outcome !== "answer") return ["real", "they answered “Did you call me?”"];
+    return demoHeardName(e.heard)
+      ? ["real", "a request followed"]
+      : [null, "a request followed, but the double-check didn't hear the name: maybe the TV"];
   }
   if (e.follow === "not_for_us") return ["not_real", "the reply wasn't meant for TARS"];
   if (e.follow === "said_nothing") {
@@ -1135,8 +1144,8 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
           const [auto_label, auto_reason] = demoAuto(e, answered);
           return { ...e, auto_label, auto_reason };
         })
-        // As events.py's for_review: a near-miss nobody answered waits only when a real wake followed it.
-        .filter(e => e.kind !== "near_miss" || e.label || e.auto_label)
+        // As events.py's for_review: only a wake the check turned down with the name in it waits for a person.
+        .filter(e => e.label || (e.kind === "wake" && e.outcome === "ignore" && demoHeardName(e.heard)))
     );
   }
   if (p === "/api/people" && method === "GET") {
