@@ -249,6 +249,8 @@ class Journal:
             while True:
                 if dropped := self._safe(self.events.prune_audio, keep_days):
                     print(f"(dropped the audio of {dropped} old unlabeled events)")
+                if gone := self._safe(self.events.prune_near_misses, keep_days):
+                    print(f"(deleted {gone} old near-misses with nothing left to hear)")
                 time.sleep(DAY_S)
 
         threading.Thread(target=loop, daemon=True, name="prune-audio").start()

@@ -113,6 +113,15 @@ def test_review_gets_the_newest_waiting_and_answered_events(log, monkeypatch):
     assert len(log.events()) == 6
 
 
+def test_wakes_that_settle_themselves_never_take_a_waiting_ones_place(log, monkeypatch):
+    monkeypatch.setattr(events, "REVIEW_SHOWN", 2)
+    monkeypatch.setattr(events, "REVIEW_CHUNK", 3)
+    older = [log.add_wake(AUDIO, 0.9, IGNORE, "hey cars", 0.1, ts=t) for t in (1, 2, 3)]
+    for t in range(10, 20):  # the TV, turned down on nothing like the name
+        log.add_wake(AUDIO, 0.9, IGNORE, "nothing clear", 0.1, ts=t)
+    assert [e["id"] for e in log.for_review()] == [older[2], older[1]]
+
+
 def test_review_leaves_out_wakes_a_request_settled_and_ones_without_audio(log):
     settled = log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=1)
     log.set_follow(settled, ASKED)
@@ -316,6 +325,25 @@ def test_old_audio_nothing_learns_from_is_dropped_and_the_rest_kept(log):
     assert log.prune_audio(keep_days=60, now=now) == 3
     assert [e for e, p in paths.items() if not p.exists()] == [lonely, silent, turned_away]
     assert log.get(lonely)["audio"] is None and log.get(asked)["audio"] is not None
+
+
+def test_old_near_misses_with_nothing_to_hear_are_deleted(log):
+    now = time.time()
+    old = now - 30 * events.DAY_S
+    lonely = log.add_near_miss(AUDIO, 0.35, ts=old)  # loses its audio first
+    capped = log.add_near_miss(AUDIO, 0.35, ts=old + 1)
+    log.store.write("UPDATE events SET audio=NULL WHERE id=?", (capped,))  # beyond the hour's cap: no audio kept
+    missed = log.add_near_miss(AUDIO, 0.35, ts=old + 50)  # a real wake followed, and someone said so in Review
+    log.set_follow(log.add_wake(AUDIO, 0.9, ANSWER, "hey tars", 0.9, ts=old + 55), ASKED)
+    log.set_label(missed, REAL)
+    recent = log.add_near_miss(AUDIO, 0.35, ts=now - 60)
+    recent_bare = log.add_near_miss(AUDIO, 0.35, ts=now - 50)
+    log.store.write("UPDATE events SET audio=NULL WHERE id=?", (recent_bare,))  # repair counts the last day's
+    log.prune_audio(keep_days=7, now=now)
+    assert log.prune_near_misses(keep_days=7, now=now) == 2
+    assert log.get(lonely) is None and log.get(capped) is None
+    assert all(log.get(e) for e in (missed, recent, recent_bare))
+    assert log.prune_near_misses(keep_days=7, now=now) == 0
 
 
 def test_audio_answered_in_review_while_pruning_is_kept(log, monkeypatch):

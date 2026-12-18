@@ -28,6 +28,7 @@ DAY_S = 24 * 3600
 SETTLED_S = 30.0  # by now a wake that follows a near-miss is in the log
 BLANK_MS = 150.0  # a near-miss with less sound than this has nothing to hear: the shortest real "hey TARS" has 488 ms
 REVIEW_SHOWN = 500  # Review shows this many of the newest wakes waiting for an answer, and as many answered ones
+REVIEW_CHUNK = 1000  # read this many at a time while looking for them
 # The newest requests of each voice stay on the machine whatever a backup does: a person's voiceprint is rebuilt from
 # them when voices are regrouped (clustering.enroll_named), and a few dozen make a good one.
 VOICEPRINT_REQUESTS = 25
@@ -211,6 +212,18 @@ class EventLog:
         self.store.remove([rel for r in dropped for rel in (r["audio"], r["utterance_audio"])])
         return len(dropped)
 
+    def prune_near_misses(self, keep_days: float, now: float | None = None) -> int:
+        """Deletes old near-misses whose audio is gone and nobody answered: with nothing to hear they teach nothing and
+        can't be reviewed, and a TV makes thousands a day. Only the last day's are counted (repair's missed wakes). One
+        answered in Review keeps its audio, so it stays. Returns how many went."""
+        cutoff = (now or time.time()) - keep_days * DAY_S
+        with self.store.transaction() as db:
+            return db.execute(
+                "DELETE FROM events WHERE kind=? AND audio IS NULL AND utterance_audio IS NULL AND label IS NULL "
+                "AND ts < ?",
+                (NEAR_MISS, cutoff),
+            ).rowcount
+
     def kept_files(self) -> list[KeptFile]:
         """Every recording the events keep. A wake window training learns from stays on the machine (training reads
         it from here), as do the newest VOICEPRINT_REQUESTS requests of each voice that may be a person's: a voiceprint
@@ -312,14 +325,26 @@ class EventLog:
         any sound that came near, dozens a day with a lenient model, and stay in the log, out of Review. So does one
         with nothing to hear, a click before the real wake: there's no answering it. And so does a wake turned down
         on nothing like the name (`nothing_like`): it settles itself as not for TARS."""
-        rows = self.store.rows(
-            "SELECT * FROM events WHERE id IN (SELECT id FROM events e WHERE label IS NULL AND audio IS NOT NULL "
-            "AND follow IS NOT ? AND (kind IS NOT ? OR EXISTS (SELECT 1 FROM events w WHERE w.kind=? "
-            "AND w.outcome=? AND w.ts > e.ts AND w.ts <= e.ts + ?)) ORDER BY ts DESC LIMIT ?) "
-            "OR id IN (SELECT id FROM events WHERE label IS NOT NULL ORDER BY ts DESC LIMIT ?) ORDER BY ts DESC",
-            (ASKED, NEAR_MISS, WAKE, ANSWER, MISSED_WINDOW_S, REVIEW_SHOWN, REVIEW_SHOWN),
+        # The ones that settle themselves are dropped before counting, so they never take a waiting wake's place:
+        # a TV turns down dozens a day, and the newest REVIEW_SHOWN would otherwise be mostly those.
+        waiting: list[dict] = []
+        offset = 0
+        while len(waiting) < REVIEW_SHOWN:
+            rows = self.store.rows(
+                "SELECT * FROM events e WHERE label IS NULL AND audio IS NOT NULL AND follow IS NOT ? "
+                "AND (kind IS NOT ? OR EXISTS (SELECT 1 FROM events w WHERE w.kind=? AND w.outcome=? "
+                "AND w.ts > e.ts AND w.ts <= e.ts + ?)) ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+                (ASKED, NEAR_MISS, WAKE, ANSWER, MISSED_WINDOW_S, REVIEW_CHUNK, offset),
+            )
+            waiting += [r for r in rows if not self._blank(r) and not nothing_like(r)]
+            if len(rows) < REVIEW_CHUNK:
+                break
+            offset += len(rows)
+        answered = self.store.rows(
+            "SELECT * FROM events WHERE label IS NOT NULL ORDER BY ts DESC LIMIT ?", (REVIEW_SHOWN,)
         )
-        return self._labeled([r for r in rows if not self._blank(r) and not (r["label"] is None and nothing_like(r))])
+        rows = sorted(waiting[:REVIEW_SHOWN] + answered, key=lambda r: r["ts"], reverse=True)
+        return self._labeled(rows)
 
     def _blank(self, event: dict) -> bool:
         """An unanswered near-miss with next to no sound in it. One whose audio can't be read is left to Review."""
