@@ -379,6 +379,14 @@ def serve_rooms(cfg: Config, root: Path, store, sample_rate: int, rooms, assista
     checker, _ = make_trigger(cfg, False, root, None)
     here = BodiesHere(Path(store.folder))
 
+    def tell_gone(text: str) -> None:
+        from .maintainers import tell
+
+        if not tell(cfg, store, text):
+            print(f"(bodies: no maintainer's chat to tell: {text})", flush=True)
+
+    absence = BodyAbsence(tell_gone, cfg.bodies.gone_tell_minutes * 60)
+
     def room(device: str) -> None:
         assistant = None
         while True:
@@ -388,6 +396,7 @@ def serve_rooms(cfg: Config, root: Path, store, sample_rate: int, rooms, assista
             body = RemoteBody(link, sample_rate, make_recorder(cfg, root), checker)
             rooms.connected(name, True)
             here.mark(device, name, True)
+            absence.connected(name)
             try:
                 if assistant is None:
                     assistant = assistant_for(body, name, None)
@@ -403,17 +412,21 @@ def serve_rooms(cfg: Config, root: Path, store, sample_rate: int, rooms, assista
             finally:
                 rooms.connected(name, False)
                 here.mark(device, name, False)
+                absence.gone(name)
 
     def watch() -> None:
         served: set[str] = set()
         while True:
             try:
-                for row in keys.listed():
+                listed = keys.listed()
+                for row in listed:
                     if row["device"] not in served:
                         served.add(row["device"])
+                        absence.gone(row["room"])  # not here until it connects
                         threading.Thread(
                             target=room, args=(row["device"],), daemon=True, name=f"room {row['room']}"
                         ).start()
+                absence.check({row["room"] for row in listed})
             except Exception as e:  # noqa: BLE001 - tried again
                 print(f"(bodies: couldn't read the paired bodies: {e!r})", flush=True)
             time.sleep(BODIES_RECHECK_S)
@@ -497,6 +510,47 @@ class BodiesHere:
             atomic_write(self._path, data)
         except OSError as e:  # only the Status page's view of it
             print(f"(bodies: couldn't note who's connected: {e!r})", flush=True)
+
+
+class BodyAbsence:
+    """Which paired bodies' rooms TARS can't hear in, and for how long: one gone `after_s` (or not back that long
+    after TARS starts) is told once through `tell`, and its coming back is told too, only then. `check` is called
+    now and then (the bodies' watch)."""
+
+    def __init__(self, tell, after_s: float, clock=time.monotonic):
+        self._tell, self._after, self._clock = tell, after_s, clock
+        self._lock, self._gone, self._told = threading.Lock(), {}, set()
+
+    def gone(self, room: str) -> None:
+        with self._lock:
+            self._gone.setdefault(room, self._clock())
+
+    def connected(self, room: str) -> None:
+        with self._lock:
+            self._gone.pop(room, None)
+            told = room in self._told
+            self._told.discard(room)
+        if told:
+            self._tell(f"The {room}'s speaker is back on the network: I can hear the {room} again.")
+
+    def check(self, paired: set[str]) -> None:
+        """Tells what's due, of the rooms still `paired` (one unpaired is forgotten)."""
+        now = self._clock()
+        with self._lock:
+            for room in set(self._gone) - paired:
+                del self._gone[room]
+            self._told &= paired
+            if self._after <= 0:
+                return
+            due = [room for room, since in self._gone.items() if room not in self._told and now - since >= self._after]
+            self._told.update(due)
+        for room in due:
+            minutes = max(1, round(self._after / 60))
+            self._tell(
+                f"I can't hear the {room}: its speaker has been off the network for {minutes} "
+                f"minute{'s' if minutes > 1 else ''}. "
+                "Unplugging it and plugging it back in usually brings it back."
+            )
 
 
 def bodies_here(folder: Path) -> dict:

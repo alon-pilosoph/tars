@@ -337,8 +337,11 @@ void TarsBody::wake(bool button, float score) {
   if (this->awake_ || this->muted_)
     return;
   if (!this->welcomed_) {
-    ESP_LOGW(TAG, "Called, but the brain can't be reached");
-    this->say_unreachable_();
+    // Only a press is surely someone: the wake word alone fires on all sorts (the brain's double-check is what
+    // turns those away), so without the brain it stays quiet rather than answer the room all night.
+    ESP_LOGW(TAG, "Called by %s, but the brain can't be reached", button ? "the button" : "the wake word");
+    if (button)
+      this->say_unreachable_();
     return;
   }
 

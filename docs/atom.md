@@ -22,8 +22,11 @@ hears.
   brain's sending rather than losing any.
 - **Cancels its own echo**, so its speaker doesn't wake it.
 - **The button:** press to talk without saying the name; press while TARS is speaking to stop it.
-- **Can't reach the brain:** called meanwhile, it says the same line as other bodies ("I can't reach my brain right
-  now..."), and makes the connection again by itself.
+- **Can't reach the brain:** it makes the connection again by itself, and meanwhile stays quiet when it hears its
+  name: its own wake word fires on plenty that isn't "hey TARS", and without the brain's double-check it would answer
+  each one aloud. A press of the button, which is surely someone, gets the same line as other bodies ("I can't reach
+  my brain right now..."). The brain tells the maintainers when a body has been gone a while
+  ([bodies.md](bodies.md#when-a-body-goes)).
 
 It has no light, so it shows nothing while it streams: for a body without a screen or a light, TARS's own "Yes?" is
 the sign it's listening ([the rules a body keeps](bodies.md#rules-a-body-keeps-whatever-the-brain-says)).
@@ -94,4 +97,4 @@ network. A diagnostic build only.
 | Owner, live, at the trial's lenient setting (0.15, averaged) | 5 of 5, and a false wake in normal talk, before the brain's double-check |
 | A turn, by recordings | 0.83 s from the end of the question to the first sound |
 | A two-minute reply | played whole; the brain's sending slowed to the Atom's pace |
-| The brain stopped and started | the "can't reach" line, then connected again within seconds |
+| The brain stopped and started | the "can't reach" line on a button press, then connected again within seconds |

@@ -269,3 +269,45 @@ def test_a_web_page_is_a_room_only_while_open_and_is_never_given_anything(desk):
     desk.remove("living room")  # the main room stays
     desk.connected("living room", True)
     assert desk.room_for(None) == "living room"
+
+
+def test_a_body_gone_a_while_is_told_once_and_its_return_only_then():
+    from voice_assistant.wiring import BodyAbsence
+
+    told, now = [], [0.0]
+    absence = BodyAbsence(told.append, 600, clock=lambda: now[0])
+    absence.gone("Bedroom")  # paired, not here yet: TARS has just started
+    now[0] = 599
+    absence.check({"Bedroom"})
+    assert told == []
+    now[0] = 600
+    absence.check({"Bedroom"})
+    absence.check({"Bedroom"})
+    assert len(told) == 1 and told[0].startswith("I can't hear the Bedroom") and "10 minutes" in told[0]
+    absence.connected("Bedroom")
+    assert len(told) == 2 and "back" in told[1]
+
+    absence.gone("Bedroom")  # a short drop: back before it's due, so nobody hears of it
+    now[0] = 900
+    absence.check({"Bedroom"})
+    absence.connected("Bedroom")
+    assert len(told) == 2
+
+
+def test_an_unpaired_body_is_forgotten_and_zero_minutes_tells_nothing():
+    from voice_assistant.wiring import BodyAbsence
+
+    told, now = [], [0.0]
+    absence = BodyAbsence(told.append, 600, clock=lambda: now[0])
+    absence.gone("Kitchen")
+    now[0] = 700
+    absence.check(set())  # unpaired meanwhile
+    absence.check({"Kitchen"})
+    assert told == []
+
+    never = BodyAbsence(told.append, 0, clock=lambda: now[0])
+    never.gone("Kitchen")
+    now[0] = 10_000
+    never.check({"Kitchen"})
+    never.connected("Kitchen")
+    assert told == []

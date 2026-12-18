@@ -514,6 +514,10 @@ class BodiesConfig:
     # microphone of its own, the room paired first).
     room: str = "home"
     main_room: str = ""
+    # A paired body gone this long (or not back this long after TARS starts) is told to the maintainers ([household])
+    # in their chats, and again when it's back: a room TARS can't hear in is otherwise noticed only by calling it.
+    # 0 = never told.
+    gone_tell_minutes: float = 10.0
 
 
 @dataclass
@@ -786,6 +790,8 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[telegram] people needs a name for each chat id")
     if not 0 < cfg.bodies.port < 65536:
         problems.append("[bodies] port must be a port number")
+    if cfg.bodies.gone_tell_minutes < 0:
+        problems.append("[bodies] gone_tell_minutes must be 0 or more")
     if not cfg.bodies.room.strip():
         problems.append('[bodies] room needs a name, like "living room"')
     if cfg.bodies.enabled and not cfg.bodies.plain_from_home:
