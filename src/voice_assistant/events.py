@@ -212,6 +212,18 @@ class EventLog:
         self.store.remove([rel for r in dropped for rel in (r["audio"], r["utterance_audio"])])
         return len(dropped)
 
+    def prune_near_misses(self, keep_days: float, now: float | None = None) -> int:
+        """Deletes old near-misses whose audio is gone and nobody answered: with nothing to hear they teach nothing and
+        can't be reviewed, and a TV makes thousands a day. Only the last day's are counted (repair's missed wakes). One
+        answered in Review keeps its audio, so it stays. Returns how many went."""
+        cutoff = (now or time.time()) - keep_days * DAY_S
+        with self.store.transaction() as db:
+            return db.execute(
+                "DELETE FROM events WHERE kind=? AND audio IS NULL AND utterance_audio IS NULL AND label IS NULL "
+                "AND ts < ?",
+                (NEAR_MISS, cutoff),
+            ).rowcount
+
     def kept_files(self) -> list[KeptFile]:
         """Every recording the events keep. A wake window training learns from stays on the machine (training reads
         it from here), as do the newest VOICEPRINT_REQUESTS requests of each voice that may be a person's: a voiceprint

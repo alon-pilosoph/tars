@@ -43,8 +43,9 @@ A few rules keep the log honest:
 - **Deleting** a conversation removes its turns, audio, items and the wake that started it. Deleting a wake alone
   keeps its conversation, without the wake or the request's audio. Ids are never reused, so a deleted row can't
   come back attached to something new.
-- **Old audio that teaches nothing is dropped.** After `[learning] keep_audio_days` (60 by default), the audio of
-  wakes and near-misses training wouldn't learn from is deleted; the row stays. That's a near-miss nobody marked
+- **Old audio that teaches nothing is dropped.** After `[learning] keep_audio_days` (7 by default), the audio of
+  wakes and near-misses training wouldn't learn from is deleted. A wake's row stays; a near-miss's row goes too, as
+  there's nothing left in it (with a TV on, thousands a day). So a wake waits in Review a week. That's a near-miss nobody marked
   real in Review, a wake nobody spoke after, and a wake the double-check turned away that nobody answered in Review
   (the check's own verdict isn't training data). Audio with a person's answer, or with an automatic label training uses, is kept.
   This runs at startup and once a day.

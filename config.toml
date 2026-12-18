@@ -239,9 +239,10 @@ log_events = true
 # Where they're kept, relative to this file.
 folder = "voice_data/events"
 # Audio training wouldn't learn from (a lonely near-miss, a wake nobody spoke after, a wake the check turned away
-# that nobody answered) is dropped after this many days. Training data (a person's answer, or an automatic label
-# like "a request followed") stays. 0 = keep all.
-keep_audio_days = 60
+# that nobody answered) is dropped after this many days, so a wake waits in Review this long; a near-miss's row goes
+# with its audio. Training data (a person's answer, or an automatic label like "a request followed") stays. With a TV
+# on that's hundreds of clips a day, so keep this short on a small SD card. 0 = keep all.
+keep_audio_days = 7
 # How many near-misses keep their audio each hour, the closest to waking: a room with the TV on can make hundreds. One
 # a real wake followed (a missed "hey TARS") or answered in Review is always kept. 0 = keep all.
 near_misses_an_hour = 10

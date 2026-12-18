@@ -292,10 +292,11 @@ uv run voice-assistant --enroll NAME         # NAME's voiceprint from those sent
   `*.local`, `*.ts.net` and single-label names; add any other name to `[web] allowed_hosts`. For a name of your
   own, such as `home.example.com`, point its DNS A record at the Pi's Tailscale address (`100.x.y.z`): it resolves
   anywhere, but only connects from your tailnet.
-- **Storage.** A wake window is 3 s (96 KB), a request about 4 s (130 KB). At around 60 events a day that's about
-  12 MB a day; near-misses add at most 10 an hour. Audio training wouldn't learn from is dropped after `[learning] keep_audio_days` (60); audio with
-  an answer, or an automatic label training uses, is kept, since it's the training data. A 64 GB card lasts years,
-  and with the backup on, a request's audio leaves the card after a month.
+- **Storage.** A wake window is 3 s (96 KB), a request about 4 s (130 KB), and near-misses keep at most 10 an hour.
+  A quiet home makes about 12 MB a day; with a TV on, wakes the check turns away can make it 30 MB or more. Audio
+  training wouldn't learn from is dropped after `[learning] keep_audio_days` (7), and a near-miss's row with it; audio
+  with an answer, or an automatic label training uses, is kept, since it's the training data. With the backup on, a
+  request's audio leaves the card after a month.
 - **Backup.** SD cards die, and the labels are the valuable part. With `[backup]` on, everything TARS keeps goes to an
   S3 bucket every 15 minutes, with a snapshot of the database, voiceprints, wake models and `config.local.toml`
   every six hours, and old audio leaves the Pi for the bucket ([backing up to S3](backup.md)).
