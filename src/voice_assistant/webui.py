@@ -31,6 +31,7 @@ from .conversations import FILE, LIST, ROLE_TARS, ConversationLog
 from .events import NOT_PERSON, NOT_REAL, PERSON, REAL, REVIEW_SHOWN, UNKNOWN, EventLog
 from .health import Report
 from .homenet import address, home_name
+from .listeners import listeners
 from .memory import Memory
 from .people import People
 from .recording import ON_DEVICE, STOPPED, Sessions, public_take
@@ -257,6 +258,7 @@ def create_app(
     relearn: Callable[[], object] | None = None,
     panel: Callable[[], object | None] | None = None,
     talk_path: str = "",
+    room: str = "home",
 ) -> FastAPI:
     """`aloud`: this home has TARS's microphone and speaker ([audio] enabled); without, the page hides what's about
     hearing (Review, Voices, Models). `recluster` regroups the voices (see clustering.regroup); None hides the
@@ -275,7 +277,8 @@ def create_app(
     tunnel that carries only that name ([web] talk_path); "": on the listener's port, always.
     `relearn()`: the voiceprints made again from the people's requests (clustering.enroll_named), the night after the
     Voices page changes whose a request is (people.People.relearn); None with speaker ID off. `panel()`: the LED
-    panel's display (display.Display, made on first use), for the Panel page; None: no panel, no Panel page."""
+    panel's display (display.Display, made on first use), for the Panel page; None: no panel, no Panel page.
+    `room`: this machine's own microphone's room ([bodies] room), for the Models page's list of what listens."""
     app = FastAPI(title="TARS")
     if accounts is not None:
         from .signin import add_sign_in
@@ -581,8 +584,16 @@ def create_app(
 
     @app.get("/api/models")
     def models():
+        own_room = room if aloud else None
         if pairs is None:
-            return {"active": None, "results": None, "history": [], "problem": None, "learning": log.learning()}
+            return {
+                "active": None,
+                "results": None,
+                "history": [],
+                "problem": None,
+                "learning": log.learning(),
+                "listeners": listeners(log.store, own_room, ""),
+            }
         pair, history, problem = pairs.overview() if isinstance(pairs, ModelVersions) else (pairs.in_use(), [], None)
         return {
             "active": {
@@ -597,6 +608,7 @@ def create_app(
             "history": history,
             "problem": problem,
             "learning": log.learning(since=None if pair.version == INSTALLED else pair.ts),
+            "listeners": listeners(log.store, own_room, pair.wake_model),
         }
 
     @app.post("/api/models/use")

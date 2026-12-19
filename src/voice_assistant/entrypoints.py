@@ -153,6 +153,7 @@ def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
         talk_path=cfg.web.talk_path,
         relearn=functools.partial(enroll_named, log, speaker_id) if speaker_id else None,
         panel=panel_for_page(cfg, root),
+        room=cfg.bodies.room,
     )
 
 

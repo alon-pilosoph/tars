@@ -89,6 +89,18 @@ export interface ModelsInfo {
   history: Version[];
   problem?: string | null; // why the saved version history is being ignored
   learning: { real: number; not_real: number; missed: number; to_review: number }; // since the pair in use
+  listeners?: Listener[]; // what TARS hears through: this machine's microphone first, then each body
+}
+
+/** A microphone TARS hears "hey TARS" through (listeners.py), with its last week of wakes. */
+export interface Listener {
+  name: string; // its room
+  kind: string; // "this machine", or the body's kind ("atom", "pi")
+  model: string; // the wake model: a file here, or a body's own as "<kind>:<firmware>"
+  on_device: boolean; // the body runs the wake word itself: changed by flashing it, not here
+  last_seen: number | null; // when the body last connected; null for this machine
+  wakes: number;
+  answered: number;
 }
 
 export interface Status {
