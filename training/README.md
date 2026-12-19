@@ -64,6 +64,31 @@ recordings (30 real, 42 lookalikes), a run took 19 minutes. Other voices went fr
 and 83.5% to 88.3% in noise, but lookalikes let through went from 3.0% to 4.8% and audiobooks brought one false
 answer per hour, so it wasn't installed.
 
+### The open stage 1 (an .onnx wake model)
+
+When TARS listens with the open stage 1 (`[wake] model = "models/generic/hey_tars.onnx"`, in `config.local.toml` or
+`config.toml`), `training.household` retrains that instead: its four heads, on the generic rows
+[`open/recipe.sh`](open/recipe.sh) made plus the household's clips, exported as one model and compared and installed
+the same way. It reads `config.local.toml` from TARS too, so it sees the machine's own setting. Go on from the
+shipped heads rather than training them from nothing, which varies from run to run:
+
+```bash
+uv run --group training python -m training.household --pi pi@tars.local \
+  --open-rows ~/tars-training/open_model --train-args "--start ~/tars-training/open_model"
+```
+
+`--open-rows` is the folder with recipe.sh's `rows-*.npz` (default `DATA/open_model`), `--start` the one with the
+heads to go on from (recipe.sh's `plain.pt`, `plain-ca.pt`, `loud.pt`, `loud-ca.pt`). Each head then has five gentle
+passes (learning rate 1e-4) over both, the household's rows counting 3 times (`--weight`), each clip 8 times, most in
+noise (`--copies`). The open model's versions are kept apart from microWakeWord's
+(`wake_models/<setup>-open/`), so switching between the two kinds never sets the other's history aside.
+
+On one household's first two months (about 200 real wakes and 300 that weren't for TARS), none of three runs beat the
+shipped model: it already answered 47 of the 50 held-out real wakes and let none of the 72 others through, and each
+candidate let more lookalikes through (4.5% to 7-9%) and a false answer or two more per hour of TV. Cleaning the
+labels first (a request counts as a real wake only if the check heard the name) didn't change that. The wakes keep
+accumulating: labeled audio is never pruned. Try again when there are about twice as many real ones.
+
 ## Rebuilding everything from scratch
 
 The rest of this page is how the generic and personal models and the test sets were made, from nothing.

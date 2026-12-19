@@ -7,6 +7,8 @@
 # 1. A first head, and its mistakes on 12 h of training-only audio as more negatives; a second, and its mistakes on
 #    24 more hours (hard-negative mining, two rounds; a third round squeezed real wakes and was dropped).
 # 2. Two heads on those rows: a plain one and LiveKit's conv-attention one, lookalikes counting 3x, negatives 10x.
+#    (The shipped heads came from the experiment this was taken from, whose negatives counted 3x unless told
+#    otherwise; which weight they had isn't recorded. A household's retrain goes on from them: --start.)
 # 3. More "hey TARS" and lookalikes at +5 to -10 dB only, and both heads again with those rows too.
 # 4. The four averaged into one model: they err in different places, and the average beats each of them.
 set -e
