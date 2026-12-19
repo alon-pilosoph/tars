@@ -145,6 +145,7 @@ Every option tried, with its numbers and the setup steps: [running everything at
 | [Response time](docs/latency.md) | where the time goes, and the steps from 3.5 s |
 | [Choosing the quick model](docs/models.md) | the capability benchmark, every model tried, routers |
 | [Evaluating whole conversations](docs/evals.md) | scenario evals: hand-offs, corrections, failures, and what they found |
+| [A wake, from start to finish](docs/wakes.md) | the map: how a wake is heard, its status, what's kept and for how long, where to look |
 | [Self-learning TARS](docs/self-learning.md) | what's kept, automatic labels, voices, retraining |
 | [Reminders, timers and messages](docs/reminders.md) | setting, saying and acknowledging them |
 | [Memory](docs/memory.md) | what TARS learns about each person, and how to correct it |
