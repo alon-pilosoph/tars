@@ -1,5 +1,7 @@
 # Self-learning TARS
 
+The short version, with a diagram: [a wake, from start to finish](wakes.md).
+
 The generic wake models are trained without any household's voices, so they start out weakest on the voices they
 will hear most: the owner's soft *t* is the main reason the generic setup misses a take. Self-learning closes that
 gap from real use. TARS keeps every wake and near-miss with its audio, labels most of them automatically from what
