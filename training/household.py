@@ -8,8 +8,9 @@ Needs a prepared data folder (training/setup/prepare.sh), and on the Pi, the rep
 1. Copy the labeled wakes and near-misses (events.learning_label) and the models in use from TARS. Nothing is
    changed there, and nothing leaves this machine.
 2. Hold every fifth out (by id) for testing; trim each real training wake after its last speech.
-3. Train the wake model (the generic recipe plus the household's clips, 20 to 45 minutes), then the double-check on
-   the generic layer's training rows plus the household's clips in every training condition.
+3. Train the wake model (the generic recipe plus the household's clips: microWakeWord's, 20 to 45 minutes, or for
+   the open stage 1 (an .onnx wake model in config.toml), its four heads again with training.open.train), then the
+   double-check on the generic layer's training rows plus the household's clips in every training condition.
 4. Test both pairs end to end the way the assistant runs: the household's held-out wakes, held-out voices and
    lookalikes in 8 conditions, and false answers per hour on an hour of TV and of audiobooks.
 5. Install it (voice-assistant --install-models) if it answers more of the household's real wakes, or lets fewer
@@ -23,6 +24,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,9 +35,9 @@ from training.audio import QUIET, Interference, conditioned, long_speech, quiet_
 from training.common import REPO, SR, Layout, log, parser, write_wav
 from training.eval.pipeline import stream
 from training.stage1.train import NEGATIVES, VALIDATION_NEGATIVES
-from voice_assistant.config import load_config
+from voice_assistant.config import LOCAL_CONFIG, load_config
 from voice_assistant.events import MISSED_WINDOW_S, NOT_REAL, REAL, EventLog, learning_label
-from voice_assistant.versions import ABOUT, CHECK, MODEL, ModelVersions, Pair
+from voice_assistant.versions import ABOUT, CHECK, ModelVersions, Pair, model_file
 
 TEST_EVERY = 5  # held out by id, so the same events stay in the test set and it only grows
 END_PAD_S = 0.15
@@ -86,8 +88,7 @@ def snapshot(source: Source, run_dir: Path) -> tuple[EventLog, Path, Path]:
     project/). The database goes through sqlite's backup API, so the copy is consistent while TARS writes to it."""
     events = run_dir / "events"
     events.mkdir(parents=True, exist_ok=True)
-    config = run_dir / "config.toml"
-    config.write_text(source.run("cat config.toml"))
+    config = copy_config(source, run_dir)
     cfg = load_config(config)
     db = f"{cfg.learning.folder}/events.db"
 
@@ -200,9 +201,9 @@ class Listener:
 
     def __init__(self, model: Path, threshold: float, check: dict, window_s: float):
         from voice_assistant.verify import PhraseVerifier
-        from voice_assistant.wake import MicroWakeWordTrigger
+        from voice_assistant.wake import wake_word_trigger
 
-        self.wake = MicroWakeWordTrigger(str(model), threshold)
+        self.wake = wake_word_trigger(str(model), threshold)
         verifier = PhraseVerifier("hey tars", REPO / "models")
         verifier.use_check(check)
         self.checks = {"check": lambda pcm: verifier.check(pcm)[0]}
@@ -299,20 +300,47 @@ def install(source: Source, pair_dir: Path, based_on: str) -> None:
     print(source.run(f"bash -lc {shlex.quote(command)}"), end="")
 
 
-def not_ready(layout: Layout) -> list[Path]:
-    negatives = layout.mww / "negative_datasets"
+def not_ready(layout: Layout, open_rows: Path | None = None) -> list[Path]:
+    """What the run needs and the data folder lacks. `open_rows`: the open stage 1's generic rows, for that setup."""
+    from training.open.train import LOUD_ROWS, PLAIN_ROWS
+
+    if open_rows is not None:
+        rows = [open_rows / f"rows-{n}.npz" for n in PLAIN_ROWS + LOUD_ROWS]
+        stage1 = [layout.oww / ".venv" / "bin" / "python", *rows]
+    else:
+        negatives = layout.mww / "negative_datasets"
+        stage1 = [
+            layout.mww / ".venv" / "bin" / "python",
+            layout.features / "hey_tars",
+            *(negatives / n for n in [*NEGATIVES, VALIDATION_NEGATIVES]),
+        ]
     needed = [
-        layout.mww / ".venv" / "bin" / "python",
+        *stage1,
         layout.check / "generic_base.npz",
-        layout.features / "hey_tars",
         layout.aug / "interference.done",
-        *(negatives / n for n in [*NEGATIVES, VALIDATION_NEGATIVES]),
         layout.heldout / "hey_tars",
         layout.heldout / "hey_tars_near_miss",
         layout.librispeech_test,
         *(layout.interference / n for n in ("tv", "babble", "rooms", "tv_hour")),
     ]
     return [p for p in needed if not p.exists()]
+
+
+def copy_config(source: Source, folder: Path) -> Path:
+    """config.toml, and config.local.toml where there is one: that machine's own settings (its wake model and threshold
+    among them) are on top of the shipped ones. Returns config.toml's copy."""
+    for name in ("config.toml", LOCAL_CONFIG):
+        if name == "config.toml" or source.exists(name):
+            path = folder / name
+            path.touch(mode=0o600)
+            path.write_text(source.run(f"cat {name}"))
+    return folder / "config.toml"
+
+
+def load_config_from(source: Source):
+    """TARS's settings as they are there, before anything is copied: which kind of wake model to train."""
+    with tempfile.TemporaryDirectory() as folder:
+        return load_config(copy_config(source, Path(folder)))
 
 
 def main():
@@ -330,11 +358,20 @@ def main():
     p.add_argument(
         "--train-args",
         default="",
-        help='more for stage1.train, e.g. "--negative-weight 40 --extra mined:10 --extra speech:5" (a better base)',
+        help="more for the wake model's training: stage1.train's, e.g. \"--negative-weight 40 --extra mined:10\" (a "
+        'better base), or for the open stage 1, training.open.train household\'s, e.g. "--weight 5 --copies 12"',
+    )
+    p.add_argument(
+        "--open-rows",
+        type=Path,
+        help="for the open stage 1: the generic rows training/open/recipe.sh made (default: DATA/open_model)",
     )
     args = p.parse_args()
     layout = Layout(args.data)
-    missing = not_ready(layout)
+    source = Source(args.pi, args.remote) if args.pi else Source(None, str(args.project.resolve()))
+    is_open = load_config_from(source).wake.model.endswith(".onnx")
+    open_rows = (args.open_rows or layout.root / "open_model") if is_open else None
+    missing = not_ready(layout, open_rows)
     if missing:
         raise SystemExit(
             "The data folder isn't ready (run training/setup/prepare.sh). Missing:\n  " + "\n  ".join(map(str, missing))
@@ -344,7 +381,6 @@ def main():
 
     ensure_model(REPO / "models")  # the double-check's recognizer, before anything slow
     vad = SileroVAD(REPO / "models" / "silero_vad.onnx")
-    source = Source(args.pi, args.remote) if args.pi else Source(None, str(args.project.resolve()))
     run = time.strftime("%Y%m%d-%H%M%S")
     run_dir = layout.household / run
     log(f"run {run}: copying the labeled wakes from {args.pi or 'this machine'}")
@@ -362,20 +398,34 @@ def main():
     current: Pair = versions.in_use()
     log(f"the pair in use: {current.version}")
 
-    mww = layout.mww / ".venv" / "bin" / "python"
-    train = ["training.stage1.train", "household", "--run", run, *args.train_args.split()]
-    for step in (["training.stage1.features", "household", run], train):
+    pair_dir = run_dir / "pair"
+    model = pair_dir / model_file(cfg.wake.model)
+    if open_rows is not None:
+        python = layout.oww / ".venv" / "bin" / "python"
+        steps = [
+            ["training.open.train", "household", "--run-dir", str(run_dir), "--out", str(model)]
+            + ["--rows", str(open_rows), *args.train_args.split()]
+        ]
+        env = {"TARS_TRAINING_DATA": str(layout.root)}
+    else:
+        python = layout.mww / ".venv" / "bin" / "python"
+        train = ["training.stage1.train", "household", "--run", run, *args.train_args.split()]
+        steps = [
+            [*step, "--data", str(layout.root)] for step in (["training.stage1.features", "household", run], train)
+        ]
+        env = {}
+    pair_dir.mkdir(parents=True, exist_ok=True)
+    for step in steps:
         log(f"wake model: {' '.join(step)}")
         subprocess.run(
-            ["nice", "-n", "19", str(mww), "-m", *step, "--data", str(layout.root)],
+            ["nice", "-n", "19", str(python), "-m", *step],
             check=True,
             cwd=REPO,
-            env={**os.environ, "OMP_NUM_THREADS": "4"},
+            env={**os.environ, "OMP_NUM_THREADS": "4", **env},
         )
     from training.stage2.train_check import household_layer
 
     log("double-check")
-    pair_dir = run_dir / "pair"
     check = household_layer(layout, run_dir / "clips" / "train")
     (pair_dir / CHECK).write_text(json.dumps(check, indent=1))
 
@@ -384,7 +434,7 @@ def main():
         layout,
         run_dir,
         Listener(current.model_path, current.threshold, current.check, current.check_window_s),
-        Listener(pair_dir / MODEL, current.threshold, check, current.check_window_s),
+        Listener(model, current.threshold, check, current.check_window_s),
     )
     print_table(scores)
     better = good_enough(scores)

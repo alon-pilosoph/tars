@@ -61,3 +61,29 @@ def score(before, after, **kw):
 )
 def test_a_pair_is_installed_only_if_better_for_you_and_no_worse_for_anyone(scores, install):
     assert household.good_enough(scores) is install
+
+
+def test_the_machines_own_settings_come_with_config_toml(tmp_path):
+    there = tmp_path / "tars"
+    there.mkdir()
+    (there / "config.toml").write_text('[wake]\nmodel = "models/generic/hey_tars.tflite"\n')
+    (there / "config.local.toml").write_text('[wake]\nmodel = "models/generic/hey_tars.onnx"\nthreshold = 0.59\n')
+    source = household.Source(None, str(there))
+    cfg = household.load_config_from(source)
+    assert (cfg.wake.model, cfg.wake.threshold) == ("models/generic/hey_tars.onnx", 0.59)
+    run = tmp_path / "run"
+    run.mkdir()
+    household.copy_config(source, run)
+    assert (run / "config.local.toml").stat().st_mode & 0o077 == 0  # that machine's settings: private
+    (there / "config.local.toml").unlink()
+    assert household.load_config_from(source).wake.model == "models/generic/hey_tars.tflite"
+
+
+def test_each_kind_of_wake_model_needs_its_own_training_data(tmp_path):
+    layout = household.Layout(tmp_path)
+    rows = tmp_path / "open_model"
+    open_missing = {p.name for p in household.not_ready(layout, rows)}
+    assert "rows-pos.npz" in open_missing and "rows-posloud.npz" in open_missing
+    assert "negative_datasets" not in {p.parent.name for p in household.not_ready(layout, rows)}
+    assert "rows-pos.npz" not in {p.name for p in household.not_ready(layout)}
+    assert "hey_tars" in {p.name for p in household.not_ready(layout)}  # microWakeWord's features

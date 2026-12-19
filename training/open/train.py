@@ -6,6 +6,7 @@ model (models/generic/hey_tars.onnx). Runs in DATA/oww/.venv (openWakeWord and P
     DATA/oww/.venv/bin/python -m training.open.train train --out NAME [--head convattn] [--near 3] [--neg 10]
     DATA/oww/.venv/bin/python -m training.open.train mine --model NAME --out NAME ...   # hard negatives
     DATA/oww/.venv/bin/python -m training.open.train export --heads A,B,C,D --out FILE.onnx
+    DATA/oww/.venv/bin/python -m training.open.train household --run-dir RUN --out FILE.onnx   # training.household
 
 recipe.sh runs them in order. Each example is 2 s ending 0.3 s after the phrase, so a head sees the embedding's last
 16 frames (1.28 s). Positives: the synthetic "hey TARS" clips (Piper LibriTTS and more voices, Kokoro, OpenAI,
@@ -28,6 +29,12 @@ SR, CLIP = 16000, 32000
 SNRS = [None, 15, 10, 5, 0, -5]
 LOUD_SNRS = [5, 0, -5, -10]
 TEMPERATURE = 8.0  # on the logit at export: the same ranking, but scores that don't pile up at exactly 1.0
+# The shipped model's four heads, as recipe.sh trains them: (name, head, with the loud rows). Each sees the rows
+# recipe.sh had made by then: PLAIN_ROWS, and LOUD_ROWS too for the loud ones.
+HEADS = [("plain", "dnn", False), ("plain-ca", "convattn", False), ("loud", "dnn", True), ("loud-ca", "convattn", True)]
+PLAIN_ROWS = ["pos", "near", "speech", "conv", "mined", "bed", "hard", "hard2"]
+LOUD_ROWS = ["posloud", "nearloud"]
+NEAR, NEG = 3.0, 10.0  # recipe.sh's --near and --neg for those heads
 
 
 def read(p: Path) -> np.ndarray | None:
@@ -171,12 +178,25 @@ def model(torch, head: str):
     return ConvAttn()
 
 
-def train(out: str, head: str, near: float, neg: float) -> None:
-    """A head on every rows-*.npz there is. Negatives count `neg` times more than positives (a false answer costs more
-    than a miss), lookalikes `near` times more than other negatives."""
+def train(
+    out: str,
+    head: str,
+    near: float,
+    neg: float,
+    paths: list[Path] | None = None,
+    to: Path = OUT,
+    household: float = 1.0,
+    start: dict | None = None,
+    epochs: int = 30,
+    lr: float = 1e-3,
+) -> None:
+    """A head on `paths` (default: every rows-*.npz in OUT), saved as `to`/<out>.pt. Negatives count `neg` times more
+    than positives (a false answer costs more than a miss), lookalikes `near` times more than other negatives, and the
+    household's own rows `household` times more than the rest. `start`: a head's weights to go on from, rather
+    than from nothing."""
     import torch
 
-    paths = sorted(OUT.glob("rows-*.npz"))
+    paths = paths or sorted(OUT.glob("rows-*.npz"))
     rows = [np.load(p) for p in paths]
     X = torch.from_numpy(np.concatenate([r["X"] for r in rows]))
     y = torch.from_numpy(np.concatenate([r["y"] for r in rows]).astype(np.float32))
@@ -185,11 +205,15 @@ def train(out: str, head: str, near: float, neg: float) -> None:
     perm = torch.randperm(len(y), generator=g)
     val, tr = perm[: len(y) // 10], perm[len(y) // 10 :]
     m = model(torch, head)
-    opt = torch.optim.AdamW(m.parameters(), lr=1e-3, weight_decay=1e-3)
+    if start is not None:
+        m.load_state_dict(start)
+    opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-3)
     pos_w = (y[tr] == 0).sum() / (y[tr] == 1).sum()
-    weights = torch.from_numpy((np.isin(names, ["near", "nearloud"]) * (near - 1) + 1.0).astype(np.float32))
+    w = np.isin(names, ["near", "nearloud"]) * (near - 1) + 1.0
+    w *= np.where(np.char.startswith(names.astype(str), "household"), household, 1.0)
+    weights = torch.from_numpy(w.astype(np.float32))
     bce = torch.nn.BCEWithLogitsLoss(pos_weight=pos_w / neg, reduction="none")
-    for epoch in range(30):
+    for epoch in range(epochs):
         m.train()
         for idx in torch.randperm(len(tr), generator=g).split(512):
             b = tr[idx]
@@ -197,18 +221,18 @@ def train(out: str, head: str, near: float, neg: float) -> None:
             loss = (bce(m(X[b]).squeeze(1), y[b]) * weights[b]).mean()
             loss.backward()
             opt.step()
-        if epoch % 5 == 4:
+        if epoch % 5 == 4 or epoch == epochs - 1:
             m.eval()
             with torch.no_grad():
                 p = torch.sigmoid(m(X[val]).squeeze(1)).numpy()
             nv = names[val.numpy()]
             parts = "  ".join(f"{n} {100 * np.mean(p[nv == n] >= 0.5):.1f}%" for n in sorted(set(nv)))
             print(f"epoch {epoch + 1}: over 0.5 on held-out rows: {parts}", flush=True)
-    torch.save({"head": head, "state": m.state_dict()}, OUT / f"{out}.pt")
+    torch.save({"head": head, "state": m.state_dict()}, to / f"{out}.pt")
 
 
-def load(torch, name: str):
-    saved = torch.load(OUT / f"{name}.pt")
+def load(torch, name: str, folder: Path = OUT):
+    saved = torch.load(folder / f"{name}.pt")
     m = model(torch, saved["head"])
     m.load_state_dict(saved["state"])
     return m.eval()
@@ -251,7 +275,7 @@ def mine(name: str, out: str, hours: float, keep_over: float, offset: int) -> No
     print(f"mined {len(X)} hard negatives from {seconds / 3600:.1f} h", flush=True)
 
 
-def export(heads: list[str], path: Path) -> None:
+def export(heads: list[str], path: Path, folder: Path = OUT) -> None:
     """The heads as one openWakeWord model: ONNX, input 1 x 16 x 96 (the embedding's last 16 frames), one score, the
     average of each head's tempered score."""
     import torch
@@ -259,7 +283,7 @@ def export(heads: list[str], path: Path) -> None:
     class Averaged(torch.nn.Module):
         def __init__(self):
             super().__init__()
-            self.heads = torch.nn.ModuleList([load(torch, h) for h in heads])
+            self.heads = torch.nn.ModuleList([load(torch, h, folder) for h in heads])
 
         def forward(self, x):
             return torch.stack([torch.sigmoid(h(x) / TEMPERATURE) for h in self.heads]).mean(dim=0)
@@ -274,6 +298,77 @@ def export(heads: list[str], path: Path) -> None:
         dynamo=False,
     )
     print("exported", path)
+
+
+def household_rows(clips: Path, path: Path, copies: int) -> None:
+    """The household's training clips (clips/positive, clips/negative, from training.household) as rows: each `copies`
+    times, the first as recorded and the rest under the training TV or babble, sometimes in a simulated room. A real
+    wake ends the way the generic positives do, just after the phrase; a wake that wasn't for TARS is its last 2 s,
+    where the wake model fired."""
+    from openwakeword.utils import AudioFeatures
+
+    noise = Noise(np.random.default_rng(21), SNRS)
+    features = AudioFeatures(inference_framework="onnx")
+    made, labels = [], []
+    for kind, label in (("positive", 1), ("negative", 0)):
+        for f in sorted((clips / kind).glob("*.wav")):
+            x = read(f)
+            if x is None or not len(x):
+                continue
+            x = fit_end(x, tail=0.15) if label else np.pad(x, (0, max(0, CLIP - len(x))))[-CLIP:]
+            for i in range(copies):
+                made.append(x if i == 0 else noise.apply(x))
+                labels.append(label)
+    X = embed_rows(made, features) if made else np.zeros((0, 16, 96), np.float32)
+    np.savez(path, X=X, y=np.array(labels, np.int8))
+    print(f"household rows: {int(sum(labels))} real, {len(labels) - int(sum(labels))} not, {copies} copies each")
+
+
+# The shipped model's heads as the November experiments saved them, for a folder that has them under those names.
+SHIPPED_NAMES = {
+    "plain": "verifier-near3-round2.pt",
+    "plain-ca": "verifier-convattn-near3-r2.pt",
+    "loud": "verifier-near3-loud.pt",
+    "loud-ca": "verifier-convattn-near3-loud.pt",
+}
+TUNE_EPOCHS, TUNE_LR = 5, 1e-4  # going on from a trained head: a few gentle passes, so it keeps what it knew
+
+
+def start_weights(torch, folder: Path, name: str) -> dict:
+    """A head's weights from `folder`: <name>.pt as this file saves it, or the November experiments' file name."""
+    for f in (folder / f"{name}.pt", folder / SHIPPED_NAMES[name]):
+        if f.exists():
+            saved = torch.load(f)
+            return saved.get("state", saved)
+    raise SystemExit(f"{folder} has no {name}.pt (or {SHIPPED_NAMES[name]}): the heads to go on from")
+
+
+def household(run_dir: Path, out: Path, rows: Path, copies: int, weight: float, start: Path | None = None) -> None:
+    """The shipped model's four heads, each trained on the generic rows in `rows` plus the household's own
+    (household_rows), exported as one model to `out`. With `start`, each head goes on from its weights there (the
+    shipped heads), a few gentle passes; without it, it's trained from nothing, the whole recipe again, which varies
+    from run to run. The heads are kept in `run_dir`/heads/."""
+    missing = [n for n in PLAIN_ROWS + LOUD_ROWS if not (rows / f"rows-{n}.npz").exists()]
+    if missing:
+        raise SystemExit(f"{rows} has no rows for {', '.join(missing)}: run training/open/recipe.sh first")
+    own = run_dir / "rows-household.npz"
+    if not own.exists():
+        household_rows(run_dir / "clips" / "train", own, copies)
+    heads = run_dir / "heads"
+    heads.mkdir(exist_ok=True)
+    for name, head, loud in HEADS:
+        if (heads / f"{name}.pt").exists():
+            continue
+        paths = [rows / f"rows-{n}.npz" for n in PLAIN_ROWS + (LOUD_ROWS if loud else [])] + [own]
+        print(f"head {name}", flush=True)
+        if start is None:
+            train(name, head, NEAR, NEG, paths, heads, weight)
+        else:
+            import torch
+
+            weights = start_weights(torch, start, name)
+            train(name, head, NEAR, NEG, paths, heads, weight, weights, TUNE_EPOCHS, TUNE_LR)
+    export([name for name, _, _ in HEADS], out, heads)
 
 
 def main() -> None:
@@ -292,6 +387,13 @@ def main() -> None:
     m.add_argument("--hours", type=float, default=12.0)
     m.add_argument("--keep-over", type=float, default=0.3)
     m.add_argument("--offset", type=int, default=0)
+    h = sub.add_parser("household", help="the four heads again, with a household's own clips (training.household)")
+    h.add_argument("--run-dir", type=Path, required=True, help="the run's folder, with clips/train/ in it")
+    h.add_argument("--out", type=Path, required=True)
+    h.add_argument("--rows", type=Path, default=OUT, help="the generic rows recipe.sh made (default: DATA/open_model)")
+    h.add_argument("--copies", type=int, default=8, help="each household clip this many times, most of them in noise")
+    h.add_argument("--weight", type=float, default=3.0, help="how much more a household row counts")
+    h.add_argument("--start", type=Path, help="go on from the heads in this folder (the shipped ones) instead")
     x = sub.add_parser("export")
     x.add_argument("--heads", required=True, help="comma-separated head names")
     x.add_argument("--out", type=Path, required=True)
@@ -302,6 +404,8 @@ def main() -> None:
         train(a.out, a.head, a.near, a.neg)
     elif a.cmd == "mine":
         mine(a.model, a.out, a.hours, a.keep_over, a.offset)
+    elif a.cmd == "household":
+        household(a.run_dir, a.out, a.rows, a.copies, a.weight, a.start)
     else:
         export(a.heads.split(","), a.out)
 

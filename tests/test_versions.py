@@ -4,6 +4,7 @@ and never being stopped by a damaged file."""
 import json
 import shutil
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 from voice_assistant import entrypoints as cli
 from voice_assistant.config import ConfigError, load_config
 from voice_assistant.verify import ANSWER, VerifiedTrigger
-from voice_assistant.versions import ABOUT, CHECK, INSTALLED, MODEL, FixedPair, ModelVersions, Pair
+from voice_assistant.versions import ABOUT, CHECK, INSTALLED, MODEL, FixedPair, ModelVersions, Pair, model_versions
 from voice_assistant.webui import create_app
 
 from .conftest import GENERIC, FakeTrigger, SilentMic, needs_models
@@ -310,6 +311,48 @@ def test_installs_and_the_web_ui_never_lose_each_others_changes(root):
     for t in threads:
         t.join(10)
     assert sorted(version_names(web)) == [INSTALLED, "v1", "v2", "v3", "v4"]
+
+
+def open_versions_in(root: Path) -> ModelVersions:
+    return ModelVersions(
+        root / "events", root, "models/generic/hey_tars.onnx", "models/generic/hey_tars_check.json", 0.59, 3.0
+    )
+
+
+def open_trained(root: Path) -> Path:
+    """A pair with the open (openWakeWord) stage 1, as training.household leaves it for that setup."""
+    folder = trained(root, "open-run", threshold=0.55)
+    (folder / MODEL).unlink()
+    shutil.copyfile(GENERIC / "hey_tars.onnx", folder / "hey_tars.onnx")
+    return folder
+
+
+def test_an_openwakeword_pair_has_versions_of_its_own(root):
+    tflite = versions_in(root)
+    tflite.install(trained(root))
+    versions = open_versions_in(root)
+    assert versions.in_use().version == INSTALLED  # the other kind's history isn't this one's
+    assert versions.install(open_trained(root)) == "v1"
+    pair = versions.in_use()
+    assert pair.wake_model == "events/wake_models/generic-open/v1/hey_tars.onnx" and pair.threshold == 0.55
+    assert tflite.in_use().version == "v1" and tflite.in_use().wake_model.endswith("generic/v1/hey_tars.tflite")
+    assert versions.overview()[2] is None  # the model loads
+
+
+def test_an_openwakeword_pair_without_its_model_is_refused(root):
+    folder = open_trained(root)
+    (folder / "hey_tars.onnx").unlink()
+    shutil.copyfile(GENERIC / "hey_tars.tflite", folder / MODEL)  # the other kind's file isn't it
+    with pytest.raises(FileNotFoundError):
+        open_versions_in(root).install(folder)
+
+
+def test_an_openwakeword_setup_has_versions():
+    cfg = load_config(Path(__file__).parents[1] / "config.toml", local=False)
+    onnx = replace(cfg, wake=replace(cfg.wake, model="models/generic/hey_tars.onnx", verify=True))
+    assert isinstance(model_versions(onnx, Path(".")), ModelVersions)
+    pretrained = replace(cfg, wake=replace(cfg.wake, model="hey_jarvis", verify=True))
+    assert model_versions(pretrained, Path(".")) is None
 
 
 def test_installing_models_without_a_learned_double_check_is_a_setup_problem(tmp_path):

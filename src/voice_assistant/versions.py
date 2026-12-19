@@ -31,6 +31,14 @@ HISTORY = "history.json"
 LOCK = ".lock"
 INSTALLED = "installed"  # the version name of config.toml's own pair
 MODEL, CHECK, ABOUT = "hey_tars.tflite", "hey_tars_check.json", "version.json"
+KINDS = (".tflite", ".onnx")  # microWakeWord's streaming models, and openWakeWord's (the open stage 1)
+
+
+def model_file(wake_model: str) -> str:
+    """A version's wake model file: MODEL for microWakeWord, hey_tars.onnx for an openWakeWord model."""
+    return Path(MODEL).with_suffix(Path(wake_model).suffix).name
+
+
 UNUSABLE = (OSError, ValueError, KeyError, TypeError)  # a file that's missing, cut short or not what it should be
 
 
@@ -60,7 +68,7 @@ class PairSource(Protocol):
 
 
 class FixedPair:
-    """config.toml's own pair, for a setup without versions (no learned double-check, or not a microWakeWord model)."""
+    """config.toml's own pair, for a setup without versions (no learned double-check, or a pretrained wake model)."""
 
     def __init__(self, pair: Pair):
         self._pair = pair
@@ -92,7 +100,11 @@ class ModelVersions:
             "threshold": threshold,
             "check_window_s": check_window_s,
         }
-        self.folder = learning_folder / "wake_models" / Path(check_model).parent.name
+        self.model = model_file(wake_model)
+        # The setup is named after the check's folder; an openWakeWord stage 1 keeps a history of its own, so switching
+        # between the two kinds of wake model never sets the other's versions aside.
+        setup = Path(check_model).parent.name + ("-open" if self.model.endswith(".onnx") else "")
+        self.folder = learning_folder / "wake_models" / setup
 
     def stamp(self) -> tuple:
         paths = [self.folder / HISTORY] + [self._root / self._installed[k] for k in ("wake_model", "check_model")]
@@ -131,10 +143,10 @@ class ModelVersions:
         )
 
     def install(self, folder: Path, based_on: str | None = None) -> str:
-        """Add a trained pair (a folder with MODEL, CHECK and ABOUT) and put it in use. With `based_on`, only if
-        that's still the version in use: the pair was tested against it. Returns the new version's name."""
+        """Add a trained pair (a folder with the wake model, CHECK and ABOUT) and put it in use. With `based_on`, only
+        if that's still the version in use: the pair was tested against it. Returns the new version's name."""
         about = json.loads((folder / ABOUT).read_text())
-        _check_pair(folder / MODEL, json.loads((folder / CHECK).read_text()), about)
+        _check_pair(folder / self.model, json.loads((folder / CHECK).read_text()), about)
         with self._changing():
             history = self._writable()
             active = self._in_use(history)[0].version
@@ -150,7 +162,7 @@ class ModelVersions:
             staging = self.folder / f".{name}.tmp"
             shutil.rmtree(staging, ignore_errors=True)
             staging.mkdir(parents=True)
-            for f in (MODEL, CHECK):
+            for f in (self.model, CHECK):
                 _copy(folder / f, staging / f)
             about = {**about, "ts": about.get("ts") or time.time(), "replaced": active}
             atomic_write(staging / ABOUT, json.dumps(about, indent=1))
@@ -219,15 +231,15 @@ class ModelVersions:
         folder = self.folder / entry["folder"]
         about = json.loads((folder / ABOUT).read_text())
         check = json.loads((folder / CHECK).read_text())
-        _check_pair(folder / MODEL, check, about, load_model)
+        _check_pair(folder / self.model, check, about, load_model)
         return Pair(
             entry["version"],
-            self._name(folder / MODEL),
+            self._name(folder / self.model),
             self._name(folder / CHECK),
             check,
             float(about["threshold"]),
             float(about["check_window_s"]),
-            folder / MODEL,
+            folder / self.model,
             about.get("note", ""),
             about.get("results"),
             float(about["ts"]),
@@ -294,7 +306,7 @@ class ModelVersions:
 def model_versions(cfg: Config, root: Path) -> ModelVersions | None:
     """The versions of the pair config.toml installs; None without a learned double-check to pair with."""
     w = cfg.wake
-    if not (w.verify and w.check_model and w.model.endswith(".tflite")):
+    if not (w.verify and w.check_model and w.model.endswith(KINDS)):
         return None
     return ModelVersions(root / cfg.learning.folder, root, w.model, w.check_model, w.threshold, w.check_window_s)
 
@@ -307,7 +319,7 @@ def pair_source(cfg: Config, root: Path) -> ModelVersions | FixedPair:
     check_model = w.check_model if w.verify else ""
     check = json.loads((root / check_model).read_text()) if check_model else None
     # A file, or the name of one of openWakeWord's pretrained models.
-    model = root / w.model if w.model.endswith((".tflite", ".onnx")) else Path(w.model)
+    model = root / w.model if w.model.endswith(KINDS) else Path(w.model)
     return FixedPair(
         Pair(
             INSTALLED,
@@ -345,9 +357,9 @@ def _check_pair(model: Path, check: dict, about: dict, load_model: bool = True) 
     if not (0 < float(about["threshold"]) < 1 and 0 < float(about["check_window_s"]) <= 10):
         raise ValueError(f"threshold {about['threshold']} or check window {about['check_window_s']} is out of range")
     if load_model:
-        from .wake import MicroWakeWordTrigger
+        from .wake import wake_word_trigger
 
-        MicroWakeWordTrigger(str(model), float(about["threshold"]))
+        wake_word_trigger(str(model), float(about["threshold"]))
     elif not model.is_file():
         raise FileNotFoundError(model)
 
