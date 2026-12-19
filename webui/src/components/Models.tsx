@@ -1,7 +1,8 @@
-import { metricChange, stamp } from "../format";
+import { useState } from "react";
+import { ago, metricChange, plural, stamp } from "../format";
 import { linkTo } from "../params";
 import { rollback, setTab, useStore } from "../store";
-import type { Metric } from "../types";
+import type { Listener, Metric } from "../types";
 import { PageHead, SecHead } from "./Blocks";
 import { Icon } from "./Icon";
 
@@ -16,6 +17,34 @@ function change(m: Metric) {
   return { text: `${c.diff > 0 ? "+" : "−"}${size}${unit}, ${c.verdict}`, verdict: c.verdict };
 }
 
+const KINDS: Record<string, string> = { "this machine": "This machine", atom: "Atom", pi: "Raspberry Pi" };
+const kindName = (kind: string) => KINDS[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+const roomName = (room: string) => room.charAt(0).toUpperCase() + room.slice(1);
+
+function ListenerRow({ l, now }: { l: Listener; now: number }) {
+  const firmware = l.on_device ? l.model.split(":").slice(1).join(":") : "";
+  return (
+    <div className="ver listener">
+      <div className="ver-name">{roomName(l.name)}</div>
+      <div>
+        {l.on_device ? (
+          <>
+            <div>{`Its own wake word, in its firmware${firmware ? ` ${firmware}` : ""}`}</div>
+            <div className="ver-when">Changed by flashing it. What it hears is double-checked here.</div>
+          </>
+        ) : (
+          <div>{l.model ? fileName(l.model) : "Its own wake word"}</div>
+        )}
+        <div className="ver-when">
+          {l.wakes ? `Last 7 days: ${plural(l.wakes, "wake")}, ${l.answered} answered` : "No wakes in the last 7 days"}
+        </div>
+        {l.last_seen != null && <div className="ver-when">{`Last connected ${ago(l.last_seen, now)}`}</div>}
+      </div>
+      <span className="in-use">{kindName(l.kind)}</span>
+    </div>
+  );
+}
+
 export function Models() {
   const s = useStore();
   const m = s.models;
@@ -23,10 +52,23 @@ export function Models() {
   const results = m?.results || [];
   const since = a ? a.version : "the version in use";
   const L = m?.learning;
+  const heard = m?.listeners ?? [];
+  const [now] = useState(() => Date.now() / 1000); // for "last connected": the page's own load is close enough
+  const open = a?.wake_model.endsWith(".onnx");
   return (
     <>
       <PageHead title="Models" sub="The wake word TARS listens for, and how each version tested." />
-      <SecHead title="In use" />
+      {heard.length > 1 && (
+        <>
+          <SecHead title="What listens" />
+          <div className="history">
+            {heard.map(l => (
+              <ListenerRow key={`${l.kind}:${l.name}`} l={l} now={now} />
+            ))}
+          </div>
+        </>
+      )}
+      <SecHead title={heard.length > 1 ? "This machine's models" : "In use"} />
       {a ? (
         <dl className="kv">
           <dt>Version</dt>
@@ -152,7 +194,11 @@ export function Models() {
         </summary>
         <div className="inner">
           <p className="muted">Training runs on a bigger machine, in the TARS folder:</p>
-          <pre className="cmd">uv run --group training python -m training.household</pre>
+          <pre className="cmd">
+            {open
+              ? 'uv run --group training python -m training.household \\\n  --train-args "--start ~/tars-training/open_model"'
+              : "uv run --group training python -m training.household"}
+          </pre>
           <p className="hint">
             It learns from the wakes you've answered since {since}, tests the new pair against the one in use, and
             installs it only if it's better. More in training/README.md.

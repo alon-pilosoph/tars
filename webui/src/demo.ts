@@ -875,6 +875,29 @@ function build(): DemoData {
       learning: empty
         ? { real: 0, not_real: 0, missed: 0, to_review: 0 }
         : { real: 9, not_real: 2, missed: 3, to_review: 4 },
+      // As listeners.py: this machine's microphone, then a bedroom Atom that runs the wake word itself.
+      listeners: empty
+        ? []
+        : [
+            {
+              name: "living room",
+              kind: "this machine",
+              model: `${pair}/hey_tars.tflite`,
+              on_device: false,
+              last_seen: null,
+              wakes: 214,
+              answered: 38,
+            },
+            {
+              name: "bedroom",
+              kind: "atom",
+              model: "atom:2026.10.2",
+              on_device: true,
+              last_seen: now - 240,
+              wakes: 17,
+              answered: 6,
+            },
+          ],
     },
   };
 }

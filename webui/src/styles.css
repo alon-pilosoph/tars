@@ -1375,6 +1375,9 @@ select {
 .ver-name {
   font: 400 22px/1.2 var(--serif);
 }
+.ver.listener {
+  grid-template-columns: 150px minmax(0, 1fr) auto; /* a room's name, which is longer than a version's */
+}
 .ver-when {
   font-size: 13px;
   color: var(--muted);
@@ -1798,7 +1801,8 @@ pre.cmd {
   .kv dd {
     margin-bottom: 10px;
   }
-  .ver {
+  .ver,
+  .ver.listener {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .ver > :first-child {
