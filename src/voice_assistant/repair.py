@@ -172,9 +172,13 @@ it says it changes; empty when none does or you aren't sure.
 - title: the problem in two to five plain words, as a heading ("Toggling the AC blind", "False wakes from the TV").
 - message: what you'd tell them about it, in your own voice, in two or three short sentences: what happened, in \
 plain words and from their side (who asked for what, roughly when: "last night", "yesterday morning"), why, in a \
-clause, and then the change you'd make, starting "I'd". When a known cause was fixed and has happened again since, \
-say it came back after the fix. Speak to the reader as "you" when it was them; others by name. No log or code words \
-(tool, log, state, IR, STT, entity, latency, timeout): say it as you would at home. At most 400 characters."""
+clause, and then the change you'd make, starting "I'd". You are TARS: always "I" and "me", never "TARS". The \
+change must be concrete enough to build: what you'd do differently, and when ("I'd check whether the AC is on before \
+pressing its power button, and ask you when I can't tell"), never "fix it", "improve" or "make it better"; take it \
+from the mistakes' changes, and from their causes when they have none. When a known cause was fixed and has happened \
+again since, say it came back after the fix. Speak to the reader as "you" when it was them; others by name. No log or \
+code words (tool, log, state, IR, STT, entity, latency, timeout): say it as you would at home. At most 400 \
+characters."""
 
 
 class Repair:

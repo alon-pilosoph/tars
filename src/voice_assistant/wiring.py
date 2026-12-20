@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from .stt import Transcriber
 
 OPENAI_TIMEOUT_S = 15.0
+BACKGROUND_TIMEOUT_S = 120.0
 BROWSER_TIMEOUT_S = 120.0  # a browser turn at high effort over a long errand's pages
 QUICK_TIMEOUT_S = 4.0  # the quick brain's replies take well under a second
 # A model at home loads on its first request after an idle spell: seconds, more on a CPU.
@@ -79,13 +80,14 @@ def keyed(cfg: Config, root: Path) -> Config:
     return cfg
 
 
-def make_openai_client(env_path: Path):
+def make_openai_client(env_path: Path, timeout: float = OPENAI_TIMEOUT_S):
     from openai import OpenAI
 
     key = api_key(env_path, OPENAI_KEY)
     # The SDK default is 10 minutes per request plus 2 retries. A voice assistant should give up quickly, so a dropped
-    # connection costs one "that didn't work" rather than a frozen assistant.
-    return OpenAI(api_key=key, timeout=OPENAI_TIMEOUT_S, max_retries=1)
+    # connection costs one "that didn't work" rather than a frozen assistant. Work nobody waits on (self-repair's
+    # morning look, which writes every cause up) passes a longer `timeout`.
+    return OpenAI(api_key=key, timeout=timeout, max_retries=1)
 
 
 def make_browser_client(env_path: Path):
@@ -1367,7 +1369,7 @@ def make_repair(cfg: Config, root: Path, store):
     from .reflect import openai_asker
     from .repair import SCHEMA, TIDY_SCHEMA, Repair, git_changes, journal
 
-    client = make_openai_client(env)
+    client = make_openai_client(env, BACKGROUND_TIMEOUT_S)  # nobody waits on it, and the morning one writes a lot
     ask = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "repair")
     tidy = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, TIDY_SCHEMA, "repair_tidy")
     log = journal([unit for _, unit in PROCESSES.values()])
