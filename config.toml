@@ -558,6 +558,9 @@ label = "wish"
 tries = 3
 # The most builds started in 30 days.
 monthly = 4
+# Where a wish is built: "github" (.github/workflows/wish.yml, from an issue) or "home" (the fixer, [repair] fix,
+# on this machine: it sees the house's own setup, and no issue is posted).
+builder = "github"
 # TARS's own ideas: once a night (after 4:00) it reads back its day and offers the maintainers what it could do
 # better, with a Build it button when the rest of [wishes] is on, or as a plain suggestion when it isn't. Never
 # about music; nothing posted to GitHub names anyone. Needs [household] maintainers and an OpenAI key.
@@ -569,11 +572,26 @@ ideas_a_night = 1
 [repair]
 # Self-repair (docs/self-repair.md). `notice`: TARS goes back over each conversation once it's over for what went
 # wrong in it (someone asked again or pushed back, an answer failed or was slow, trouble in the log), and each
-# morning after `morning_hour` the maintainers ([household]) get the morning report on Telegram: a line a cause, with
-# Worth fixing and Not a problem buttons. A conversation with no such sign costs nothing; one with a sign, one
-# request to [llm] model.
+# morning after `morning_hour` the maintainers ([household]) are asked on Telegram about each new cause, once, the
+# worst first and at most `most_a_morning`: what happened, as TARS would tell it, the change it would make, and Do
+# it and Leave it buttons. On Sundays, the week summed up. A conversation with no such sign costs nothing; one with a
+# sign, one request to [llm] model, and the morning one more.
 notice = false
 morning_hour = 8
+most_a_morning = 2
+# The fixer (docs/self-repair.md#the-fixer): Do it has Claude Code build the fix on this machine, in a Docker
+# container that sees a fresh checkout and the evidence, nothing else of the house, and reaches only Anthropic. TARS
+# checks it for the household's own words, then pushes a claude/fix- branch of `repo` and opens a pull request.
+# Needs Docker, the image (`docker build -t tars-fixer deploy/fixer`), and two tokens in .env: a fine-grained GitHub
+# token for `repo` alone under `secret`, and a Claude one (`claude setup-token`) under `claude_secret`.
+fix = false
+repo = ""
+secret = "GITHUB_TOKEN"
+claude_secret = "CLAUDE_CODE_OAUTH_TOKEN"
+image = "tars-fixer"
+tries = 3            # runs of one fix at most: the first, then one each time CI fails
+monthly = 12         # runs started in 30 days, at most
+private_words = []   # besides people's names and the house's host names: never in a pull request
 
 
 [bodies]

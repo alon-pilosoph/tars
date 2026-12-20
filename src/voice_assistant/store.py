@@ -38,7 +38,8 @@ LOOKED_BACK = """CREATE TABLE looked_back (
     tries INTEGER NOT NULL DEFAULT 0 -- looks that failed since the last that worked
 )"""
 
-MISTAKES = """CREATE TABLE mistakes (
+# As self-repair shipped (a step that has shipped never changes); MISTAKES is it now.
+MISTAKES_V1 = """CREATE TABLE mistakes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,                -- when it was found (repair.py)
     conversation_id INTEGER NOT NULL,
@@ -53,6 +54,49 @@ MISTAKES = """CREATE TABLE mistakes (
     verdict TEXT,                    -- fix | fine, a maintainer's tap; NULL: no answer yet
     verdict_by TEXT,
     verdict_at REAL
+)"""
+MISTAKES = """CREATE TABLE mistakes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,                -- when it was found (repair.py)
+    conversation_id INTEGER NOT NULL,
+    turn_id INTEGER,                 -- where it went wrong, if the model said
+    signs TEXT NOT NULL,             -- what brought the conversation to the model: "asked again at turn 12, ..."
+    wanted TEXT NOT NULL,            -- what the person wanted
+    happened TEXT NOT NULL,          -- what TARS did instead
+    cause TEXT NOT NULL,             -- the likely cause
+    cause_key TEXT NOT NULL,         -- a slug for the cause: the same cause seen twice is one line in the report
+    not_code INTEGER NOT NULL DEFAULT 0, -- 1: not the code's to fix (a device off, an outage)
+    told REAL,                       -- when the morning report had it; NULL: not yet
+    verdict TEXT,                    -- fix | fine | fixed, its cause's answer; NULL: none yet
+    verdict_by TEXT,
+    verdict_at REAL,
+    severity TEXT,                   -- state | wrong | repeat | slow | other: how much it mattered to the person
+    proposal TEXT                    -- the change TARS would make, in plain words
+)"""
+CAUSES = """CREATE TABLE causes (
+    key TEXT PRIMARY KEY,            -- a mistake's cause_key (repair.py)
+    title TEXT NOT NULL,             -- the cause, in a few plain words: "False wakes"
+    asked REAL,                      -- when a maintainer was asked about it; NULL: never (each cause is asked once)
+    verdict TEXT,                    -- fix (Do it) | fine (Leave it); NULL: no answer yet
+    verdict_by TEXT,
+    verdict_at REAL,
+    fixed_at REAL                    -- when its fix was installed: a mistake after it, and it's asked again
+)"""
+FIXES = """CREATE TABLE fixes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,                -- when a maintainer said to build it (fixer.py)
+    kind TEXT NOT NULL,              -- repair: a cause's fix | wish: a wish built at home
+    ref TEXT NOT NULL,               -- the cause's key, or the wish's id
+    title TEXT NOT NULL,             -- what it is, in a few words
+    state TEXT NOT NULL,             -- queued | running | waiting | ready | merged | installed | failed
+    branch TEXT,                     -- claude/fix-<id>-...
+    pr INTEGER,
+    head TEXT,                       -- the pull request's latest commit, as last seen
+    sha TEXT,                        -- its merge commit
+    tries INTEGER NOT NULL DEFAULT 0, -- runs of the fixer: the first, then one each time CI failed
+    checked TEXT,                    -- the commit it was last sent back for
+    moved REAL,                      -- when it last moved: a run, a new commit
+    note TEXT                        -- why it failed, when it did
 )"""
 REPAIR_CHECKED = """CREATE TABLE repair_checked (
     conversation_id INTEGER PRIMARY KEY,
@@ -395,6 +439,8 @@ TABLES = {
     "never_learn": NEVER_LEARN,
     "mistakes": MISTAKES,
     "repair_checked": REPAIR_CHECKED,
+    "causes": CAUSES,
+    "fixes": FIXES,
 }
 INDEXES = [
     "CREATE INDEX events_ts ON events(ts)",
@@ -654,7 +700,13 @@ MIGRATIONS = [
         "ALTER TABLE skills ADD COLUMN before TEXT",
         "ALTER TABLE skills ADD COLUMN keep_asking INTEGER NOT NULL DEFAULT 0",
     ],
-    [MISTAKES, REPAIR_CHECKED],  # self-repair: what went wrong, found by going back over conversations (repair.py)
+    [MISTAKES_V1, REPAIR_CHECKED],  # self-repair: what went wrong, found by going back over conversations (repair.py)
+    [  # self-repair asks about each cause once, with the change it would make, and the fixer builds it (fixer.py)
+        "ALTER TABLE mistakes ADD COLUMN severity TEXT",
+        "ALTER TABLE mistakes ADD COLUMN proposal TEXT",
+        CAUSES,
+        FIXES,
+    ],
 ]
 
 

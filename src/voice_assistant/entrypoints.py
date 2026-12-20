@@ -40,6 +40,7 @@ from .wiring import (
     make_continuity,
     make_errands,
     make_event_log,
+    make_fixer,
     make_ha_config,
     make_health,
     make_home,
@@ -468,17 +469,34 @@ def telegram(cfg: Config, root: Path) -> None:
     from .approvals import tap_listener as approval_taps
 
     tars.listen_first(approval_taps(events.store.folder, tars.bot))
+    fixer = make_fixer(cfg, root, events, wishes)
     if cfg.repair.notice:
-        from .repair import Repair
+        from .health import PROCESSES
+        from .repair import Repair, journal
         from .repair import tap_listener as repair_taps
 
-        answers = Repair(events.store, None, None, None, cfg.repair.morning_hour)  # only answers taps here
-        tars.listen_first(repair_taps(answers, maintainer_chats(cfg), tars.bot))
+        # Only answers taps here, and hands the fixer a cause's evidence: its conversations, with the log.
+        answers = Repair(events.store, None, journal([u for _, u in PROCESSES.values()]), None, cfg.repair.morning_hour)
+        fix = None
+        if fixer:
+            from .fixer import REPAIR
+
+            def fix(cause: dict) -> str:
+                brief, files = answers.brief(cause["key"])
+                return fixer.ask(REPAIR, cause["key"], cause["title"], brief, files)
+
+        tars.listen_first(repair_taps(answers, maintainer_chats(cfg), tars.bot, fix))
     if wishes:
         from .wishes import tap_listener
 
+        if fixer and cfg.wishes.builder == "home":
+            from .fixer import WISH
+
+            wishes.home = lambda wish_id, title, body: fixer.ask(WISH, str(wish_id), title, f"# {title}\n\n{body}", {})
         tars.listen_first(tap_listener(wishes, list(maintainer_chats(cfg).values()), tars.bot))
         wishes.start()
+    if fixer:
+        fixer.start()
     if queue:
         make_errands(cfg, root, make_browser_client(env), queue, tars, tools, presence).serve()
     try:
@@ -486,6 +504,8 @@ def telegram(cfg: Config, root: Path) -> None:
     finally:
         if wishes:
             wishes.close()
+        if fixer:
+            fixer.close()
 
 
 def ha_config_pass(cfg: Config, root: Path) -> None:

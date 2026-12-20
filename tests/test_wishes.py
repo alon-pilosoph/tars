@@ -651,6 +651,7 @@ FENCED_IN_WISH_MD = [
     "deploy/voice-assistant-telegram.service",
     "src/voice_assistant/updater.py",
     "src/voice_assistant/wishes.py",
+    "src/voice_assistant/fixer.py",
     "src/voice_assistant/draft.py",
     "src/voice_assistant/homenet.py",
     "src/voice_assistant/browser/gate.py",
@@ -671,7 +672,8 @@ def test_ci_fences_off_what_wish_md_tells_the_agent_not_to_change():
                  "docs/wishes.md", "src/voice_assistant/wishes_more.py", "examples/deploy/x.py"]:  # fmt: skip
         assert not fence.search(path), path
     told = (ROOT / ".github/wish.md").read_text()
-    for name in ["`.github/`", "`deploy/`", "`updater.py`", "`wishes.py`", "`draft.py`", "`homenet.py`",
+    for name in ["`.github/`", "`deploy/`", "`updater.py`", "`wishes.py`", "`fixer.py`", "`draft.py`", "`homenet.py`",
                  "`browser/gate.py`", "`browser/money.py`", "`browser/vault.py`", "`wish fence`"]:  # fmt: skip
         assert name in told, name
     assert "startsWith(github.head_ref, 'claude/issue-')" in ci and "--no-renames" in ci
+    assert "startsWith(github.head_ref, 'claude/fix-')" in ci

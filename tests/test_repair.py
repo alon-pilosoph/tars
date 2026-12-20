@@ -171,91 +171,159 @@ def test_overheard_music_and_old_conversations_are_never_read(log, convos, now, 
     assert not model.asked
 
 
-def test_each_morning_one_report_a_line_a_cause_and_none_on_a_good_day(log, convos, now, told):
-    model = Model(wrong(), wrong(), wrong(cause_key="stt-misheard-name", happened="Heard Dana as Donna"))
-    repair = make(log, model, now, told)
+def three_causes(log, convos, now, told, **kw):
+    """Three causes from three conversations last evening: a light said off that wasn't (state), a slow answer,
+    a name misheard (repeat); the repair that found them."""
+    model = Model(
+        wrong(severity="slow", cause_key="slow-weather", happened="Took 6 s on the weather"),
+        wrong(severity="state", proposal="Check the light after switching it, and say so when I can't"),
+        wrong(severity="repeat", cause_key="stt-misheard-name", happened="Heard Dana as Donna"),
+    )
+    repair = make(log, model, now, told, **kw)
     for at in (EVENING, EVENING + 60, EVENING + 120):
         chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=at)
-    log.store.write(
-        "INSERT INTO events (ts, kind) VALUES (?, ?)", (EVENING + 10, NEAR_MISS)
-    )  # a "hey TARS" missed, said again 4 s later
-    log.store.write("INSERT INTO events (ts, kind, outcome) VALUES (?, ?, ?)", (EVENING + 14, WAKE, ANSWER))
-    log.store.write("INSERT INTO events (ts, kind) VALUES (?, ?)", (EVENING + 500, NEAR_MISS))  # a lone one
-    log.store.write("INSERT INTO events (ts, kind) VALUES (?, ?)", (EVENING + 12, NEAR_MISS))  # the same one, again
     later(now, 3600)
     repair.tick()
+    return repair
+
+
+def test_each_morning_asks_about_each_new_cause_once_the_worst_first_two_at_most(log, convos, now, told):
+    repair = three_causes(log, convos, now, told)
     assert not told.sent  # not morning yet
     now[0] = MORNING
     repair.tick()
-    [(first, first_rows), (last, last_rows)] = told.sent  # a message a cause, each with its own buttons
-    assert first.startswith("2 things to look at") and "Heard Dana as Donna" in first
-    assert "(2 times)" in last and "Probably missed 1" in last and "to look at" not in last
-    for rows in (first_rows, last_rows):
-        assert [[label for label, _ in row] for row in rows] == [["Worth fixing", "Not a problem"]]
-    noticed = datetime.fromtimestamp(EVENING + 3600).astimezone().strftime("%a %H:%M")
-    assert noticed not in first  # when it went wrong, not when it was noticed
-    when = datetime.fromtimestamp(EVENING + 121).astimezone().strftime("%a %H:%M")
-    assert f"Conversation 3, {when}" in first
+    [(first, first_rows), (second, _)] = told.sent  # a message a cause, the worst first, each with its buttons
+    assert first.startswith("Said it was off; it stayed on") and "I'd check the light after switching it" in first
+    assert "Heard Dana as Donna" in second and "Took 6 s" not in first + second  # two a morning: slow waits
+    assert [[label for label, _ in row] for row in first_rows] == [["Do it", "Leave it"]]
+    when = datetime.fromtimestamp(EVENING + 61).astimezone().strftime("%a %H:%M")
+    assert when in first  # when it went wrong, not when it was noticed
     repair.tick()
     assert len(told.sent) == 2  # once a day
-    now[0] = MORNING + 86400
+    log.store.write("INSERT INTO events (ts, kind) VALUES (?, ?)", (EVENING + 10, NEAR_MISS))  # missed, said again
+    log.store.write("INSERT INTO events (ts, kind, outcome) VALUES (?, ?, ?)", (EVENING + 14, WAKE, ANSWER))
+    log.store.write("INSERT INTO events (ts, kind) VALUES (?, ?)", (EVENING + 500, NEAR_MISS))  # a lone one
+    now[0] = MORNING + 86400  # Sunday: the slow one, and the week
     repair.tick()
-    assert len(told.sent) == 2  # nothing new: nothing sent
+    [(slow, slow_rows), (week, week_rows)] = told.sent[2:]
+    assert "Took 6 s" in slow and slow_rows and not week_rows
+    assert week.startswith("This week:")
+    assert "Home assistant timeout: 1 (week before: 0); waiting for your answer" in week
+    assert '"Hey TARS" probably missed and said again: 1' in week
+    now[0] = MORNING + 2 * 86400
+    repair.tick()
+    assert len(told.sent) == 4  # nothing new: nothing sent
+    assert {c["key"] for c in log.store.rows("SELECT key FROM causes WHERE asked IS NOT NULL")} == {
+        "home-assistant-timeout",
+        "stt-misheard-name",
+        "slow-weather",
+    }
 
 
-def test_a_maintainers_tap_marks_the_cause_and_takes_that_line_s_buttons_away(log, convos, now, told):
-    repair = make(log, Model(wrong(), wrong(), wrong(cause_key="slow-weather")), now, told)
-    for at in (EVENING, EVENING + 60, EVENING + 120):
-        chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=at)
-    later(now)
+def test_a_cause_asked_about_is_only_counted_after_unless_it_came_back_after_its_fix(log, convos, now, told):
+    model = Model(wrong(), wrong(), wrong())
+    repair = make(log, model, now, told)
+    chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"))
+    later(now, 3600)
     repair.tick()
     now[0] = MORNING
     repair.tick()
-    rows = [row for _, rows in told.sent for row in rows]
+    [m] = log.store.rows("SELECT id FROM mistakes")
+    assert repair.answer(f"{TAP}{FINE}:{m['id']}", "Sam")["verdict"] == FINE
+    chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=now[0])
+    now[0] += QUIET_S + 60
+    repair.tick()
+    now[0] = MORNING + 86400 - 3600
+    repair.tick()
+    now[0] = MORNING + 86400
+    repair.tick()
+    [_, (week, _)] = told.sent  # only counted, on Sunday
+    assert "Home assistant timeout: 2 (week before: 0); you said leave it" in week
+    log.store.write("UPDATE causes SET verdict=?, fixed_at=?", (FIX, now[0]))  # fixed, and installed
+    chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=now[0] + 60)
+    now[0] += QUIET_S + 600
+    repair.tick()
+    now[0] = MORNING + 2 * 86400
+    repair.tick()
+    [(back, rows)] = told.sent[2:]
+    assert "Said it was off" in back and rows  # it came back after its fix: asked again
+    assert log.store.row("SELECT verdict, fixed_at FROM causes") == {"verdict": None, "fixed_at": None}
+
+
+def test_what_isnt_the_code_s_is_asked_about_once_it_happens_twice_in_a_week(log, convos, now, told):
+    outage = {"cause_key": "boiler-unreachable", "not_code": True, "happened": "Couldn't reach the boiler"}
+    repair = make(log, Model(wrong(**outage), wrong(**outage)), now, told)
+    chat(convos, ("Sam", "Boiler on"), ("TARS", "I couldn't reach it."), ("Sam", "No, try again"))
+    later(now, 3600)
+    repair.tick()
+    now[0] = MORNING
+    repair.tick()
+    assert not told.sent  # once is an outage
+    chat(convos, ("Sam", "Boiler on"), ("TARS", "I couldn't reach it."), ("Sam", "No, try again"), at=now[0])
+    now[0] += QUIET_S + 60
+    repair.tick()
+    now[0] = MORNING + 86400 - 3600 * 2
+    repair.tick()
+    now[0] = MORNING + 86400
+    repair.tick()
+    [(text, rows), _] = told.sent  # twice in a week: asked, and Sunday's summary
+    assert "Couldn't reach the boiler" in text and rows
+
+
+def test_a_maintainers_tap_answers_the_cause_and_do_it_hands_it_to_the_fixer(log, convos, now, told):
+    repair = three_causes(log, convos, now, told)
+    now[0] = MORNING
+    repair.tick()
 
     class Bot:
         def __init__(self):
-            self.rows, self.answered = None, []
+            self.dropped, self.answered, self.said = [], [], []
 
         def answer_tap(self, tap_id):
             self.answered.append(tap_id)
 
-        def set_rows(self, chat, message_id, rows):
-            self.rows = (chat, message_id, rows)
+        def drop_buttons(self, chat, message_id):
+            self.dropped.append((chat, message_id))
 
-    bot = Bot()
-    take = tap_listener(repair, {"Sam": 1}, bot)
-    markup = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in rows]}
-    fine = next(d for row in rows for t, d in row if d.startswith(f"{TAP}{FINE}"))
-    assert take({"callback_query": {"id": "a", "data": fine, "from": {"id": 2}, "message": {}}})  # not a maintainer
-    assert log.store.rows("SELECT * FROM mistakes WHERE verdict IS NOT NULL") == []
-    tap = {"id": "b", "data": fine, "from": {"id": 1}, "message": {"message_id": 7, "reply_markup": markup}}
-    assert take({"callback_query": tap})
-    marked = log.store.rows("SELECT cause_key, verdict, verdict_by FROM mistakes WHERE verdict IS NOT NULL")
-    assert {(m["cause_key"], m["verdict"], m["verdict_by"]) for m in marked} == {("slow-weather", FINE, "Sam")}
-    chat_id, message_id, left = bot.rows
-    assert (
-        (chat_id, message_id) == (1, 7)
-        and len(left) == 1
-        and all(":" + fine.split(":")[-1] not in d for _, d in left[0])
-    )
-    assert not take({"callback_query": {"id": "c", "data": "wish:3"}})  # someone else's button
-    fix = left[0][0][1]
-    assert fix.startswith(f"{TAP}{FIX}") and repair.answer(fix, "Sam") == FIX
+        def send(self, chat, text):
+            self.said.append((chat, text))
+
+    bot, handed = Bot(), []
+    take = tap_listener(repair, {"Sam": 1}, bot, fix=lambda cause: handed.append(cause) or "On it.")
+    [first_rows, second_rows] = [rows for _, rows in told.sent]
+    fix, _ = (d for _, d in first_rows[0])
+    _, leave = (d for _, d in second_rows[0])
+    assert take({"callback_query": {"id": "a", "data": fix, "from": {"id": 2}, "message": {}}})  # not a maintainer
+    assert log.store.rows("SELECT * FROM causes WHERE verdict IS NOT NULL") == [] and not handed
+    assert take({"callback_query": {"id": "b", "data": fix, "from": {"id": 1}, "message": {"message_id": 7}}})
+    [cause] = handed
+    assert cause["key"] == "home-assistant-timeout" and cause["verdict"] == FIX and cause["verdict_by"] == "Sam"
+    assert bot.dropped == [(1, 7)] and bot.said == [(1, "On it.")]
+    assert take({"callback_query": {"id": "c", "data": leave, "from": {"id": 1}, "message": {"message_id": 8}}})
+    assert "won't ask about it again" in bot.said[-1][1] and len(handed) == 1
+    marked = log.store.rows("SELECT cause_key, verdict FROM mistakes WHERE verdict IS NOT NULL ORDER BY id")
+    assert {(m["cause_key"], m["verdict"]) for m in marked} == {
+        ("home-assistant-timeout", FIX),
+        ("stt-misheard-name", FINE),
+    }
+    assert not take({"callback_query": {"id": "d", "data": "wish:3"}})  # someone else's button
+    without = tap_listener(repair, {"Sam": 1}, bot)  # the fixer off
+    take = without({"callback_query": {"id": "e", "data": fix, "from": {"id": 1}, "message": {"message_id": 7}}})
+    assert "isn't switched on" in bot.said[-1][1]
 
 
-def test_what_was_not_a_problem_is_shown_to_the_model_next_time(log, convos, now, told):
-    model = Model(wrong(cause_key="slow-weather", happened="Took 6 s on the weather"))
-    repair = make(log, model, now, told)
-    chat(convos, ("Sam", "Weather?"), ("TARS", "Sunny."), ("Sam", "No, tomorrow's"))
-    later(now)
+def test_the_fixer_is_handed_the_cause_s_conversations_with_the_log(log, convos, now, told):
+    lines = ["20:00:01 (home: couldn't reach Home Assistant: ReadTimeout)", "20:00:02 Robin (Telegram): hello"]
+    repair = make(log, Model(wrong(), wrong()), now, told, lines)
+    for at in (EVENING, EVENING + 60):
+        chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=at)
+    later(now, 3600)
     repair.tick()
-    [m] = log.store.rows("SELECT id FROM mistakes")
-    repair.answer(f"{TAP}{FINE}:{m['id']}", "Sam")
-    chat(convos, ("Sam", "Weather?"), ("TARS", "Sunny."), ("Sam", "No, tomorrow's"), at=now[0])
-    later(now, 2 * QUIET_S + 600)
-    repair.tick()
-    assert "Took 6 s on the weather" in model.asked[-1]
+    brief, files = repair.brief("home-assistant-timeout")
+    assert brief.startswith("The problem: Home assistant timeout.") and "Said it was off" in brief
+    assert sorted(files) == ["conversation-1.txt", "conversation-2.txt"]
+    assert "ReadTimeout" in files["conversation-1.txt"] and "Robin (Telegram)" not in files["conversation-1.txt"]
+    assert "Sam: No, they're on" in files["conversation-2.txt"]
 
 
 def test_the_journal_reads_the_span_and_drops_the_prefix(monkeypatch):
@@ -286,14 +354,16 @@ def test_an_answer_with_a_turn_it_wasn_t_shown_or_no_happened_is_handled(log, co
     assert m["turn_id"] is None  # not a turn it was shown
 
 
-def test_the_morning_tidy_up_merges_one_cause_keyed_twice_and_leaves_out_what_was_fixed_since(log, convos, now, told):
+def test_the_morning_look_groups_one_cause_keyed_twice_writes_it_up_and_leaves_out_what_was_fixed(
+    log, convos, now, told
+):
     model = Model(
         wrong(cause_key="purifier-offline", happened="Couldn't reach the purifier", not_code=True),
         wrong(cause_key="network-outage", happened="Couldn't reach the purifier again", not_code=True),
         wrong(cause_key="panel-dns", happened="The panel never showed the photo"),
         wrong(cause_key="drawing-text-only", happened="Drew from words, not the photo"),
-        wrong(cause_key="false-wake", happened="Woke on the TV"),
-        wrong(cause_key="slow-timer", happened="Took 9 s to set a timer"),
+        wrong(cause_key="false-wake", happened="Woke on the TV", severity="other"),
+        wrong(cause_key="slow-timer", happened="Took 9 s to set a timer", severity="slow"),
     )
     repair = make(log, model, now, told)
     for i in range(6):
@@ -302,14 +372,19 @@ def test_the_morning_tidy_up_merges_one_cause_keyed_twice_and_leaves_out_what_wa
     repair.tick()
     repair.tick()  # five a tick
     ids = [m["id"] for m in log.store.rows("SELECT id FROM mistakes ORDER BY id")]
+    log.store.write("INSERT INTO causes (key, title, asked, verdict) VALUES ('tv-wakes', 'False wakes', 1, 'fine')")
     merged = {"commit": "abc1234", "at": EVENING + 1800, "text": "Panel: draw from a photo (#9)\nThe body."}
     before = {"commit": "def5678", "at": EVENING - 60, "text": "Timers: faster (#8)"}  # merged before: fixes nothing
+
+    def group(ids, fixed_by="", cause_key="", title="", message=""):
+        return {"ids": ids, "fixed_by": fixed_by, "cause_key": cause_key, "title": title, "message": message}
+
     tidy = Model({
         "groups": [
-            {"ids": ids[:2], "fixed_by": ""},
-            {"ids": ids[2:4], "fixed_by": "abc1234"},
-            {"ids": [ids[5]], "fixed_by": "def5678"},
-            {"ids": [ids[4], 999], "fixed_by": "nope"},
+            group(ids[:2], title="Purifier offline", message="The purifier dropped off twice."),
+            group(ids[2:4], "abc1234"),
+            group([ids[5]], "def5678", title="Slow timers", message="Setting a timer took 9 s. I'd keep it short."),
+            group([ids[4], 999], "nope", cause_key="tv-wakes"),
         ]
     })  # fmt: skip
     asked = []
@@ -319,22 +394,26 @@ def test_the_morning_tidy_up_merges_one_cause_keyed_twice_and_leaves_out_what_wa
         return [merged, before]
 
     repair = make(log, model, now, told, tidy=tidy, changes=changes)
+    repair.readers = ["Sam"]
     now[0] = MORNING
     repair.tick()
     assert asked == [EVENING]  # since the oldest went wrong
-    assert "abc1234" in tidy.asked[0] and "Couldn't reach the purifier again" in tidy.asked[0]
-    [(slow, slow_rows), (wake, _)] = told.sent
-    assert slow.startswith("2 things to look at") and "Took 9 s" in slow and slow_rows
-    assert "Woke on the TV" in wake and "photo" not in slow + wake.split("Already fixed since")[0]
-    assert "Not the code's to fix:\n- Couldn't reach the purifier again (2 times)" in wake
-    assert "Already fixed since:\n- Drew from words, not the photo (2 times): Panel: draw from a photo (#9)" in wake
+    text = tidy.asked[0]
+    assert "abc1234" in text and "Couldn't reach the purifier again" in text and "You're writing to Sam" in text
+    assert "- tv-wakes: False wakes (they said leave it)" in text and "with Sam" in text
+    [(slow, slow_rows), (outage, _)] = told.sent  # the wake was answered, the photo fixed; slow is worse
+    assert slow == "Setting a timer took 9 s. I'd keep it short." and slow_rows
+    assert outage == "The purifier dropped off twice."  # not the code's, but twice in a week
     rows = {m["id"]: m for m in log.store.rows("SELECT * FROM mistakes")}
     assert rows[ids[0]]["cause_key"] == rows[ids[1]]["cause_key"] == "network-outage"  # one tap marks both
+    assert rows[ids[4]]["cause_key"] == "tv-wakes"  # the known cause it is
     assert {rows[i]["verdict"] for i in ids[2:4]} == {FIXED} and rows[ids[2]]["verdict_by"] == "abc1234"
     assert rows[ids[5]]["verdict"] is None and all(rows[i]["told"] for i in ids)
+    titles = {c["key"]: c["title"] for c in log.store.rows("SELECT key, title FROM causes")}
+    assert titles["network-outage"] == "Purifier offline" and titles["slow-timer"] == "Slow timers"
 
 
-def test_a_report_with_everything_fixed_since_sends_nothing_and_a_failed_tidy_up_groups_by_key(log, convos, now, told):
+def test_a_morning_with_everything_fixed_since_sends_nothing_and_a_failed_look_groups_by_key(log, convos, now, told):
     repair = make(log, Model(wrong(), wrong()), now, told)
     for at in (EVENING, EVENING + 60):
         chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=at)
@@ -342,27 +421,23 @@ def test_a_report_with_everything_fixed_since_sends_nothing_and_a_failed_tidy_up
     repair.tick()
     ids = [m["id"] for m in log.store.rows("SELECT id FROM mistakes ORDER BY id")]
     change = {"commit": "abc1234", "at": EVENING + 600, "text": "Lights: check the state (#9)"}
-    repair = make(
-        log,
-        Model(),
-        now,
-        told,
-        tidy=Model({"groups": [{"ids": ids, "fixed_by": "abc1234"}]}),
-        changes=lambda s: [change],
-    )
+    fixed = {"ids": ids, "fixed_by": "abc1234", "cause_key": "", "title": "", "message": ""}
+    repair = make(log, Model(), now, told, tidy=Model({"groups": [fixed]}), changes=lambda s: [change])
     now[0] = MORNING
     repair.tick()
     assert not told.sent
 
     chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=MORNING)
     chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=MORNING + 60)
-    repair = make(log, Model(wrong(), wrong()), now, told, tidy=Model(RuntimeError("down")), changes=lambda s: [])
+    other = {"cause_key": "lights-unchecked"}
+    repair = make(log, Model(wrong(**other), wrong(**other)), now, told, tidy=Model(RuntimeError("down")))
     now[0] = MORNING + 3600
     repair.tick()
     now[0] = MORNING + 86400
     repair.tick()
-    [(text, rows)] = told.sent
-    assert "(2 times)" in text and rows
+    [(text, rows), (week, _)] = told.sent
+    assert "(2 times, the last" in text and "\nWhy: Home Assistant timed out" in text and rows
+    assert "Lights unchecked: 2" in week
 
 
 def test_the_model_sees_open_causes_and_one_conversation_keeps_a_cause_once(log, convos, now, told):

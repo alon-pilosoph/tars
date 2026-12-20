@@ -1,13 +1,13 @@
 # Self-repair
 
-> **Status:** phase 1 (noticing) is built: `[repair] notice`. Phases 2 and 3 (the fixer) are planned.
+> **Status:** built. Noticing and the morning report: `[repair] notice`. The fixer: `[repair] fix`, off by default.
 
-Today a maintainer finds out something went wrong by living through it, then describes it to a coding agent, which
-reads the log, finds the cause and writes the fix. TARS already has everything that agent reads: the service log,
-the event database, the audio of every request. Self-repair lets TARS do the first two steps itself, every day: go
-back over each conversation once it's over, say what went wrong and why, and (phase 2), when a maintainer taps
-**Worth fixing**, have a coding agent on the machine TARS runs on write the fix and open a pull request. Nothing
-merges by itself.
+Before this, a maintainer found out something went wrong by living through it, then described it to a coding agent,
+which read the log, found the cause and wrote the fix. TARS already has everything that agent reads: the service log,
+the event database, the audio of every request. Self-repair has TARS do all of it but the review: go back over each
+conversation once it's over, say what went wrong and what it would change, ask the maintainers once, and when one
+taps **Do it**, have Claude Code build the fix on the machine TARS runs on and open a pull request. Nothing merges by
+itself.
 
 ## The problem
 
@@ -20,7 +20,7 @@ merges by itself.
 - **A coding agent next to the house's secrets is a risk.** What it reads (a transcript, a wish) can come from anyone
   TARS heard: a guest, a caller, the TV.
 
-## Phase 1: noticing
+## Noticing
 
 Once a conversation has been quiet for 10 minutes it is checked for signs that something went wrong. These need no
 model:
@@ -34,43 +34,59 @@ model:
 | trouble in the log while it went on: an error, a traceback, "couldn't", "failed", a timeout | the log |
 
 A conversation with no sign is done, at no cost: most are. One with a sign gets one request to `[llm] model`
-(structured output) with the conversation, the signs, TARS's log from 15 s before it to 45 s after, and what the
-maintainers said was not a problem before. It says whether something really went wrong for the person, what they
-wanted, what TARS did instead, the likely cause, a short key for the cause (`cause_key`, like
-`home-assistant-timeout`), and whether it's not the code's to fix (`not_code`: a device off, an outage). The model
-also sees the causes found in the last two weeks that are still open, with their keys, and reuses a key when the cause
-is the same. What went wrong is kept in the `mistakes` table, a cause at most once per conversation (a conversation
-checked again after it went on doesn't add the same thing twice).
+(structured output) with the conversation, the signs and TARS's log from 15 s before it to 45 s after. It says whether
+something really went wrong for the person, what they wanted, what TARS did instead, the likely cause, a short key for
+the cause (`cause_key`, like `home-assistant-timeout`), whether it's not the code's to fix (`not_code`: a device off,
+an outage), how much it mattered (`severity`, the worst first: `state`, the house left other than wanted or TARS
+saying something about it that wasn't so; `wrong`, the wrong thing done or nothing; `repeat`, they had to say it
+again; `slow`; `other`), and the change TARS would make (`proposal`), in plain words. The model also sees the causes
+found in the last two weeks, with their keys, and reuses a key when the cause is the same. What went wrong is kept in
+the `mistakes` table, a cause at most once per conversation.
 
-Each morning, in the four hours after `[repair] morning_hour`, the maintainers get the morning report on Telegram.
-Before it goes, the model tidies it, in one request: it sees the mistakes since the last report and the changes merged
-since the oldest of them (`git log` of the checkout TARS runs from), and
+## The morning report
 
-- groups the mistakes that are one problem, however each was worded or keyed, from one conversation or several; a
-  group is then kept under one key, so a tap marks it all;
-- says which group a change merged after it happened has fixed: those aren't asked about again (verdict `fixed`, the
-  commit kept).
+A report that lists everything, a line a finding, reads like a log, and nobody acts on it. Most findings are causes
+already known (false wakes, misheard words, slow answers) that would be asked about again each day, or outages nobody
+could fix, and a finding that doesn't say what TARS would change gives nothing to say yes to. So the report asks about
+less, and says more:
 
-Without that request (it failed, or no OpenAI key) the mistakes are grouped by key alone. Then, a message a problem
-the code could fix (the same problem twice is one message, "2 times"), the first saying how many there are. Each gives
-the conversation's number for the web UI and when it went wrong (not when it was noticed). The last adds, a line each
-and with no buttons, what isn't the code's to fix, what was already fixed since (and by which change), and how many
-"hey TARS" were probably missed (a near-miss a real wake followed within 10 s, already labelled real by
-[self-learning](self-learning.md)). A morning where everything was fixed since sends nothing. Each problem's message
-has its own two buttons:
+- **Each cause is asked about once.** Causes are kept in the `causes` table. Once a cause has been asked about, it's
+  only counted, whatever the answer and even with none, unless its fix was installed and it happened again since:
+  then it's asked about again, as having come back.
+- **The worst first, two at most** (`[repair] most_a_morning`). The rest wait for the next morning.
+- **What isn't the code's to fix** is only asked about once it has happened twice in a week, so the maintainers
+  hear about a device that keeps dropping, not about one blip. TARS then says what it could still do about it
+  ("tell you as soon as the boiler drops off").
+- **In TARS's own words, ending with the change it would make.** Before the report goes, the model looks over what
+  was found since the last one, in one request. It sees the mistakes (each with when, where, who, what they wanted,
+  what happened, the cause, the proposal and the severity), the causes already known with what was said about them,
+  and the changes merged since the oldest mistake (`git log` of the checkout TARS runs from). It groups the mistakes
+  that are one problem however they were worded or keyed (a group is then kept under one key, so a tap answers it
+  all), maps a group to a known cause when it's one, says which group a change merged since has fixed (those aren't
+  asked about: verdict `fixed`, the commit kept), and writes each group's title and message: what happened from the
+  person's side ("last night you asked me..."), why in a clause, and "I'd..." with the change, in at most 400
+  characters and no log words. It's told who it's writing to (`[household] maintainers`), so it says "you" to them.
+  Without that request (it failed, or no OpenAI key) the mistakes are grouped by key and each message is built from
+  the mistakes' own words.
 
-- **Worth fixing**: kept, for phase 2 to build.
-- **Not a problem**: kept, and shown to the model from then on, so it stops finding that kind of thing.
+Each message has two buttons:
 
-A tap marks every mistake with that cause so far, and takes that message's buttons away. A day with nothing wrong sends
-no report.
+- **Do it**: with the fixer on, it's queued and the maintainer is told so; without it, the answer is kept.
+- **Leave it**: kept; the cause isn't asked about again, and is still counted.
+
+A tap answers the whole cause and takes that message's buttons away. A morning with nothing new to ask sends nothing.
+
+**On Sundays** a summary follows: each cause seen in the week, how often, against the week before, and what's being
+done about it (fix on its way, with its pull request; you said leave it; waiting for your answer; came back after its
+fix; not the code), how many "hey TARS" were probably missed (a near-miss a real wake followed within 10 s), and the
+fixes installed that week. Eight causes at most, the most frequent first.
 
 Held in code:
 
 - What was only overheard is never read, and a conversation about music is left out whole: Spotify's terms forbid
   feeding what it gives TARS to a model. Chat messages written into the log are never read either.
 - Only conversations since it was turned on are checked: it never goes back over months at once.
-- It only tells: nothing in phase 1 changes TARS.
+- Nothing but a maintainer's tap starts a fix.
 
 ### Turning it on
 
@@ -79,62 +95,112 @@ Needs `[household] maintainers` on Telegram and an OpenAI key (as the look back 
 ```toml
 [repair]
 notice = true
-morning_hour = 8   # local time
+morning_hour = 8     # local time
+most_a_morning = 2
 ```
 
 It runs in the process that looks back on conversations (the voice assistant, or Telegram in a chat-only home); the
 Telegram service takes the taps. Its log lines start with `(repair:`.
 
-## Phase 2: the fixer, on the machine TARS runs on
+## The fixer
 
-**Worth fixing** starts Claude Code (`claude -p`, headless) on the same machine, with the finding and its evidence. It
-works the way the `what-just-happened` skill does, then writes the fix and a test that replays the incident, on a
-`claude/fix-N-...` branch, and opens a pull request. From there `wishes.follow()` takes over unchanged: CI green, the
-maintainers get the link; CI red, an `@claude` comment sends it back (on GitHub, since that needs only the code);
-stuck or closed, the maintainers hear it's dropped.
+**Do it** queues a fix in the `fixes` table, with its evidence written to a folder of its own: a brief (the cause, and
+for each of its newest three conversations what was wanted, what happened, the cause and the proposed change) and
+each of those conversations whole, with TARS's log while it went on. Fixes run one at a time, in the Telegram service:
 
-It runs behind walls, because what it reads can come from anyone:
+1. A fresh checkout of `[repair] repo`'s `main` (a public repository: cloned with no token), on a new branch,
+   `claude/fix-<n>-<title>`.
+2. Claude Code (`claude -p`, headless, with no `--bare`) runs in a Docker container. It's told to read the evidence,
+   find the real cause in the code the way the `what-just-happened` skill traces one, fix that and not the symptom,
+   add a test that replays what happened with made-up names, run the tests and ruff, commit, and write the pull
+   request's title and text to `/out/pr.md`. When it isn't the code's to fix or the cause isn't certain, it changes
+   nothing and says why in `/out/no-fix.md`.
+3. TARS checks what it committed (below). If it passes, TARS pushes the branch with its GitHub token and opens the
+   pull request.
+4. Every five minutes TARS looks at the pull request. CI passes: the maintainers get the link. CI fails: the fixer
+   runs again on that branch, with the end of each failing check's log, `[repair] tries` runs at most. Closed
+   unmerged, or CI never finishing for three hours: dropped, and the maintainers hear why.
+5. Merged, then installed by the updater ([updates](deployment.md#updates)): the cause is marked fixed, and the
+   maintainers hear it. Should it happen again, the morning report asks about it again.
 
-- **Its own user** (`tars-fixer`), which can't read `.env`, `config.local.toml`, `~/.cache` or the live database.
-- **Evidence handed over, not looked up.** TARS writes one folder per finding: the log lines, the conversation's rows,
-  transcripts of its audio. The fixer sees that folder and a fresh checkout, nothing else.
-- **The same tools as `.github/workflows/wish.yml`**, and a GitHub token for this repository only, which can push
-  `claude/` branches and open pull requests (main's ruleset refuses anything else).
-- **Nothing personal leaves.** Before the push, TARS checks the commits, the diff and the pull request's text against
-  the words it knows are the household's (people, rooms, device and network names, addresses) and refuses the push,
-  telling the maintainers, if any appear. The fixer is told to write generic examples; the check is what holds.
-- **Held in code, as with wishes:** only a maintainer's tap starts a run, at most `[repair] monthly` runs in 30 days,
-  one at a time; the checkout is deleted after each run (the disk is small).
+### The walls around it
 
-## Phase 3: wishes built by the same fixer
+What the fixer reads came from conversations, which anyone TARS heard could have shaped: a guest, a caller, the TV.
+So it runs behind walls, held in code:
 
-The wish granter's first build moves to the fixer too (`[wishes] builder = "home"`, `"github"` stays the default for
-households without it): a wish is built better knowing what's actually in the house, like the names of the devices
-in Home Assistant. The `@claude` rounds stay on GitHub.
+- **A container with almost nothing in it.** The image (`deploy/fixer`) is a bare Debian base. Each run mounts the
+  checkout and an output folder (read and write), the evidence (read-only), this machine's own programs (`/usr`,
+  read-only), Claude Code as installed here, and TARS's Python environment (read-only, so tests run without a second
+  copy on a small disk). Not `.env`, `config.local.toml`, `~/.cache` or the database. It runs as TARS's own user with
+  no capabilities, a read-only root and no new privileges.
+- **Only Anthropic.** The container is on an internal Docker network with no route out. Its only way out is a small
+  proxy (`deploy/fixer/proxy.py`, its own container) that opens tunnels to `api.anthropic.com` on port 443 and refuses
+  everything else, GitHub and package indexes included. Claude Code's own web tools are off.
+- **It can commit, not push.** It holds the Claude token (handed in a file, never on a command line), never the
+  GitHub one. Its tools are reading and editing files, the tests, ruff, and `git` add/commit/diff/log.
+- **Checked before anything leaves.** Outside the container, TARS refuses to push, and tells the maintainers, when
+  - it changed anything fenced off: `.github/`, `deploy/`, or `updater.py`, `wishes.py`, `fixer.py`, `ideas.py`,
+    `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py`, `browser/vault.py` (CI's `wish fence` check
+    holds the same for every `claude/fix-` branch, [.github/wish.md](../.github/wish.md) says why);
+  - a token (the GitHub one or the Claude one) is anywhere in the commits, the diff or the pull request's text;
+  - any of the household's own words is: the names of the people TARS knows (chats, presence, voiceprints,
+    maintainers), every host name, address and email in `config.local.toml` that isn't in the repository's own
+    `config.toml`, and `[repair] private_words` (a street, a nickname, a network's name). Whole words, any case. The
+    message to the maintainers says how many were found, never which; the log at home says which.
+- **Held in code, as with wishes:** only a maintainer's tap queues a fix, at most `[repair] monthly` runs start in 30
+  days (CI's reruns count), one at a time; the checkout is deleted after each run, the evidence once it's done.
 
-## Config planned for phase 2
+### Turning it on
+
+1. Docker, and Claude Code on the machine (as TARS's user: `curl -fsSL https://claude.ai/install.sh | bash`).
+2. The image: `docker build -t tars-fixer deploy/fixer`.
+3. Two tokens in `.env`:
+   - `CLAUDE_CODE_OAUTH_TOKEN`: run `claude setup-token` once on a machine with a browser; it prints a one-year
+     token for a Claude subscription. Runs then count against that plan's usage limits (an API key works too, billed
+     per run, roughly $1-5).
+   - `GITHUB_TOKEN`: a fine-grained token for the repository alone, with Contents and Pull requests read and write,
+     Actions read-only, Metadata read-only. The wish granter's token can be the same one, with Issues read and write
+     added.
+4. In `config.local.toml`:
 
 ```toml
 [repair]
-fix = false            # a tap runs the fixer; Worth fixing becomes Fix it
-monthly = 12           # fixer runs in 30 days, at most
+notice = true
+fix = true
+repo = "owner/name"
+private_words = ["Elm Street"]
 ```
+
+`main` must be protected by a ruleset (as for wishes: [setting it up](wishes.md#setting-it-up)), so that a pushed
+branch can only become a pull request someone reviews. Its log lines start with `(fixer:`.
+
+## Wishes built by the same fixer
+
+With `[wishes] builder = "home"` (and `[repair] fix` on), **Build it** on a wish queues it on the fixer instead of
+opening an issue for `.github/workflows/wish.yml`: the same container, the same checks, and no issue posted. The
+offer shows exactly the brief the fixer gets. Once its pull request is merged and installed, whoever asked is told,
+as with a wish built on GitHub; if the fixer drops it, so is the wish. `"github"` stays the default for homes without
+the fixer.
 
 ## Cost
 
 - **Noticing:** free for a conversation with no sign; one request to `[llm] model` for one with a sign, a few
-  thousand tokens. For a household with ten or twenty conversations a day, cents a day.
-- **Fixing:** one Claude Code run per tap, capped by `[repair] monthly`. It can run on a maintainer's Claude
-  subscription: `claude setup-token`, run once on a machine with a browser, prints a one-year token, kept as
-  `CLAUDE_CODE_OAUTH_TOKEN` readable only by `tars-fixer`. Runs then count against that plan's usage limits instead
-  of being billed per token (about $1-5 a run on an API key, the other option). TARS reminds the maintainers a few
-  weeks before the token ends. The fixer must not run with `--bare`, which ignores the token.
+  thousand tokens; one more each morning there's something new. For a household with ten or twenty conversations a
+  day, cents a day.
+- **Fixing:** one Claude Code run per tap, and one per CI failure, capped by `[repair] monthly`. On a subscription
+  token they count against its usage limits; on an API key, roughly $1-5 a run.
+- **Disk:** the image is a bare base (about 0.1 GB); Claude Code installed on the machine about 0.35 GB; each run's
+  checkout is shallow and deleted after.
 
 ## Limitations
 
-- The judge is a model judging a model: it will miss mistakes and flag non-mistakes. The free signals and the
-  **Not a problem** button keep it honest, and phase 1 runs alone for a week to measure that before phase 2 exists.
+- The judge is a model judging a model: it will miss mistakes and flag non-mistakes. Asking about each cause once
+  limits the cost of a wrong finding to one message.
 - It only sees what the signs catch: a wrong answer nobody pushed back on, with nothing in the log, goes unnoticed.
 - A fix written from one incident can overfit it, a prompt tweak especially. Each fix must come with a test that
   replays the incident, and a maintainer still reviews and merges.
-- The fixer runs on a Pi: slower than on GitHub, and only one at a time.
+- The household's words check knows only the words it's given: a name nobody listed (a child who never chats with
+  TARS) gets through unless it's in `[repair] private_words`.
+- The fixer can't add a dependency: TARS's Python environment is read-only to it. It says so in the pull request,
+  and CI shows it.
+- It runs on the machine TARS runs on: slower than on GitHub, and one at a time.

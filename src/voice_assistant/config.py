@@ -478,6 +478,9 @@ class WishesConfig:
     tries: int = 3
     # The most builds started in 30 days: TARS can't see what a run costs, so it caps how many there are.
     monthly: int = 4
+    # Where a wish is built: "github", by .github/workflows/wish.yml from an issue; or "home", by the fixer on this
+    # machine ([repair] fix), which sees the house's own setup (its device names, say) and posts no issue.
+    builder: str = "github"
     # TARS's own ideas (ideas.py): once a night it reads back its day and offers the maintainers what it could do
     # better, as a wish of its own: with a Build it button when the rest of [wishes] is on, a plain suggestion when
     # it isn't. Needs [household] maintainers on Telegram and an OpenAI key; one request a night to [llm] model.
@@ -488,11 +491,30 @@ class WishesConfig:
 @dataclass
 class RepairConfig:
     # Self-repair (docs/self-repair.md). `notice`: TARS goes back over each conversation once it's over for what went
-    # wrong in it, and each morning, after `morning_hour` (local time), the maintainers get the morning report: what
-    # it found, with Worth fixing and Not a problem buttons. Needs [household] maintainers on Telegram and an OpenAI
-    # key; a conversation with no sign of trouble costs nothing, one with a sign one request to [llm] model.
+    # wrong in it, and each morning, after `morning_hour` (local time), the maintainers are asked about each new cause
+    # once, the worst first, at most `most_a_morning`, with Do it and Leave it buttons; on Sundays, the week summed
+    # up. Needs [household] maintainers on Telegram and an OpenAI key; a conversation with no sign of trouble costs
+    # nothing, one with a sign one request to [llm] model, and the morning one more.
     notice: bool = False
     morning_hour: int = 8
+    most_a_morning: int = 2
+    # The fixer (fixer.py, docs/self-repair.md#the-fixer): Do it has Claude Code build the fix on this machine, in a
+    # Docker container (`image`, built from deploy/fixer) that sees a fresh checkout, the evidence and nothing else of
+    # the house, and reaches only Anthropic's API. TARS checks what it wrote for the household's own words, pushes
+    # it to a claude/fix- branch of `repo` and opens a pull request; CI failing sends it back, `tries` runs at most.
+    # Needs Docker, a fine-grained GitHub token for `repo` alone in .env under `secret` (Contents and Pull requests
+    # read and write, Metadata read-only), and a Claude token in .env under `claude_secret` (`claude setup-token`).
+    fix: bool = False
+    repo: str = ""
+    secret: str = "GITHUB_TOKEN"
+    claude_secret: str = "CLAUDE_CODE_OAUTH_TOKEN"
+    image: str = "tars-fixer"
+    tries: int = 3
+    # The most fixer runs started in 30 days (a run counts against the Claude plan's usage limits).
+    monthly: int = 12
+    # Words that must never leave the house in a pull request, besides the people's names TARS knows and the house's
+    # own host names and addresses: a street, a child's nickname, a network's name. Case doesn't matter.
+    private_words: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -865,6 +887,18 @@ def _repair_problems(cfg: Config) -> list[str]:
         problems.append("[repair] needs [household] maintainers: they're who hears what went wrong")
     if not 0 <= r.morning_hour <= 23:
         problems.append("[repair] morning_hour must be an hour of the day, 0 to 23")
+    if r.most_a_morning < 1:
+        problems.append("[repair] most_a_morning must be 1 or more")
+    if r.fix and not r.notice:
+        problems.append("[repair] fix needs notice on: the fixer builds what the morning report asks about")
+    if r.fix and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", r.repo):
+        problems.append('[repair] repo must be the repository to fix, as owner/name, like "alon-pilosoph/tars"')
+    if r.fix and (r.tries < 1 or r.monthly < 1):
+        problems.append("[repair] tries and monthly must be 1 or more")
+    if cfg.wishes.builder not in ("github", "home"):
+        problems.append('[wishes] builder must be "github" or "home"')
+    if cfg.wishes.enabled and cfg.wishes.builder == "home" and not r.fix:
+        problems.append('[wishes] builder = "home" needs [repair] fix on: wishes are built by its fixer')
     return problems
 
 

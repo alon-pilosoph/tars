@@ -1379,6 +1379,59 @@ def make_repair(cfg: Config, root: Path, store):
         cfg.repair.morning_hour,
         tidy=tidy,
         changes=git_changes(root),
+        readers=cfg.household.maintainers,
+        most=cfg.repair.most_a_morning,
+        fixing=cfg.repair.fix,
+    )
+
+
+def make_fixer(cfg: Config, root: Path, events, wishes=None):
+    """The fixer (fixer.py), with [repair] fix on; None otherwise. Only the Telegram service has one: it takes the
+    taps that queue fixes. `wishes`: the process's own, told when a wish the fixer built is installed or dropped."""
+    if not cfg.repair.fix:
+        return None
+    from .fixer import INSTALLED, WISH, Fixer, private_words
+    from .wishes import GitHub, GitHubError, running_has
+
+    env = root / ".env"
+
+    def github() -> GitHub:
+        try:
+            return GitHub(cfg.repair.repo, api_key(env, cfg.repair.secret))
+        except ConfigError as e:
+            raise GitHubError(str(e)) from None
+
+    def secrets() -> tuple[str, str]:
+        return api_key(env, cfg.repair.secret), api_key(env, cfg.repair.claude_secret)
+
+    def private() -> list[str]:
+        local, shared = root / "config.local.toml", root / "config.toml"
+        names = [*cfg.telegram.people, *cfg.presence.people, *cfg.household.maintainers]
+        if cfg.speaker.enabled:
+            from .speaker import voiceprint_names
+
+            names += voiceprint_names(root / cfg.speaker.voiceprints)
+        return private_words(
+            names,
+            local.read_text() if local.exists() else "",
+            shared.read_text() if shared.exists() else "",
+            cfg.repair.private_words,
+        )
+
+    def done(fix: dict) -> None:
+        if fix["kind"] == WISH and wishes is not None:
+            wishes.built_at_home(int(fix["ref"]), fix["state"] == INSTALLED)
+
+    return Fixer(
+        events.store,
+        cfg.repair,
+        github,
+        lambda text: tell_maintainers(cfg, root, text),
+        secrets,
+        private,
+        running_has(root),
+        Path.home() / ".local" / "share" / "tars-fixer",
+        done,
     )
 
 

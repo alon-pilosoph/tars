@@ -32,6 +32,7 @@ from .store import Store
 
 TAP = "wish:"  # what a Build it button sends back, before the wish's number
 OFFERED, BUILDING, READY, MERGED, FAILED, GRANTED = "offered", "building", "ready", "merged", "failed", "granted"
+AT_HOME = "home"  # being built by the fixer (fixer.py), which follows it: [wishes] builder = "home"
 FOLLOW_EVERY_S = 5 * 60.0
 NO_PULL_AFTER_S = 3 * 3600.0  # a build with no pull request by then has failed
 STALLED_AFTER_S = 3 * 3600.0  # nor CI finishing on its latest commit, nor a fix pushed after it was sent back
@@ -123,6 +124,38 @@ class GitHub:
     def comment(self, number: int, body: str) -> None:
         self._call("POST", f"/repos/{{repo}}/issues/{number}/comments", json={"body": body})
 
+    def open_pull(self, branch: str, title: str, body: str, base: str = "main") -> tuple[int, str]:
+        """A pull request from this repository's `branch` (the fixer's: Pull requests read and write)."""
+        made = self._expect(
+            self._call(
+                "POST", "/repos/{repo}/pulls", json={"head": branch, "base": base, "title": title, "body": body}
+            ),
+            dict,
+        )
+        try:
+            return int(made["number"]), str(made["html_url"])
+        except KeyError, TypeError, ValueError:
+            raise GitHubError("GitHub's answer had no pull request in it") from None
+
+    def failed_logs(self, sha: str, most_lines: int = 150) -> str:
+        """The end of each failed check's log on a commit (Actions read), for the fixer to see why CI failed."""
+        got = self._call("GET", f"/repos/{{repo}}/commits/{sha}/check-runs", params={"per_page": 100})
+        runs = self._expect(self._expect(got, dict).get("check_runs"), list)
+        parts = []
+        for run in runs:
+            if run.get("status") != "completed" or run.get("conclusion") in PASSED:
+                continue
+            try:
+                r = self._http.get(
+                    f"/repos/{self.repo}/actions/jobs/{int(run['id'])}/logs", follow_redirects=True, timeout=60
+                )
+                text = r.text if r.status_code < 400 else f"(no log: GitHub said {r.status_code})"
+            except (httpx.HTTPError, KeyError, TypeError, ValueError) as e:
+                text = f"(no log: {type(e).__name__})"
+            tail = "\n".join(text.splitlines()[-most_lines:])
+            parts.append(f"## {run.get('name')}: {run.get('conclusion')}\n{tail}")
+        return "\n\n".join(parts)
+
     @staticmethod
     def _expect(got, kind: type):
         if not isinstance(got, kind):
@@ -185,6 +218,9 @@ class Wishes:
             clock,
         )
         self._client: GitHub | None = None
+        # [wishes] builder = "home": the fixer's ask(wish_id, title, body), which queues the build and says what to
+        # tell the maintainer; set by the Telegram service, the one process that builds.
+        self.home: Callable[[int, str, str], str] | None = None
         self._lock = threading.Lock()  # a tap (the Telegram service's thread) and follow() (its own) share the client
         self._closing = threading.Event()
 
@@ -197,10 +233,16 @@ class Wishes:
         wish = self._wish(wish_id)
         title, body = issue(wish)
         self.store.write("UPDATE wishes SET build=? WHERE id=?", (OFFERED, wish_id))
-        posted = (
-            "\n\nWant me to have it built? Claude Code would build it from this, posted on GitHub as an issue, and "
-            f"open a pull request for you to review:\n\n{title}\n{body}"
-        )
+        if self.cfg.builder == AT_HOME:
+            posted = (
+                "\n\nWant me to have it built? Claude Code would build it here at home from this, and open a pull "
+                f"request for you to review:\n\n{title}\n{body}"
+            )
+        else:
+            posted = (
+                "\n\nWant me to have it built? Claude Code would build it from this, posted on GitHub as an issue, "
+                f"and open a pull request for you to review:\n\n{title}\n{body}"
+            )
         return (
             self.told.maintainers(_clip(text, MAX_TEXT - len(posted)) + posted, [("Build it", f"{TAP}{wish_id}")]) or []
         )
@@ -215,6 +257,13 @@ class Wishes:
         if built >= self.cfg.monthly:
             return f"I've had {built} built in the last 30 days, the most I'm set to ([wishes] monthly). Ask me later."
         title, body = issue(wish)
+        if self.cfg.builder == AT_HOME:
+            if self.home is None:
+                return "Wishes are built at home, by the Telegram service's fixer, and it isn't running."
+            said = self.home(wish_id, title, body)
+            if said.startswith("On it"):
+                self.store.write("UPDATE wishes SET build=?, built_at=? WHERE id=?", (AT_HOME, self._clock(), wish_id))
+            return said
         try:
             number, url = self._gh().open_issue(title, body, self.cfg.label)
         except GitHubError as e:
@@ -303,8 +352,20 @@ class Wishes:
             stuck = "no fix was pushed after it was sent back" if state == "failed" else "CI never finished on it"
             self.told.maintainers(f"I gave up on “{wish['asked']}”: {stuck} in 3 hours. {pull['html_url']}", [])
 
-    def _grant(self, wish: dict) -> None:
-        if not (wish["sha"] and self._running(wish["sha"])):
+    def built_at_home(self, wish_id: int, installed: bool) -> None:
+        """The fixer's word on a wish it built: installed, and it's granted; or dropped (the fixer told the
+        maintainers why)."""
+        wish = self._wish(wish_id)
+        if wish is None or wish["build"] != AT_HOME:
+            return
+        if not installed:
+            self._set(wish, FAILED)
+            return
+        self.store.write("UPDATE wishes SET build=? WHERE id=?", (MERGED, wish_id))
+        self._grant(self._wish(wish_id), installed=True)
+
+    def _grant(self, wish: dict, installed: bool = False) -> None:
+        if not installed and not (wish["sha"] and self._running(wish["sha"])):
             return
         # Told first: should marking it fail, they may hear it twice, never not at all.
         if wish["person"]:
