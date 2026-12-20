@@ -299,15 +299,6 @@ class Bot:
         markup = {"reply_markup": _keyboard(card)} if card.rows else {}
         self.call("sendMessage", chat_id=chat_id, text=card.text[:MAX_TEXT], **markup)
 
-    def edit_card(self, chat_id: int, message_id: int, card: Card) -> None:
-        """A card rewritten where it is. Telegram refuses one that would stay as it was, which is fine."""
-        try:
-            self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=card.text[:MAX_TEXT],
-                      reply_markup=_keyboard(card))  # fmt: skip
-        except TelegramError as e:
-            if "not modified" not in str(e):
-                raise
-
     def send_rows(self, chat_id: int, text: str, rows: list[list[tuple[str, str]]]) -> int:
         """`text` with rows of buttons under it, each (label, what a tap sends back); the message's id."""
         return self.call(
@@ -684,9 +675,9 @@ class TelegramTars:
             self._from(chat, chat_id, message)
 
     def _tapped(self, tap: dict) -> None:
-        """A tap on one of the menu's buttons, from the chat its card is in: done, and the card rewritten. One that
-        Telegram only brought once it was too old to answer (TARS was off) does nothing: the AC isn't turned on an hour
-        after they asked."""
+        """A tap on one of the menu's buttons, from the chat its card is in: done, and a new card says what happened
+        (the tapped one stays as it was, so the chat reads like any other). One Telegram only brought once it was too
+        old to answer (TARS was off) does nothing: the AC isn't turned on an hour after they asked."""
         chat, data = self._chats.get((tap.get("from") or {}).get("id")), str(tap.get("data") or "")
         card_at = tap.get("message") or {}
         if chat is None or not data.startswith(TAP) or (card_at.get("chat") or {}).get("id") != chat.chat_id:
@@ -700,12 +691,7 @@ class TelegramTars:
                 return
             print(f"(Telegram: couldn't answer the tap: {e})")  # only the button's spinner
         print(f"(Telegram: {chat.person} tapped {data})", flush=True)
-        card = self._menu.tap(chat.person, data)
-        try:
-            self._bot.edit_card(chat.chat_id, card_at["message_id"], card)
-        except TelegramError as e:  # the card's gone, or too old to rewrite: what happened is still said
-            print(f"(Telegram: couldn't rewrite the card: {e})")
-            self._send(chat.chat_id, card.text)
+        self._post_card(chat.chat_id, self._menu.tap(chat.person, data))
 
     def _post_card(self, chat_id: int, card: Card) -> None:
         try:

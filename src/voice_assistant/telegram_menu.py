@@ -1,9 +1,9 @@
 """The Telegram bot's menu: the commands done by code at once, with no model in between, and their cards.
 
 A card is a message with buttons: /ac is the AC with Cool, Heat and Off, /on and /off a button a device, /reminders
-what's coming up, each with its Cancel, /mic the microphone's. A tap does what its button says and the card is
-rewritten in place with what happened. Every change goes through the home tool (home.HomeTools.call), as from the
-chat's person, with the same checks as one asked for in words. Nothing here unlocks anything, and a lock has no button.
+what's coming up, each with its Cancel, /mic the microphone's. A tap does what its button says, and a new card says
+what happened. Every change goes through the home tool (home.HomeTools.call), as from the chat's person, with the same
+checks as one asked for in words. Nothing here unlocks anything, and a lock has no button.
 
 A button names its device by a hash of its name, so one on an old card never works another device after the house's
 list changes. telegram.py posts the cards and hands over the taps. /draw is the one that costs money: an image model
@@ -144,7 +144,7 @@ class Menu:
         return [Card(self._how_it_runs() if self._looks_after(person) else NOT_YOURS)]
 
     def tap(self, person: str, data: str) -> Card:
-        """Does what the button that sent `data` back says: the card, rewritten."""
+        """Does what the button that sent `data` back says: the card that answers the tap."""
         what, _, about = data.removeprefix(TAP).partition(":")
         if what in ("reminder", "once"):
             return self._cancel(person, what, about)

@@ -83,7 +83,7 @@ class FakeBot:
         self.messages: list[tuple[int, str]] = []
         self.files: list[tuple[int, str, bytes, str, str]] = []
         self.failing = failing
-        self.commands_of, self.cards, self.edited, self.answered = [], [], [], []
+        self.commands_of, self.cards, self.answered = [], [], []
 
     def _maybe_fail(self):
         if self.failing:
@@ -112,17 +112,12 @@ class FakeBot:
         self.messages.append((chat_id, card.text))
         self.cards.append(card)
 
-    def edit_card(self, chat_id, message_id, card):
-        if self.cant_edit:
-            raise TelegramError("editMessageText: message can't be edited", 400)
-        self.edited.append((chat_id, message_id, card))
-
     def answer_tap(self, tap_id):
         if self.late_tap:
             raise TelegramError("answerCallbackQuery: query is too old", 400)
         self.answered.append(tap_id)
 
-    cant_edit = late_tap = False
+    late_tap = False
 
     def said(self, chat_id=ALON) -> list[str]:
         return [text for to, text in self.messages if to == chat_id]

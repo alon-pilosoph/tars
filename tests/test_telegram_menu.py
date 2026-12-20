@@ -472,14 +472,14 @@ def chatting(bot, *devices):
     return tars(bot, [brain], home=home), brain
 
 
-def test_a_card_is_posted_and_a_tap_rewrites_it_without_the_model():
+def test_a_card_is_posted_and_a_tap_posts_a_new_one_without_the_model():
     bot, boiler = FakeBot(), Fake("boiler")
     t, brain = chatting(bot, boiler)
     t.handle(message("/on"))
-    t.handle(tap(bot.cards[0].rows[0][0][1]))
+    first = bot.cards[0]
+    t.handle(tap(first.rows[0][0][1]))
     assert did(boiler) == [("on", {})] and bot.answered == ["t"] and brain.asked == []
-    ((chat, at, card),) = bot.edited
-    assert (chat, at) == (ALON, 7) and card.text.startswith("Boiler: it's on.")
+    assert bot.cards[0] is first and len(bot.cards) == 2 and bot.cards[1].text.startswith("Boiler: it's on.")
 
 
 def test_a_tap_telegram_brought_too_late_does_nothing():
@@ -498,16 +498,7 @@ def test_a_strangers_tap_or_one_from_another_chat_does_nothing():
     data = bot.cards[0].rows[0][0][1]
     t.handle(tap(data, chat_id=999))
     t.handle(tap(data, chat_id=STACEY, sender=ALON))
-    assert did(boiler) == [] and bot.edited == []
-
-
-def test_a_card_that_cant_be_rewritten_is_said_instead():
-    bot = FakeBot()
-    t, _ = chatting(bot, Fake("boiler"))
-    t.handle(message("/on"))
-    bot.cant_edit = True
-    t.handle(tap(bot.cards[0].rows[0][0][1]))
-    assert bot.said()[-1].startswith("Boiler: it's on.")
+    assert did(boiler) == [] and len(bot.cards) == 1
 
 
 def test_a_command_written_while_tars_was_off_is_not_done():
