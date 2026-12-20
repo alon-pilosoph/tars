@@ -72,7 +72,7 @@ no model reads them, so they're instant, cost nothing (but `/draw`, whose painte
 the same things too, more slowly ("tell the house dinner's ready", "mute yourself"). Each chat's menu has only what
 this home has something for: no `/ac` without an AC, no `/panel` without a display's panel.
 
-Some answer with a card: a message with buttons, rewritten in place with what happened after each tap.
+Some answer with a card: a message with buttons. Each tap gets a new card below, saying what happened.
 
 | Command | Its card |
 |---|---|
