@@ -1,9 +1,10 @@
 """The Telegram bot's menu: the commands done by code at once, with no model in between, and their cards.
 
 A card is a message with buttons: /ac is the AC with Cool, Heat and Off, /on and /off a button a device, /reminders
-what's coming up, each with its Cancel, /mic the microphone's. A tap does what its button says, and a new card says
-what happened. Every change goes through the home tool (home.HomeTools.call), as from the chat's person, with the same
-checks as one asked for in words. Nothing here unlocks anything, and a lock has no button.
+what's coming up, each with its Cancel, /mic the microphone with Mute and Unmute. A tap does what its button says, and
+a plain message says what happened: the card stays, and its buttons still work. Every change goes through the home tool
+(home.HomeTools.call), as from the chat's person, with the same checks as one asked for in words. Nothing here unlocks
+anything, and a lock has no button.
 
 A button names its device by a hash of its name, so one on an old card never works another device after the house's
 list changes. telegram.py posts the cards and hands over the taps. /draw is the one that costs money: an image model
@@ -53,6 +54,8 @@ PANEL_HOW = "Send /panel and a few words, like: /panel dinner's ready\n/panel of
 NO_DRAWING = "There's nothing here for me to draw on."
 DRAW_HOW = "Send /draw and what to draw, like: /draw a fox in the snow"
 NO_MIC = "I can't reach my microphone from here."
+MUTED = "I'm muted: not listening at home."
+LISTENING = "I'm listening at home."
 NO_REMINDERS = "Reminders are off here."
 NOTHING_SET = "Nothing's coming up."
 NOT_YOURS = "That one's for whoever looks after me."
@@ -143,24 +146,24 @@ class Menu:
             return [self._mic()]
         return [Card(self._how_it_runs() if self._looks_after(person) else NOT_YOURS)]
 
-    def tap(self, person: str, data: str) -> Card:
-        """Does what the button that sent `data` back says: the card that answers the tap."""
+    def tap(self, person: str, data: str) -> str:
+        """Does what the button that sent `data` back says: what happened, for the chat."""
         what, _, about = data.removeprefix(TAP).partition(":")
         if what in ("reminder", "once"):
             return self._cancel(person, what, about)
         device = next((d for d in self._devices() if _key(d) == about), None)
         if device is None:
-            return Card(GONE)
+            return GONE
         if device.name == MIC:
             if what not in (ON, OFF):
-                return Card(GONE)
+                return GONE
             said = self._call(person, device, what)
-            return self._mic("" if said.startswith("done") else outcome(said))
+            return (MUTED if what == OFF else LISTENING) if said.startswith("done") else outcome(said)
         if device in self._acs():
             return self._tap_ac(person, device, what)
         if what not in (ON, OFF) or device not in self._switches():
-            return Card(GONE)
-        return self._pick(what, f"{device.display}: {self._turn(person, device, what)}")
+            return GONE
+        return f"{device.display}: {self._turn(person, device, what)}"
 
     def _call(self, person: str, device: Device, action: str, emit: Callable | None = None, **args) -> str:
         request = Request(speaker=person, by_chat=True, heard=str(args.get("goal") or ""), emit=emit)
@@ -175,7 +178,7 @@ class Menu:
 
     # /ac
 
-    def _ac(self, device: Device, happened: str = "") -> Card:
+    def _ac(self, device: Device) -> Card:
         """The same buttons whatever TARS thinks the device is doing, or whether it can tell: it may have it wrong."""
         try:
             glance = device.glance() or ""
@@ -189,18 +192,18 @@ class Menu:
         row = [(m.title(), f"{TAP}{m}:{key}") for m in MODES if m in modes] or [("On", f"{TAP}on:{key}")]
         rows = [[*row, ("Off", f"{TAP}off:{key}")]]
         lines = [device.display, *(p[:1].upper() + p[1:] for p in glance.split(" · ") if p)]
-        return Card("\n".join(lines) if not happened else f"{happened}\n\n" + "\n".join(lines), rows)
+        return Card("\n".join(lines), rows)
 
-    def _tap_ac(self, person: str, device: Device, what: str) -> Card:
+    def _tap_ac(self, person: str, device: Device, what: str) -> str:
         """Cool, Heat or Off. Whoever taps can see the AC, and TARS may not: asked for what TARS thinks it's doing
         already, it isn't, so that's put right (is_on, is_off) and its power sent. In another mode, an AC that's on
         only has its mode changed: "on" would send its power, a toggle, and turn it off."""
         if what not in (*MODES, ON, OFF):
-            return Card(GONE)
+            return GONE
         blind = {IS_ON, IS_OFF} <= set(device.actions)
         last, at = self._tapped.get(device.name, ("", 0.0))
         if blind and what == last and self.clock() - at < TWICE_S:
-            return self._ac(device, JUST_DID)
+            return f"{device.display}: {JUST_DID}"
         try:
             on, mode = device.power(), device.mode()
         except HomeError:
@@ -213,7 +216,11 @@ class Menu:
         else:
             said = self._call(person, device, what)
         self._tapped[device.name] = (what, self.clock())
-        return self._ac(device, outcome(said, what if what in (ON, OFF) else ""))
+        if said.startswith("done"):
+            return f"{device.display}: it's {what if what in (ON, OFF) else f'on {what}'}."
+        if said.startswith("sent"):  # which button, as the card doesn't show it
+            return f"{device.display}: {what.title()} sent. I can't see whether it worked."
+        return f"{device.display}: {outcome(said)}"
 
     # /on and /off
 
@@ -242,7 +249,7 @@ class Menu:
 
     # /reminders
 
-    def _coming_up(self, person: str, happened: str = "") -> Card:
+    def _coming_up(self, person: str) -> Card:
         if self.reminders is None:
             return Card(NO_REMINDERS)
         now = self.clock()
@@ -257,23 +264,23 @@ class Menu:
             f"{n}. {text}\n{when(at, now) if at != float('inf') else 'When they are back'}"
             for n, (at, text, _) in enumerate(shown, 1)
         ]
-        blocks = [happened] * bool(happened) + (blocks or [NOTHING_SET]) + [f"And {more} more."] * (more > 0)
+        blocks = (blocks or [NOTHING_SET]) + [f"And {more} more."] * (more > 0)
         buttons = [(f"Cancel {n}", f"{TAP}{data}") for n, (_, _, data) in enumerate(shown, 1)]
         return Card("\n\n".join(blocks), _rows(buttons, 3))
 
     def _one_offs(self, person: str) -> list:
         return [s for s in self.skills.visible(person) if s.once is not None] if self.skills else []
 
-    def _cancel(self, person: str, what: str, about: str) -> Card:
+    def _cancel(self, person: str, what: str, about: str) -> str:
         """Cancels a reminder or a one-off by its number, if it's still coming up and theirs to see."""
         number, gone = int(about) if about.isdigit() else -1, "That one's not coming up any more."
         if what == "reminder":
             r = self.reminders.get(number) if self.reminders else None
             done = bool(r) and r["status"] in CANCELLABLE and self.reminders.cancel(number)
-            return self._coming_up(person, f"Cancelled: {_what(r)}" if done else gone)
+            return f"Cancelled: {_what(r)}" if done else gone
         skill = next((s for s in self._one_offs(person) if s.id == number), None)
         done = skill is not None and self.skills.delete(number)
-        return self._coming_up(person, f"Cancelled: {skill.name}" if done else gone)
+        return f"Cancelled: {skill.name}" if done else gone
 
     # /panel and /mic
 
@@ -303,17 +310,17 @@ class Menu:
             return "Here it is, but the panel didn't show it.", True
         return ("It's on the panel." if said.startswith("done") else "Here it is."), True
 
-    def _mic(self, happened: str = "") -> Card:
+    def _mic(self) -> Card:
+        """Both buttons, whichever it is now: the card stays in the chat, to turn it back over from."""
         device = next((d for d in self._devices() if d.name == MIC), None)
         if device is None:
             return Card(NO_MIC)
         try:
             muted = device.glance() == "muted"
         except HomeError as e:
-            return Card(happened or f"Couldn't: {e}")
-        text = "I'm muted: not listening at home." if muted else "I'm listening at home."
-        button = ("Unmute", f"{TAP}on:{_key(device)}") if muted else ("Mute", f"{TAP}off:{_key(device)}")
-        return Card(f"{happened}\n\n{text}" if happened else text, [[button]])
+            return Card(f"Couldn't: {e}")
+        key = _key(device)
+        return Card(MUTED if muted else LISTENING, [[("Mute", f"{TAP}off:{key}"), ("Unmute", f"{TAP}on:{key}")]])
 
     # /status
 

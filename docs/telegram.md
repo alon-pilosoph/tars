@@ -72,16 +72,17 @@ no model reads them, so they're instant, cost nothing (but `/draw`, whose painte
 the same things too, more slowly ("tell the house dinner's ready", "mute yourself"). Each chat's menu has only what
 this home has something for: no `/ac` without an AC, no `/panel` without a display's panel.
 
-Some answer with a card: a message with buttons. Each tap gets a new card below, saying what happened.
+Some answer with a card: a message with buttons. Each tap gets a plain message below, saying what
+happened; the card stays as it was, and its buttons keep working.
 
 | Command | Its card |
 |---|---|
 | /ac | how the AC is, with **Cool**, **Heat** and **Off** (the modes it has); any device that takes a temperature |
-| /on, /off | a button for each device that turns on and off. `/off boiler` does it at once. Something with only a power button (an IR soundbar) has it pressed, and the card says it switches either way |
+| /on, /off | a button for each device that turns on and off. `/off boiler` does it at once. Something with only a power button (an IR soundbar) has it pressed, and the answer says it switches either way |
 | /reminders | what's coming up, soonest first: timers, reminders, messages, and what TARS will do once ("AC on at 5:30"), each with **Cancel** |
 | /panel | `/panel dinner's ready` writes it on the LED panel for a minute, `/panel off` darkens it |
 | /draw | `/draw a fox in the snow` has the display's image model paint it ([a display](home.md#a-display)): the picture comes here and goes on the panel, in about 10 seconds. "Save it" keeps it |
-| /mic | whether TARS is listening at home, with **Mute** or **Unmute** |
+| /mic | whether TARS is listening at home, with **Mute** and **Unmute** |
 | /status | for the maintainers (`[household] maintainers`) only: what isn't right, or that everything's running, and the month's spend against the cap |
 
 `/mute`, `/unmute` and `/spotify` (signing in, done once) work too, but aren't in the menu.
