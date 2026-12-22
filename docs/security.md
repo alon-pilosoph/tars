@@ -620,6 +620,7 @@ and holds each change at least as `held_back` does. Reading is never held back, 
 |---|---|---|---|---|---|
 | `home` | a listed device: on, off, set, press, lock, unlock, open, close, play, the TV agent's errand, a camera's picture or link | yes | yes | yes | unlocking only for a trusted voice, recognised surely, or a trusted chat, saying "unlock", then the three digits; "done" only when the device reports it; one change at a time |
 | `home_assistant` | any entity, through a service; and Home Assistant's setup (add, rename, room, remove, undo) | yes | yes; nor is the house's past read (history, statistics, logbook) | yes | a call that could open a door, as unlocking; no administering Home Assistant; the setup only for maintainers, never a secret through a chat, removing or undoing on a second message |
+| `devices` | the list of devices TARS works by name (add, rename, take out, undo), then a restart | yes | yes | yes | only for maintainers, each on a second message; nothing that could open a door is added, and a lock isn't changed; every change logged |
 | a plugin's tool | what the plugin's code does, when it declares `changes=True`; one that doesn't is called as a read | yes | yes | yes | its grants; one change at a time with the house's |
 | `browse` | an errand queued, run in the person's own accounts | yes | yes | yes | only for someone known with a chat; nothing ordered, booked, paid or sent without their tap on Order, at the amounts shown |
 | `feeds` | a feed followed or dropped (reading marks what was told, by the reply's `<told>` marker) | yes | yes | yes | each person's own; reading marks the reply as having read the web |
@@ -638,7 +639,7 @@ and changes nothing in the house.
 
 - **Tests:** `tests/test_toolbox.py` (the toolbox's guards on a `CHANGES` tool, and `held_back`'s order);
   `tests/test_plugins.py::test_a_plugins_tools_reach_the_brain_and_one_that_changes_waits_for_the_turn`;
-  `tests/test_home.py`, `tests/test_ha_tool.py`, `tests/test_ha_setup.py` (above);
+  `tests/test_home.py`, `tests/test_ha_tool.py`, `tests/test_ha_setup.py` (above); `tests/test_devices.py`;
   `tests/test_browser_errands.py::test_no_errand_is_started_in_a_reply_that_read_the_web_nor_in_a_turn_a_doors_lock_set_off`,
   `::test_an_errand_needs_someone_known_asking_a_goal_and_a_turn_that_goes_ahead`;
   `tests/test_feeds.py::test_following_waits_for_the_turn_and_isnt_done_after_the_web_or_on_a_doors_turn_but_reading_is`;

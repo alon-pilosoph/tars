@@ -107,6 +107,21 @@ REPAIR_CHECKED = """CREATE TABLE repair_checked (
 
 # AUTOINCREMENT so an id is never reused: the web UI deletes rows while the assistant adds them, and a reused id
 # would silently attach a new wake to an old conversation (or delete it along with one).
+DEVICES = """CREATE TABLE devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,       -- lower case: what it's called by (devices.py)
+    spec TEXT NOT NULL,              -- JSON: the device, as a [[home.devices]] entry has it, its name included
+    added REAL NOT NULL,
+    person TEXT                      -- who had TARS add it; NULL: from config.toml, or by hand
+)"""
+DEVICES_LOG = """CREATE TABLE devices_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,
+    person TEXT,                     -- who asked; NULL: by hand, on the machine
+    what TEXT NOT NULL,              -- imported | added | renamed | removed | undid
+    before TEXT,                     -- JSON: the device as it was; NULL: there was none
+    after TEXT                       -- JSON: as it became; NULL: it's gone
+)"""
 TABLES = {
     "events": """CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -441,6 +456,8 @@ TABLES = {
     "repair_checked": REPAIR_CHECKED,
     "causes": CAUSES,
     "fixes": FIXES,
+    "devices": DEVICES,
+    "devices_log": DEVICES_LOG,
 }
 INDEXES = [
     "CREATE INDEX events_ts ON events(ts)",
@@ -707,6 +724,7 @@ MIGRATIONS = [
         CAUSES,
         FIXES,
     ],
+    [DEVICES, DEVICES_LOG],  # the house's devices, from [[home.devices]] (devices.py)
 ]
 
 

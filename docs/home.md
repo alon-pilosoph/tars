@@ -25,6 +25,7 @@ household's IR-only AC and TV remotes.
 | "Is everything off?" | every device's status at once |
 | "How long was the boiler on today?" | [all of Home Assistant](#all-of-home-assistant): its history, "1 hour 18 minutes, in three goes" |
 | "Who unlocked the door?" / "What turned the boiler on at 6?" | Home Assistant's logbook: what happened, and what did it |
+| "I got a new lamp for the hall" | added to Home Assistant, then to the devices TARS works by name ([adding a device](#adding-a-device)) |
 | "Dim the hall light to 40%" | any entity in Home Assistant, listed or not, through its own services |
 
 ## The promises it keeps
@@ -151,6 +152,47 @@ as it starts, then `(auto-lock: the front door unlocked)`, `(auto-lock: locking 
 and `(auto-lock: the front door locked)` as it happens, or `(auto-lock: not locking the front door: ...)` with why.
 
 ## The devices
+
+TARS keeps the list of devices it works in its event database (`devices.py`), each as a `[[home.devices]]` entry is
+written below. They're added, renamed and taken out by talking to it.
+
+### Adding a device
+
+"I got a new lamp for the hall." TARS gets it into Home Assistant if it isn't there yet
+([its setup](#changing-home-assistants-setup)), finds its entity, suggests a name, and says how it is now and what it
+could do with it. On a "yes" it's saved, and TARS restarts to use it, back in a moment. The same way: "call the boiler
+the water heater", "take the old fan out", "undo that". The web UI's **Devices** page lists them, and renames and takes
+out.
+
+- **Only maintainers** (`[household] maintainers`; none named: nobody) change them, and with the web UI's sign-in on,
+  only they do on its page. Without sign-in, whoever reaches the page may, as with the rest of it. Seeing the list is
+  for anyone.
+- **Two turns, every time.** The first says what would change, and which skills and devices go by that name; only a
+  later message from the same person, within ten minutes, does it. As with any change, none is made in a reply that
+  read the web or in a turn a door's lock set off.
+- **Nothing that could open a door is added this way**, whoever asks: a lock, anything on a lock's own device, anything
+  named for unlocking, a garage door, a door or a gate. Nor is a lock renamed or taken out, as its auto-lock would go
+  with it. Those are done [by hand](#by-hand). A door's sensor only reads, so it may be added.
+- **What else is by hand:** renaming a device that `[home] tvs` or another device's settings name, or a plugin's, which
+  may keep what it learned under its name; and a device with settings of its own (a `timer`, a `refresh`), an Android
+  TV box, a display, Spotify or a plugin's device.
+- **A rename follows into the skills** that run on the device. One whose own words name it may need them changed, and
+  TARS says which. A `label` is dropped with the old name.
+- **The last change can be undone** ("undo that"), from the log kept of each (`devices_log`).
+
+### By hand
+
+Write the device as a `[[home.devices]]` entry in `config.local.toml`, then have TARS take it in:
+
+```bash
+uv run voice-assistant --devices-import        # new ones added; one TARS has already is changed to match the file
+uv run voice-assistant --devices               # what it has now
+uv run voice-assistant --device-remove boiler  # one taken out
+```
+
+and restart it. The entries can then be deleted from the file: once TARS keeps its own list, what's in the file is only
+read by `--devices-import`, and `--check` warns about one there that isn't as TARS has it. The first time TARS starts
+with an empty list, it takes in the file's by itself, so a house set up before the list was TARS's needs nothing done.
 
 ### Through Home Assistant
 
@@ -784,7 +826,8 @@ About half an hour, on the Pi (or the Mac while you try it).
 2. **A token for TARS.** In Home Assistant: your profile, Security, Long-lived access tokens, Create token. Put it in
    `.env` as `HOME_ASSISTANT_TOKEN`. A separate Home Assistant user for TARS, not an administrator, limits what the
    token can do.
-3. **Say what TARS may work.** In `config.local.toml` (this machine's own settings, never committed): `[home] url`,
+3. **Say what TARS may work.** With `[household] maintainers` set, most devices are added by asking for them
+   ([adding a device](#adding-a-device)); a lock is written here. In `config.local.toml` (this machine's own settings, never committed): `[home] url`,
    who may unlock, and a `[[home.devices]]` for each device, by the name people call it, with its entity id (Settings,
    Devices & services, Entities). `config.toml`'s `[home]` has every setting, commented.
 

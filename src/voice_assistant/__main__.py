@@ -12,6 +12,7 @@ from .entrypoints import (
     backup_pass,
     bodies_command,
     body,
+    devices_command,
     enroll_speaker,
     fetch_audio,
     ha_config_from_backup,
@@ -105,6 +106,13 @@ def main() -> None:
     parser.add_argument(
         "--body-remove", metavar="ROOM", help="unpair ROOM's network body: its key is refused from now on"
     )
+    parser.add_argument("--devices", action="store_true", help="the devices in the house TARS works, as it keeps them")
+    parser.add_argument(
+        "--devices-import",
+        action="store_true",
+        help="take in the [[home.devices]] in config.local.toml: new ones added, ones there already changed to match",
+    )
+    parser.add_argument("--device-remove", metavar="NAME", help="take a device out of the ones TARS works")
     parser.add_argument(
         "--host", default="127.0.0.1", help="web UI address (0.0.0.0 = reachable from the home network)"
     )
@@ -192,10 +200,23 @@ def main() -> None:
     root = args.config.resolve().parent
     try:
         cfg = load_config(args.config)
+        if args.devices or args.devices_import or args.device_remove:
+            devices_command(cfg, root, take_in=args.devices_import, remove=args.device_remove)
+            return
+        notes: list[str] = []
+        # Not for what has nothing to do with the house: a body has no database, and an update, a backup or a restore
+        # mustn't make one.
+        apart = (args.body, args.update, args.backup, args.fetch_audio, args.restore_backup, args.ha_config_from_backup)
+        if not any(apart):
+            from .devices import with_devices
+
+            cfg, notes = with_devices(cfg, root)
         if args.check:
             from .check import check_all
 
-            raise SystemExit(check_all(cfg, root, silent=args.silent))
+            raise SystemExit(check_all(cfg, root, silent=args.silent, device_notes=notes))
+        for note in notes:
+            print(f"(devices: {note})")
         if args.mic_test or args.record_voice or args.enroll or args.text:
             need_voice()  # each hears or speaks on this machine
         if args.mic_test:

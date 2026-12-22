@@ -1,13 +1,24 @@
 /* The page's link parameters, for linking to a view:
 
-   ?tab=home|sent|review|reminders|skills|memory|voices|models|status|talk|panel     ?person=all|household|<voice id>
+   ?tab=home|sent|review|reminders|skills|devices|memory|voices|models|status|talk|panel     ?person=all|household|<voice id>
    ?guess=yes|no|none   Review: only the wakes TARS guessed were for it, weren't, or didn't guess
    ?conv=<id>     that conversation, open and scrolled to
    ?item=<id>     scrolled to that item
    ?demo          built-in sample data, no server; demoParams.ts adds more parameters for the screenshot tests */
 
 export type Tab =
-  "home" | "sent" | "review" | "reminders" | "skills" | "memory" | "voices" | "models" | "status" | "talk" | "panel";
+  | "home"
+  | "sent"
+  | "review"
+  | "reminders"
+  | "skills"
+  | "devices"
+  | "memory"
+  | "voices"
+  | "models"
+  | "status"
+  | "talk"
+  | "panel";
 export type PersonFilter = "all" | "household" | number;
 export type GuessFilter = "all" | "yes" | "no" | "none";
 
@@ -17,6 +28,7 @@ const TABS: Tab[] = [
   "review",
   "reminders",
   "skills",
+  "devices",
   "memory",
   "voices",
   "models",

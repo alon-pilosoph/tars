@@ -78,3 +78,5 @@ export async function copyText(text: string, done: string) {
   if (was instanceof HTMLElement) was.focus({ preventScroll: true });
   toast(ok ? done : "Couldn't copy from this browser.");
 }
+
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

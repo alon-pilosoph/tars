@@ -24,6 +24,8 @@ import type {
   MemoriesInfo,
   Memory,
   SkillsInfo,
+  Device,
+  DevicesInfo,
   ServiceHealth,
   Speaker,
   StatusPage,
@@ -44,6 +46,7 @@ interface DemoData {
   models: ModelsInfo;
   reminders: RemindersInfo;
   skills: SkillsInfo;
+  devices: DevicesInfo;
   memories: MemoriesInfo;
 }
 let D: DemoData | null = null;
@@ -87,6 +90,22 @@ function demoMemories(now: number): MemoriesInfo {
       row(6, "", "person", "the plumber", "Robin: the plumber.", 120),
     ],
     never: [{ id: 1, person: "alon", about: "coffee", text: "Has stopped drinking coffee.", at: ago(20) }],
+  };
+}
+
+/** What TARS works in the house, for the Devices page. */
+function demoDevices(now: number): DevicesInfo {
+  const rows: Partial<Device>[] = [
+    { name: "front door", what: "lock", entity: "lock.front_door", by_hand: true, renames: false },
+    { name: "boiler", what: "switch", entity: "switch.boiler" },
+    { name: "AC", what: "AC or heating", entity: "climate.living_room" },
+    { name: "fire tv", label: "Fire TV", what: "TV box", skills: ["panda", "news"] },
+    { name: "hall lamp", what: "light", entity: "light.hall", person: "alon", added: now - 26 * 3600 },
+  ];
+  const plain = { label: null, entity: null, added: now - 90 * 86400, person: null, by_hand: false, renames: true };
+  return {
+    devices: rows.map((d, i) => ({ id: i + 1, skills: [], ...plain, ...d }) as Device),
+    can_change: true,
   };
 }
 
@@ -826,6 +845,7 @@ function build(): DemoData {
     convs,
     items: empty ? [] : items,
     skills: empty ? { skills: [], runs: [] } : demoSkills(now),
+    devices: empty ? { devices: [], can_change: true } : demoDevices(now),
     memories: empty ? { memories: [], never: [] } : demoMemories(now),
     reminders: {
       enabled: !DEMO_LINK.remindersOff,
@@ -1134,6 +1154,7 @@ const LOADED_FROM: Record<LoadPart, string> = {
   items: "/api/items",
   reminders: "/api/reminders",
   skills: "/api/skills",
+  devices: "/api/devices",
   memories: "/api/memories",
 };
 
@@ -1367,6 +1388,16 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
   }
   if ((m = p.match(/^\/api\/skills\/(\d+)$/)) && method === "DELETE") {
     d.skills.skills = d.skills.skills.filter(x => x.id !== Number(m![1]));
+    return ok;
+  }
+  if (p === "/api/devices") return clone(d.devices);
+  if (p === "/api/devices/rename") {
+    const device = d.devices.devices.find(x => x.name === body.name);
+    if (device) Object.assign(device, { name: body.new_name, label: null });
+    return ok;
+  }
+  if (p === "/api/devices/remove") {
+    d.devices.devices = d.devices.devices.filter(x => x.name !== body.name);
     return ok;
   }
   if (p === "/api/memories" && method === "GET") return clone(d.memories);

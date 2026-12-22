@@ -1080,6 +1080,12 @@ main.wide {
   color: var(--ink, inherit);
   font-weight: 600;
 }
+.devices-add {
+  margin-bottom: 28px;
+}
+.device-entity {
+  overflow-wrap: anywhere;
+}
 .skill-paused {
   font-weight: 600;
 }
@@ -1867,7 +1873,7 @@ pre.cmd {
     right: 10px;
   }
 }
-@media (min-width: 721px) and (max-width: 1040px) {
+@media (min-width: 721px) and (max-width: 1180px) {
   .top {
     padding: 0 20px;
   }

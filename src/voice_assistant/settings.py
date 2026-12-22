@@ -117,13 +117,18 @@ class Settings:
         return f"done: {a.name} is {json.dumps(value)} (it was {json.dumps(old)}); {self._apply()}"
 
     def _apply(self) -> str:
-        if not shutil.which("systemd-run"):
-            return "it takes effect when TARS next starts"
-        command = ["systemd-run", "--user", f"--on-active={RESTART_AFTER_S}", "systemctl", "--user", "restart", *UNITS]
-        done = self._run(command, capture_output=True, text=True, timeout=10, check=False)
-        if done.returncode:
-            return "it takes effect when TARS next starts (a restart couldn't be scheduled)"
-        return f"TARS restarts in {RESTART_AFTER_S} seconds to use it: say so, and that it'll be back in a moment"
+        return restart_soon(self._run)
+
+
+def restart_soon(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str:
+    """TARS's services restarted in RESTART_AFTER_S, to use what just changed; what to tell the model of it."""
+    if not shutil.which("systemd-run"):
+        return "it takes effect when TARS next starts"
+    command = ["systemd-run", "--user", f"--on-active={RESTART_AFTER_S}", "systemctl", "--user", "restart", *UNITS]
+    done = run(command, capture_output=True, text=True, timeout=10, check=False)
+    if done.returncode:
+        return "it takes effect when TARS next starts (a restart couldn't be scheduled)"
+    return f"TARS restarts in {RESTART_AFTER_S} seconds to use it: say so, and that it'll be back in a moment"
 
 
 def _value(a: Adjustable, raw: str):

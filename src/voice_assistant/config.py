@@ -330,7 +330,8 @@ class HomeConfig:
     pause_tvs: bool = False
     # Code of your own for devices Home Assistant doesn't work: a name, and { module = "...", and its own settings }.
     plugins: dict[str, dict] = field(default_factory=dict)
-    # [[home.devices]]: each thing TARS may work, by the name people call it (docs/home.md).
+    # [[home.devices]]: each thing TARS may work, by the name people call it (docs/home.md). TARS keeps them in the
+    # event database (devices.py): the ones here are taken in once, and running, this is what the database has.
     devices: list[dict] = field(default_factory=list)
     # [[home.skills]]: no more. Skills are taught by talking to TARS, and kept in the event database (docs/skills.md);
     # ones still here are imported once with `uv run python -m voice_assistant.skills import`.
@@ -1072,8 +1073,15 @@ def _home_problems(home: HomeConfig) -> list[str]:
                 f"[home.plugins.{name}] grant: {', '.join(bad)} is neither a key's name in .env nor one of "
                 f"{', '.join(NEEDS)}"
             )
+    return problems + device_problems(home, home.devices)
+
+
+def device_problems(home: HomeConfig, devices: list[dict]) -> list[str]:
+    """What's wrong with `devices`, each as [[home.devices]] lists one, in a house set up as `home`: config.toml's, or
+    the ones TARS keeps (devices.py)."""
+    problems: list[str] = []
     names: set[str] = set()
-    for i, d in enumerate(home.devices, 1):
+    for i, d in enumerate(devices, 1):
         name = d.get("name")
         where = f"[[home.devices]] {name!r}" if isinstance(name, str) and name.strip() else f"[[home.devices]] #{i}"
         if not (isinstance(name, str) and name.strip()):

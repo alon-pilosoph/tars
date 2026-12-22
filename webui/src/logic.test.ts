@@ -443,13 +443,14 @@ describe("a load where some endpoints fail", () => {
     items: [4],
     reminders: "r",
     skills: "k",
+    devices: "d",
     memories: "y",
   };
   const answers = { events: ok([10]), clusters: ok([20]), models: ok("M"), status: ok("S"), convs: ok([30]) };
 
   it("keeps what failed as it last loaded, and says why", () => {
     const { data, failed } = settle(
-      { ...answers, items: no("HTTP 500"), reminders: ok("R"), skills: ok("K"), memories: ok("Y") },
+      { ...answers, items: no("HTTP 500"), reminders: ok("R"), skills: ok("K"), devices: ok("D"), memories: ok("Y") },
       last,
     );
     expect(data).toEqual({
@@ -461,6 +462,7 @@ describe("a load where some endpoints fail", () => {
       items: [4],
       reminders: "R",
       skills: "K",
+      devices: "D",
       memories: "Y",
     });
     expect(failed).toEqual({ items: "HTTP 500" });
@@ -476,6 +478,7 @@ describe("a load where some endpoints fail", () => {
       items: no("items timed out"),
       reminders: no("reminders timed out"),
       skills: no("skills timed out"),
+      devices: no("devices timed out"),
       memories: no("memories timed out"),
     };
     expect(() => settle(none, last)).toThrow("events timed out");

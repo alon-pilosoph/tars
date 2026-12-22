@@ -1,5 +1,6 @@
 import { type MouseEvent, useEffect } from "react";
 import { Dialog } from "./components/Dialog";
+import { Devices } from "./components/Devices";
 import { Home, Sent } from "./components/Home";
 import { Icon, type IconName } from "./components/Icon";
 import { Menu } from "./components/Menu";
@@ -33,6 +34,7 @@ const VIEWS = {
   review: Review,
   reminders: Reminders,
   skills: Skills,
+  devices: Devices,
   memory: Memory,
   voices: Voices,
   models: Models,
@@ -130,6 +132,7 @@ export function App() {
           <div className="top-end">
             <nav className="nav-2" aria-label="More pages">
               <NavLink s={s} tab="skills" label="Skills" />
+              <NavLink s={s} tab="devices" label="Devices" />
               <NavLink s={s} tab="memory" label="Memory" />
               {panel && <NavLink s={s} tab="panel" label="Panel" />}
               {aloud && <NavLink s={s} tab="voices" label="Voices" />}

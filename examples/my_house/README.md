@@ -18,7 +18,8 @@ The blaster (`blaster.py`) is shared: one Tuya "Smart IR" on the home network, w
 
 ## The config
 
-In `config.local.toml`, beside `config.toml`:
+In `config.local.toml`, beside `config.toml` (its devices are then taken in with `voice-assistant --devices-import`,
+[by hand](../../docs/home.md#by-hand)):
 
 ```toml
 [home]

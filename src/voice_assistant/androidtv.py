@@ -870,6 +870,7 @@ def main() -> None:
     import argparse
 
     from .config import OPENAI_KEY, load_config
+    from .devices import with_devices
 
     parser = argparse.ArgumentParser(prog="python -m voice_assistant.androidtv", description=main.__doc__)
     parser.add_argument("command", choices=["pair", "look", "screenshot", "do"])
@@ -878,11 +879,11 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=Path("config.toml"))
     args = parser.parse_args()
     root = args.config.resolve().parent
-    cfg = load_config(args.config)
+    cfg, _ = with_devices(load_config(args.config), root)
     boxes = [d for d in cfg.home.devices if "address" in d and (not args.device or d["name"] == args.device)]
     if len(boxes) != 1:
         found = ", ".join(d["name"] for d in boxes) or "none"
-        raise SystemExit(f"config.toml needs one TV box with an address (found: {found}); pick one with --device")
+        raise SystemExit(f"TARS needs one TV box with an address (found: {found}); pick one with --device")
     print('Connecting; if the TV asks "Allow USB debugging?", tick Always allow and choose OK.', flush=True)
     box = AndroidTV(boxes[0]["address"], root / KEY_FILE, auth_timeout_s=60.0, seen=Seen(root / FOUND_FILE))
     try:

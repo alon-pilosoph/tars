@@ -250,6 +250,7 @@ def main() -> None:
     import argparse
 
     from voice_assistant.config import load_config
+    from voice_assistant.devices import with_devices
 
     from .blaster import from_config
 
@@ -260,7 +261,7 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=Path("config.toml"))
     args = parser.parse_args()
     root = args.config.resolve().parent
-    devices = load_config(args.config).home.devices
+    devices = with_devices(load_config(args.config), root)[0].home.devices
     spec = next(
         (d for d in devices if str(d.get("kind")).endswith(".remote") and d["name"].lower() == args.name.lower()), None
     )
