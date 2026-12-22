@@ -583,7 +583,8 @@ they're typed. What else they could reach is what this section is about.
   doesn't hide the others): pip-audit against every locked Python package (all extras), `npm audit` against the web
   UI's runtime packages (high and above), and bandit over TARS's own code, `examples/` and `tools/` (medium and above).
   The tools themselves are pinned in `uv.lock` (pyproject's `security` group). A known vulnerability, or a new finding,
-  fails CI. Each run keeps CycloneDX bills of materials of the Python packages (`sbom.json`) and the web UI's runtime
+  fails CI; one TARS isn't exposed to and no release fixes yet is let through by name in `ci.yml`, with why, until one
+  does. Each run keeps CycloneDX bills of materials of the Python packages (`sbom.json`) and the web UI's runtime
   packages (`sbom-webui.json`). Feeds and the TV's screen dumps are read with `defusedxml` (XML from outside: no
   entities, no expansion bombs). The local models download only over HTTPS, refusing a redirect off it, from addresses
   pinned to a release or revision, and each is kept only if its SHA-256 is the one in the code. Bandit's false
