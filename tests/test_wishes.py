@@ -11,6 +11,7 @@ import pytest
 
 from voice_assistant.config import HouseholdConfig, WishesConfig, _wishes_problems, load_config
 from voice_assistant.events import EventLog
+from voice_assistant.fixer import FENCED
 from voice_assistant.home import Request
 from voice_assistant.myself import Myself
 from voice_assistant.wishes import (
@@ -666,6 +667,7 @@ def test_ci_fences_off_what_wish_md_tells_the_agent_not_to_change():
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     (fenced,) = re.findall(r"^\s+FENCED: '(.+)'$", ci, re.MULTILINE)
     fence = re.compile(fenced)
+    assert FENCED.pattern == fenced  # what the fixer checks before it pushes
     for path in FENCED_IN_WISH_MD:
         assert (ROOT / path).is_file() and fence.search(path), path  # moved, it'd no longer be fenced
     for path in ["src/voice_assistant/home.py", "src/voice_assistant/browser/errands.py", "tests/test_wishes.py",

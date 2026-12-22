@@ -42,6 +42,7 @@ from datetime import datetime
 
 from . import usage
 from .events import MISSED_WINDOW_S, NEAR_MISS, WAKE
+from .fixer import FAILED, INSTALLED, REPAIR
 from .ideas import MUSIC
 from .memory import same_note
 from .verify import ANSWER
@@ -62,7 +63,7 @@ SLOW_S = 4.0  # from the end of a request to TARS's first sound (ideas.SLOW_S)
 AGAIN_S = 5 * 60.0  # the same thing asked again within this, in one conversation
 WEEK_S = 7 * 86400.0
 OUTSIDE_TIMES = 2  # what isn't the code's to fix is asked about once it's happened this often in a week
-MOST_WEEK_LINES = 8  # causes in the Sunday summary
+MOST_WEEK_LINES = 8
 SUNDAY = 6
 OPEN_DAYS = 14  # causes found this recently are shown to the model with their keys
 MOST_OPEN = 30
@@ -189,7 +190,7 @@ class Repair:
     cause_key alone and is written from the mistakes' own words. `changes(since)`: the commits merged since a time,
     newest first, as dicts of commit, at (seconds) and text; [] without git. `readers`: the maintainers' names, who
     the report is written to. `most`: causes asked about in one morning, the worst first; the rest wait for the
-    next. `fixing`: whether a tap on Do it builds the fix (the fixer is on)."""
+    next."""
 
     def __init__(
         self,
@@ -203,12 +204,11 @@ class Repair:
         changes: Callable[[float], list[dict]] | None = None,
         readers: Iterable[str] = (),
         most: int = 2,
-        fixing: bool = False,
     ):
         self.store, self._ask, self._log, self._tell = store, ask, log, tell
         self.morning_hour, self._clock = morning_hour, clock
         self._tidy, self._changes = tidy, changes
-        self.readers, self.most, self.fixing = list(readers), most, fixing
+        self.readers, self.most = list(readers), most
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self._forever, daemon=True, name="repair")
@@ -320,61 +320,56 @@ class Repair:
             return []
         self._meta(DAY, today)  # first: a message that fails isn't sent twice
         found = self.store.rows("SELECT * FROM mistakes WHERE told IS NULL AND verdict IS NULL ORDER BY id")
-        messages = self.morning(found) if found else []
-        if now.weekday() == SUNDAY and (week := self.week()):
-            messages.append((week, []))
-        if not messages:
-            if found:
-                print(f"(repair: nothing new to ask about in {len(found)} mistakes; no morning report)")
-            return []
-        reached: list[str] = []
-        try:
-            for text, rows in messages:
-                reached = sorted(set(reached) | set(self._tell(text, rows)))
-        except Exception as e:  # noqa: BLE001 - kept, and answered from the next message
-            print(f"(repair: couldn't tell the maintainers: {e!r})")
-            return reached
-        print(f"(repair: told {', '.join(reached) or 'nobody'} the morning report: {len(messages)} messages)")
-        return reached
-
-    def morning(self, found: list[dict]) -> list[tuple[str, list[list[tuple[str, str]]]]]:
-        """What to ask about of the mistakes found since the last report: a message a cause, each with Do it and
-        Leave it. A cause already answered is only counted; what isn't the code's to fix waits until it's happened
-        OUTSIDE_TIMES in a week; at most `most` causes, the worst first, and the rest wait for the next morning."""
-        groups = self.tidy(found)
-        asks, waiting = [], []
-        for group in groups:
-            cause = self._cause(group["key"])
-            came_back = bool(
-                cause
-                and cause["verdict"] == FIX
-                and cause["fixed_at"]
-                and any(self._happened_at(m) > cause["fixed_at"] for m in group["mistakes"])
-            )
-            if cause and (cause["verdict"] or cause["asked"]) and not came_back:
-                continue  # asked once already: counted on Sunday, not asked again
-            outside = all(m["not_code"] for m in group["mistakes"])
-            if outside and self._times_this_week(group["key"]) < OUTSIDE_TIMES:
-                continue
-            asks.append(group | {"came_back": came_back})
-        asks.sort(key=lambda g: (min(_rank(m) for m in g["mistakes"]), -len(g["mistakes"]), -g["mistakes"][0]["id"]))
-        asks, waiting = asks[: self.most], asks[self.most :]
-        later = {m["id"] for g in waiting for m in g["mistakes"]}
-        told = [m["id"] for m in found if m["id"] not in later]
-        if told:
-            self.store.write(
-                f"UPDATE mistakes SET told=? WHERE id IN ({','.join('?' * len(told))})", (self._clock(), *told)
-            )
-        messages = []
+        asks = self.morning(found) if found else []
+        reached: set[str] = set()
         for group in asks:
-            self.store.write(
-                "UPDATE causes SET asked=?, verdict=NULL, verdict_by=NULL, verdict_at=NULL, fixed_at=NULL WHERE key=?",
-                (self._clock(), group["key"]),
-            )
             number = group["mistakes"][0]["id"]
             rows = [[("Do it", f"{TAP}{FIX}:{number}"), ("Leave it", f"{TAP}{FINE}:{number}")]]
-            messages.append((group["message"], rows))
-        return messages
+            if told := self._send(group["message"], rows):
+                self._asked(group)
+                reached |= told
+        if now.weekday() == SUNDAY and (week := self.week()):
+            reached |= self._send(week, [])
+        who = ", ".join(sorted(reached)) or "nobody"
+        print(f"(repair: {len(found)} new mistakes, {len(asks)} to ask about; told {who})")
+        return sorted(reached)
+
+    def _send(self, text: str, rows: list[list[tuple[str, str]]]) -> set[str]:
+        try:
+            return set(self._tell(text, rows))
+        except Exception as e:  # noqa: BLE001 - what wasn't said is asked the next morning
+            print(f"(repair: couldn't tell the maintainers: {e!r})")
+            return set()
+
+    def _asked(self, group: dict) -> None:
+        self._mark_told(group["mistakes"])
+        self.store.write(
+            "UPDATE causes SET asked=?, verdict=NULL, verdict_by=NULL, verdict_at=NULL WHERE key=?",
+            (self._clock(), group["key"]),
+        )
+
+    def _mark_told(self, mistakes: list[dict]) -> None:
+        marks = ",".join("?" * len(mistakes))
+        self.store.write(
+            f"UPDATE mistakes SET told=? WHERE id IN ({marks})", (self._clock(), *(m["id"] for m in mistakes))
+        )
+
+    def morning(self, found: list[dict]) -> list[dict]:
+        """The causes to ask about, of the mistakes found since the last report: at most `most`, the worst first; the
+        rest wait for the next morning. A cause already asked about is only counted, unless its fix was installed
+        since and it happened again; what isn't the code's to fix waits until it's happened OUTSIDE_TIMES in a week."""
+        asks = []
+        for group in self.tidy(found):
+            cause, mistakes = self._cause(group["key"]), group["mistakes"]
+            came_back = _fixed_since_asked(cause) and any(self._happened_at(m) > cause["fixed_at"] for m in mistakes)
+            counted = (cause["verdict"] or cause["asked"]) and not came_back
+            outside = all(m["not_code"] for m in mistakes)
+            if counted or (outside and self._times_this_week(group["key"]) < OUTSIDE_TIMES):
+                self._mark_told(mistakes)
+            else:
+                asks.append(group)
+        asks.sort(key=lambda g: (min(_rank(m) for m in g["mistakes"]), -len(g["mistakes"]), -g["mistakes"][0]["id"]))
+        return asks[: self.most]
 
     def tidy(self, found: list[dict]) -> list[dict]:
         """The mistakes as groups of one cause each, newest first, each a dict of key, title, message and mistakes
@@ -467,7 +462,8 @@ class Repair:
         now = self._clock()
         counts = self.store.rows(
             "SELECT m.cause_key AS key, SUM(m.at > ?) AS this, SUM(m.at <= ?) AS last, MAX(m.not_code) AS outside, "
-            "c.title, c.verdict, c.fixed_at, c.asked FROM mistakes m LEFT JOIN causes c ON c.key = m.cause_key "
+            "MAX(COALESCE(t.ts, m.at)) AS newest, c.title, c.verdict, c.fixed_at, c.asked FROM mistakes m "
+            "LEFT JOIN causes c ON c.key = m.cause_key LEFT JOIN turns t ON t.id = m.turn_id "
             "WHERE m.at > ? AND COALESCE(m.verdict, '') != ? GROUP BY m.cause_key HAVING this > 0 "
             "ORDER BY this DESC, MAX(m.id) DESC",
             (now - WEEK_S, now - WEEK_S, now - 2 * WEEK_S, FIXED),
@@ -475,12 +471,15 @@ class Repair:
         lines = []
         for c in counts[:MOST_WEEK_LINES]:
             fix = self.store.row(
-                "SELECT state, pr FROM fixes WHERE kind='repair' AND ref=? ORDER BY id DESC LIMIT 1", (c["key"],)
+                "SELECT state, pr FROM fixes WHERE kind=? AND ref=? ORDER BY id DESC LIMIT 1", (REPAIR, c["key"])
             )
-            if c["fixed_at"]:
-                doing = "came back after its fix"
-            elif fix and fix["state"] not in ("failed", "installed"):
+            came_back = bool(c["fixed_at"] and c["newest"] > c["fixed_at"])
+            if fix and fix["state"] not in (FAILED, INSTALLED):
                 doing = f"fix on its way (#{fix['pr']})" if fix["pr"] else "fix being built"
+            elif c["fixed_at"] and not came_back:
+                doing = "fixed"
+            elif _fixed_since_asked(c):
+                doing = "to be asked again"
             elif c["verdict"] == FIX:
                 doing = "you said fix it"
             elif c["verdict"] == FINE:
@@ -491,6 +490,8 @@ class Repair:
                 doing = "not the code"
             else:
                 doing = "not asked yet"
+            if came_back:
+                doing = f"came back after its fix, {doing}"
             title = c["title"] or _title(c["key"])
             lines.append(f"{title}: {c['this']} (week before: {c['last']}); {doing}")
         if len(counts) > MOST_WEEK_LINES:
@@ -498,7 +499,7 @@ class Repair:
         if missed := self.missed_wakes(WEEK_S):
             lines.append(f'"Hey TARS" probably missed and said again: {missed}')
         installed = self.store.rows(
-            "SELECT title, pr FROM fixes WHERE state='installed' AND moved > ? ORDER BY id", (now - WEEK_S,)
+            "SELECT title, pr FROM fixes WHERE state=? AND moved > ? ORDER BY id", (INSTALLED, now - WEEK_S)
         )
         lines += [f"Fixed and installed: {f['title']} (#{f['pr']})" for f in installed]
         return "This week:\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
@@ -700,6 +701,10 @@ def signs(turns: list[dict], lines: Iterable[str]) -> list[str]:
     if trouble := sum(1 for line in lines if TROUBLE.search(line)):
         found.append(f"{trouble} {'line' if trouble == 1 else 'lines'} of trouble in the log")
     return found
+
+
+def _fixed_since_asked(cause: dict) -> bool:
+    return bool(cause["fixed_at"] and cause["fixed_at"] > (cause["asked"] or 0))
 
 
 def _rank(mistake: dict) -> int:

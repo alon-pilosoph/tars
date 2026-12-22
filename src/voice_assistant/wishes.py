@@ -218,9 +218,9 @@ class Wishes:
             clock,
         )
         self._client: GitHub | None = None
-        # [wishes] builder = "home": the fixer's ask(wish_id, title, body), which queues the build and says what to
+        # [wishes] builder = "home": the fixer's ask(wish_id, title, body), whether it's queued, and what to
         # tell the maintainer; set by the Telegram service, the one process that builds.
-        self.home: Callable[[int, str, str], str] | None = None
+        self.home: Callable[[int, str, str], tuple[bool, str]] | None = None
         self._lock = threading.Lock()  # a tap (the Telegram service's thread) and follow() (its own) share the client
         self._closing = threading.Event()
 
@@ -260,8 +260,8 @@ class Wishes:
         if self.cfg.builder == AT_HOME:
             if self.home is None:
                 return "Wishes are built at home, by the Telegram service's fixer, and it isn't running."
-            said = self.home(wish_id, title, body)
-            if said.startswith("On it"):
+            queued, said = self.home(wish_id, title, body)
+            if queued:
                 self.store.write("UPDATE wishes SET build=?, built_at=? WHERE id=?", (AT_HOME, self._clock(), wish_id))
             return said
         try:

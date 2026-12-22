@@ -1369,7 +1369,7 @@ def make_repair(cfg: Config, root: Path, store):
     from .reflect import openai_asker
     from .repair import SCHEMA, TIDY_SCHEMA, Repair, git_changes, journal
 
-    client = make_openai_client(env, BACKGROUND_TIMEOUT_S)  # nobody waits on it, and the morning one writes a lot
+    client = make_openai_client(env, BACKGROUND_TIMEOUT_S)
     ask = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "repair")
     tidy = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, TIDY_SCHEMA, "repair_tidy")
     log = journal([unit for _, unit in PROCESSES.values()])
@@ -1383,7 +1383,6 @@ def make_repair(cfg: Config, root: Path, store):
         changes=git_changes(root),
         readers=cfg.household.maintainers,
         most=cfg.repair.most_a_morning,
-        fixing=cfg.repair.fix,
     )
 
 
@@ -1406,19 +1405,17 @@ def make_fixer(cfg: Config, root: Path, events, wishes=None):
     def secrets() -> tuple[str, str]:
         return api_key(env, cfg.repair.secret), api_key(env, cfg.repair.claude_secret)
 
-    def private() -> list[str]:
+    def private() -> tuple[list[str], list[str]]:
         local, shared = root / "config.local.toml", root / "config.toml"
         names = [*cfg.telegram.people, *cfg.presence.people, *cfg.household.maintainers]
         if cfg.speaker.enabled:
             from .speaker import voiceprint_names
 
             names += voiceprint_names(root / cfg.speaker.voiceprints)
-        return private_words(
-            names,
-            local.read_text() if local.exists() else "",
-            shared.read_text() if shared.exists() else "",
-            cfg.repair.private_words,
+        known = private_words(
+            names, local.read_text() if local.exists() else "", shared.read_text() if shared.exists() else ""
         )
+        return known, [word.strip() for word in cfg.repair.private_words if word.strip()]
 
     def done(fix: dict) -> None:
         if fix["kind"] == WISH and wishes is not None:

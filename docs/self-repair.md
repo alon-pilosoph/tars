@@ -115,8 +115,8 @@ each of those conversations whole, with TARS's log while it went on. Fixes run o
    add a test that replays what happened with made-up names, run the tests and ruff, commit, and write the pull
    request's title and text to `/out/pr.md`. When it isn't the code's to fix or the cause isn't certain, it changes
    nothing and says why in `/out/no-fix.md`.
-3. TARS checks what it committed (below). If it passes, TARS pushes the branch with its GitHub token and opens the
-   pull request.
+3. TARS brings the commits into a clone of its own and checks them (below). If they pass, TARS pushes the branch with
+   its GitHub token and opens the pull request.
 4. Every five minutes TARS looks at the pull request. CI passes: the maintainers get the link. CI fails: the fixer
    runs again on that branch, with the end of each failing check's log, `[repair] tries` runs at most. Closed
    unmerged, or CI never finishing for three hours: dropped, and the maintainers hear why.
@@ -138,21 +138,32 @@ So it runs behind walls, held in code:
   everything else, GitHub and package indexes included. Claude Code's own web tools are off.
 - **It can commit, not push.** It holds the Claude token (handed in a file, never on a command line), never the
   GitHub one. Its tools are reading and editing files, the tests, ruff, and `git` add/commit/diff/log.
-- **Checked before anything leaves.** Outside the container, TARS refuses to push, and tells the maintainers, when
+- **Nothing it left is run, or followed.** A repository's own `.git` can make git run any command, so TARS never runs
+  git on the checkout the fixer could write: a container with no network packs the new commits into one file
+  (`git bundle`), and TARS reads that into a clone the fixer never saw. What the fixer wrote to `/out` is read only if
+  it's a plain file, never through a link.
+- **Checked before anything leaves.** TARS refuses to push, and tells the maintainers, when
   - it changed anything fenced off: `.github/`, `deploy/`, or `updater.py`, `wishes.py`, `fixer.py`, `ideas.py`,
     `draft.py`, `homenet.py`, `browser/gate.py`, `browser/money.py`, `browser/vault.py` (CI's `wish fence` check
     holds the same for every `claude/fix-` branch, [.github/wish.md](../.github/wish.md) says why);
-  - a token (the GitHub one or the Claude one) is anywhere in the commits, the diff or the pull request's text;
-  - any of the household's own words is: the names of the people TARS knows (chats, presence, voiceprints,
-    maintainers), every host name, address and email in `config.local.toml` that isn't in the repository's own
-    `config.toml`, and `[repair] private_words` (a street, a nickname, a network's name). Whole words, any case. The
-    message to the maintainers says how many were found, never which; the log at home says which.
+  - it changed a binary file, which can't be checked;
+  - a token (the GitHub one or the Claude one) is in any of the commits or the pull request's text;
+  - any of the household's own words is. `[repair] private_words` (a child's name, a street, a network's name) never
+    pass. The names of the people TARS knows (chats, presence, voiceprints, maintainers), and every host name, address
+    and email in `config.local.toml` that isn't in `config.toml`, are added by themselves, and pass only where the
+    repository already has them (the example household may share a name with the real one). Whole words, any case, in
+    every commit and not only what they come to. The message to the maintainers says how many were found, never
+    which; the log at home says which.
 - **Held in code, as with wishes:** only a maintainer's tap queues a fix, at most `[repair] monthly` runs start in 30
-  days (CI's reruns count), one at a time; the checkout is deleted after each run, the evidence once it's done.
+  days (CI's reruns count), one at a time; the checkout is deleted after each run, the evidence once the pull request
+  is merged or dropped. A dropped pull request gets a comment saying so, but not why: the reason goes to the
+  maintainers' chats alone.
 
 ### Turning it on
 
-1. Docker, and Claude Code on the machine (as TARS's user: `curl -fsSL https://claude.ai/install.sh | bash`).
+1. Docker, and Claude Code on the machine (as TARS's user: `curl -fsSL https://claude.ai/install.sh | bash`). TARS's
+   user must be able to run Docker, and being in the `docker` group is as good as root on the machine: whatever could
+   run code as TARS could then do anything there. Rootless Docker avoids that, but hasn't been tried here.
 2. The image: `docker build -t tars-fixer deploy/fixer`.
 3. Two tokens in `.env`:
    - `CLAUDE_CODE_OAUTH_TOKEN`: run `claude setup-token` once on a machine with a browser; it prints a one-year
@@ -168,7 +179,7 @@ So it runs behind walls, held in code:
 notice = true
 fix = true
 repo = "owner/name"
-private_words = ["Elm Street"]
+private_words = ["Robin", "Elm Street"]
 ```
 
 `main` must be protected by a ruleset (as for wishes: [setting it up](wishes.md#setting-it-up)), so that a pushed

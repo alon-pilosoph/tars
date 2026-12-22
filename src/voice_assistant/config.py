@@ -479,7 +479,7 @@ class WishesConfig:
     # The most builds started in 30 days: TARS can't see what a run costs, so it caps how many there are.
     monthly: int = 4
     # Where a wish is built: "github", by .github/workflows/wish.yml from an issue; or "home", by the fixer on this
-    # machine ([repair] fix), which sees the house's own setup (its device names, say) and posts no issue.
+    # machine ([repair] fix), with no issue posted.
     builder: str = "github"
     # TARS's own ideas (ideas.py): once a night it reads back its day and offers the maintainers what it could do
     # better, as a wish of its own: with a Build it button when the rest of [wishes] is on, a plain suggestion when
@@ -503,7 +503,8 @@ class RepairConfig:
     # the house, and reaches only Anthropic's API. TARS checks what it wrote for the household's own words, pushes
     # it to a claude/fix- branch of `repo` and opens a pull request; CI failing sends it back, `tries` runs at most.
     # Needs Docker, a fine-grained GitHub token for `repo` alone in .env under `secret` (Contents and Pull requests
-    # read and write, Metadata read-only), and a Claude token in .env under `claude_secret` (`claude setup-token`).
+    # read and write, Actions and Metadata read-only), and a Claude token in .env under `claude_secret` (`claude
+    # setup-token`).
     fix: bool = False
     repo: str = ""
     secret: str = "GITHUB_TOKEN"
@@ -512,8 +513,9 @@ class RepairConfig:
     tries: int = 3
     # The most fixer runs started in 30 days (a run counts against the Claude plan's usage limits).
     monthly: int = 12
-    # Words that must never leave the house in a pull request, besides the people's names TARS knows and the house's
-    # own host names and addresses: a street, a child's nickname, a network's name. Case doesn't matter.
+    # Words that must never leave the house in a pull request: a child's name, a street, a network's name. Case doesn't
+    # matter. The people's names TARS knows and the house's own host names and addresses are added by themselves, but
+    # those are let through where the repository already has them; these never are.
     private_words: list[str] = field(default_factory=list)
 
 
@@ -895,16 +897,16 @@ def _repair_problems(cfg: Config) -> list[str]:
         problems.append('[repair] repo must be the repository to fix, as owner/name, like "alon-pilosoph/tars"')
     if r.fix and (r.tries < 1 or r.monthly < 1):
         problems.append("[repair] tries and monthly must be 1 or more")
-    if cfg.wishes.builder not in ("github", "home"):
-        problems.append('[wishes] builder must be "github" or "home"')
-    if cfg.wishes.enabled and cfg.wishes.builder == "home" and not r.fix:
-        problems.append('[wishes] builder = "home" needs [repair] fix on: wishes are built by its fixer')
     return problems
 
 
 def _wishes_problems(cfg: Config) -> list[str]:
     """What's wrong with [wishes]."""
     w, problems = cfg.wishes, []
+    if w.builder not in ("github", "home"):
+        problems.append('[wishes] builder must be "github" or "home"')
+    if w.enabled and w.builder == "home" and not cfg.repair.fix:
+        problems.append('[wishes] builder = "home" needs [repair] fix on: wishes are built by its fixer')
     if w.ideas and not cfg.household.maintainers:
         problems.append("[wishes] ideas needs [household] maintainers: they're who hears TARS's ideas")
     if w.ideas and w.ideas_a_night < 1:

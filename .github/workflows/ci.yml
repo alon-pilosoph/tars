@@ -20,9 +20,8 @@ jobs:
       - run: uv run pytest -q
 
   # A wish's pull request (Claude Code's, from a claude/issue- branch: docs/wishes.md), or the fixer's (a claude/fix-
-  # branch: docs/self-repair.md), may not change what fences the
-  # agent in, nor the guards that keep the house safe: .github/wish.md lists them, and tests/test_wishes.py keeps the
-  # two lists the same. A pull request can't take this check out: GitHub refuses a push that changes a workflow from
+  # branch: docs/self-repair.md), may not change what fences the agent in, nor the guards that keep the house safe:
+  # .github/wish.md lists them, and tests/test_wishes.py keeps the lists the same. A pull request can't take this check out: GitHub refuses a push that changes a workflow from
   # the Claude app (unless its installation is given the Workflows permission, which it mustn't be) or from a workflow's
   # own token. Skipped on every other pull request, which counts as passing.
   wish-fence:

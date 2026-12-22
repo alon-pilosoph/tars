@@ -483,7 +483,7 @@ def telegram(cfg: Config, root: Path) -> None:
 
             def fix(cause: dict) -> str:
                 brief, files = answers.brief(cause["key"])
-                return fixer.ask(REPAIR, cause["key"], cause["title"], brief, files)
+                return fixer.ask(REPAIR, cause["key"], cause["title"], brief, files)[1]
 
         tars.listen_first(repair_taps(answers, maintainer_chats(cfg), tars.bot, fix))
     if wishes:

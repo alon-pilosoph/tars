@@ -192,7 +192,7 @@ def test_each_morning_asks_about_each_new_cause_once_the_worst_first_two_at_most
     assert not told.sent  # not morning yet
     now[0] = MORNING
     repair.tick()
-    [(first, first_rows), (second, _)] = told.sent  # a message a cause, the worst first, each with its buttons
+    [(first, first_rows), (second, _)] = told.sent
     assert first.startswith("Said it was off; it stayed on") and "I'd check the light after switching it" in first
     assert "Heard Dana as Donna" in second and "Took 6 s" not in first + second  # two a morning: slow waits
     assert [[label for label, _ in row] for row in first_rows] == [["Do it", "Leave it"]]
@@ -212,7 +212,7 @@ def test_each_morning_asks_about_each_new_cause_once_the_worst_first_two_at_most
     assert '"Hey TARS" probably missed and said again: 1' in week
     now[0] = MORNING + 2 * 86400
     repair.tick()
-    assert len(told.sent) == 4  # nothing new: nothing sent
+    assert len(told.sent) == 4
     assert {c["key"] for c in log.store.rows("SELECT key FROM causes WHERE asked IS NOT NULL")} == {
         "home-assistant-timeout",
         "stt-misheard-name",
@@ -221,7 +221,7 @@ def test_each_morning_asks_about_each_new_cause_once_the_worst_first_two_at_most
 
 
 def test_a_cause_asked_about_is_only_counted_after_unless_it_came_back_after_its_fix(log, convos, now, told):
-    model = Model(wrong(), wrong(), wrong())
+    model = Model(wrong(), wrong(), wrong(), wrong())
     repair = make(log, model, now, told)
     chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"))
     later(now, 3600)
@@ -237,9 +237,9 @@ def test_a_cause_asked_about_is_only_counted_after_unless_it_came_back_after_its
     repair.tick()
     now[0] = MORNING + 86400
     repair.tick()
-    [_, (week, _)] = told.sent  # only counted, on Sunday
+    [_, (week, _)] = told.sent
     assert "Home assistant timeout: 2 (week before: 0); you said leave it" in week
-    log.store.write("UPDATE causes SET verdict=?, fixed_at=?", (FIX, now[0]))  # fixed, and installed
+    log.store.write("UPDATE causes SET verdict=?, fixed_at=?", (FIX, now[0]))
     chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=now[0] + 60)
     now[0] += QUIET_S + 600
     repair.tick()
@@ -247,7 +247,43 @@ def test_a_cause_asked_about_is_only_counted_after_unless_it_came_back_after_its
     repair.tick()
     [(back, rows)] = told.sent[2:]
     assert "Said it was off" in back and rows  # it came back after its fix: asked again
-    assert log.store.row("SELECT verdict, fixed_at FROM causes") == {"verdict": None, "fixed_at": None}
+    fixed = MORNING + 86400
+    assert log.store.row("SELECT verdict, fixed_at FROM causes") == {"verdict": None, "fixed_at": fixed}
+    assert "it happened again since" in repair.brief("home-assistant-timeout")[0]  # the fixer hears it didn't hold
+    assert (
+        "Home assistant timeout: 3 (week before: 0); came back after its fix, waiting for your answer" in repair.week()
+    )
+    log.store.write("UPDATE causes SET verdict=?", (FIX,))
+    chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"), at=now[0] + 60)
+    now[0] += QUIET_S + 600
+    repair.tick()
+    now[0] = MORNING + 3 * 86400
+    repair.tick()
+    assert len(told.sent) == 3  # asked again once, not every morning until the new fix is in
+
+
+def test_a_fix_installed_and_holding_is_said_to_be_fixed(log, convos, now, told):
+    repair = three_causes(log, convos, now, told)
+    log.store.write("UPDATE causes SET verdict=?", (FIX,))
+    now[0] = MORNING
+    repair.tick()
+    log.store.write("UPDATE causes SET verdict=?, fixed_at=? WHERE key='stt-misheard-name'", (FIX, now[0] + 60))
+    assert "Stt misheard name: 1 (week before: 0); fixed" in repair.week()
+
+
+def test_a_morning_that_reached_nobody_is_asked_again_the_next(log, convos, now, told):
+    repair = make(log, Model(wrong()), now, told)
+    chat(convos, ("Sam", "Lights off"), ("TARS", "Done."), ("Sam", "No, they're on"))
+    later(now, 3600)
+    repair.tick()
+    repair._tell = lambda text, rows: []
+    now[0] = MORNING
+    repair.tick()
+    assert log.store.row("SELECT asked FROM causes")["asked"] is None
+    repair._tell = told
+    now[0] = MORNING + 86400
+    repair.tick()
+    assert "Said it was off" in told.sent[0][0] and log.store.row("SELECT asked FROM causes")["asked"]
 
 
 def test_what_isnt_the_code_s_is_asked_about_once_it_happens_twice_in_a_week(log, convos, now, told):
@@ -258,7 +294,7 @@ def test_what_isnt_the_code_s_is_asked_about_once_it_happens_twice_in_a_week(log
     repair.tick()
     now[0] = MORNING
     repair.tick()
-    assert not told.sent  # once is an outage
+    assert not told.sent
     chat(convos, ("Sam", "Boiler on"), ("TARS", "I couldn't reach it."), ("Sam", "No, try again"), at=now[0])
     now[0] += QUIET_S + 60
     repair.tick()
@@ -307,7 +343,7 @@ def test_a_maintainers_tap_answers_the_cause_and_do_it_hands_it_to_the_fixer(log
         ("stt-misheard-name", FINE),
     }
     assert not take({"callback_query": {"id": "d", "data": "wish:3"}})  # someone else's button
-    without = tap_listener(repair, {"Sam": 1}, bot)  # the fixer off
+    without = tap_listener(repair, {"Sam": 1}, bot)
     take = without({"callback_query": {"id": "e", "data": fix, "from": {"id": 1}, "message": {"message_id": 7}}})
     assert "isn't switched on" in bot.said[-1][1]
 

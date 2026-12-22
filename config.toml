@@ -559,7 +559,7 @@ tries = 3
 # The most builds started in 30 days.
 monthly = 4
 # Where a wish is built: "github" (.github/workflows/wish.yml, from an issue) or "home" (the fixer, [repair] fix,
-# on this machine: it sees the house's own setup, and no issue is posted).
+# on this machine, with no issue posted).
 builder = "github"
 # TARS's own ideas: once a night (after 4:00) it reads back its day and offers the maintainers what it could do
 # better, with a Build it button when the rest of [wishes] is on, or as a plain suggestion when it isn't. Never
@@ -591,7 +591,7 @@ claude_secret = "CLAUDE_CODE_OAUTH_TOKEN"
 image = "tars-fixer"
 tries = 3            # runs of one fix at most: the first, then one each time CI fails
 monthly = 12         # runs started in 30 days, at most
-private_words = []   # besides people's names and the house's host names: never in a pull request
+private_words = []   # never in a pull request, besides the names and hosts TARS knows: a child's name, a street
 
 
 [bodies]
