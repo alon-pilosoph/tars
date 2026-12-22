@@ -95,7 +95,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv export --frozen --all-extras --no-group security --no-hashes --no-emit-project -o requirements.txt
-      - run: uv run --frozen --only-group security pip-audit -r requirements.txt --no-deps --disable-pip --progress-spinner off
+      # CVE-2026-137940: a crash in Pillow's ImageMath, which neither TARS nor its dependencies use, and no release fixes
+      # it yet (13.0.0 is the newest). Take this out once one does.
+      - run: uv run --frozen --only-group security pip-audit -r requirements.txt --no-deps --disable-pip --progress-spinner off --ignore-vuln CVE-2026-137940
 
   bandit:
     runs-on: ubuntu-24.04
