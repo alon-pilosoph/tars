@@ -11,6 +11,7 @@ import pytest
 
 from voice_assistant.config import HouseholdConfig, WishesConfig, _wishes_problems, load_config
 from voice_assistant.events import EventLog
+from voice_assistant.fixer import FENCED
 from voice_assistant.home import Request
 from voice_assistant.myself import Myself
 from voice_assistant.wishes import (
@@ -651,6 +652,7 @@ FENCED_IN_WISH_MD = [
     "deploy/voice-assistant-telegram.service",
     "src/voice_assistant/updater.py",
     "src/voice_assistant/wishes.py",
+    "src/voice_assistant/fixer.py",
     "src/voice_assistant/draft.py",
     "src/voice_assistant/homenet.py",
     "src/voice_assistant/browser/gate.py",
@@ -665,13 +667,15 @@ def test_ci_fences_off_what_wish_md_tells_the_agent_not_to_change():
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     (fenced,) = re.findall(r"^\s+FENCED: '(.+)'$", ci, re.MULTILINE)
     fence = re.compile(fenced)
+    assert FENCED.pattern == fenced  # what the fixer checks before it pushes
     for path in FENCED_IN_WISH_MD:
         assert (ROOT / path).is_file() and fence.search(path), path  # moved, it'd no longer be fenced
     for path in ["src/voice_assistant/home.py", "src/voice_assistant/browser/errands.py", "tests/test_wishes.py",
                  "docs/wishes.md", "src/voice_assistant/wishes_more.py", "examples/deploy/x.py"]:  # fmt: skip
         assert not fence.search(path), path
     told = (ROOT / ".github/wish.md").read_text()
-    for name in ["`.github/`", "`deploy/`", "`updater.py`", "`wishes.py`", "`draft.py`", "`homenet.py`",
+    for name in ["`.github/`", "`deploy/`", "`updater.py`", "`wishes.py`", "`fixer.py`", "`draft.py`", "`homenet.py`",
                  "`browser/gate.py`", "`browser/money.py`", "`browser/vault.py`", "`wish fence`"]:  # fmt: skip
         assert name in told, name
     assert "startsWith(github.head_ref, 'claude/issue-')" in ci and "--no-renames" in ci
+    assert "startsWith(github.head_ref, 'claude/fix-')" in ci

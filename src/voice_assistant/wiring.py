@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from .stt import Transcriber
 
 OPENAI_TIMEOUT_S = 15.0
+BACKGROUND_TIMEOUT_S = 120.0
 BROWSER_TIMEOUT_S = 120.0  # a browser turn at high effort over a long errand's pages
 QUICK_TIMEOUT_S = 4.0  # the quick brain's replies take well under a second
 # A model at home loads on its first request after an idle spell: seconds, more on a CPU.
@@ -79,13 +80,14 @@ def keyed(cfg: Config, root: Path) -> Config:
     return cfg
 
 
-def make_openai_client(env_path: Path):
+def make_openai_client(env_path: Path, timeout: float = OPENAI_TIMEOUT_S):
     from openai import OpenAI
 
     key = api_key(env_path, OPENAI_KEY)
     # The SDK default is 10 minutes per request plus 2 retries. A voice assistant should give up quickly, so a dropped
-    # connection costs one "that didn't work" rather than a frozen assistant.
-    return OpenAI(api_key=key, timeout=OPENAI_TIMEOUT_S, max_retries=1)
+    # connection costs one "that didn't work" rather than a frozen assistant. Work nobody waits on (self-repair's
+    # morning look, which writes every cause up) passes a longer `timeout`.
+    return OpenAI(api_key=key, timeout=timeout, max_retries=1)
 
 
 def make_browser_client(env_path: Path):
@@ -1367,7 +1369,7 @@ def make_repair(cfg: Config, root: Path, store):
     from .reflect import openai_asker
     from .repair import SCHEMA, TIDY_SCHEMA, Repair, git_changes, journal
 
-    client = make_openai_client(env)
+    client = make_openai_client(env, BACKGROUND_TIMEOUT_S)
     ask = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "repair")
     tidy = openai_asker(client, cfg.llm.model, cfg.llm.reasoning_effort, TIDY_SCHEMA, "repair_tidy")
     log = journal([unit for _, unit in PROCESSES.values()])
@@ -1379,6 +1381,56 @@ def make_repair(cfg: Config, root: Path, store):
         cfg.repair.morning_hour,
         tidy=tidy,
         changes=git_changes(root),
+        readers=cfg.household.maintainers,
+        most=cfg.repair.most_a_morning,
+    )
+
+
+def make_fixer(cfg: Config, root: Path, events, wishes=None):
+    """The fixer (fixer.py), with [repair] fix on; None otherwise. Only the Telegram service has one: it takes the
+    taps that queue fixes. `wishes`: the process's own, told when a wish the fixer built is installed or dropped."""
+    if not cfg.repair.fix:
+        return None
+    from .fixer import INSTALLED, WISH, Fixer, private_words
+    from .wishes import GitHub, GitHubError, running_has
+
+    env = root / ".env"
+
+    def github() -> GitHub:
+        try:
+            return GitHub(cfg.repair.repo, api_key(env, cfg.repair.secret))
+        except ConfigError as e:
+            raise GitHubError(str(e)) from None
+
+    def secrets() -> tuple[str, str]:
+        return api_key(env, cfg.repair.secret), api_key(env, cfg.repair.claude_secret)
+
+    def private() -> tuple[list[str], list[str]]:
+        local, shared = root / "config.local.toml", root / "config.toml"
+        names = [*cfg.telegram.people, *cfg.presence.people, *cfg.household.maintainers]
+        if cfg.speaker.enabled:
+            from .speaker import voiceprint_names
+
+            names += voiceprint_names(root / cfg.speaker.voiceprints)
+        known = private_words(
+            names, local.read_text() if local.exists() else "", shared.read_text() if shared.exists() else ""
+        )
+        return known, [word.strip() for word in cfg.repair.private_words if word.strip()]
+
+    def done(fix: dict) -> None:
+        if fix["kind"] == WISH and wishes is not None:
+            wishes.built_at_home(int(fix["ref"]), fix["state"] == INSTALLED)
+
+    return Fixer(
+        events.store,
+        cfg.repair,
+        github,
+        lambda text: tell_maintainers(cfg, root, text),
+        secrets,
+        private,
+        running_has(root),
+        Path.home() / ".local" / "share" / "tars-fixer",
+        done,
     )
 
 

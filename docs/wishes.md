@@ -42,6 +42,14 @@ request.
    marked granted and the person who asked is told. A wish nobody's name was on is told to the maintainers. This
    needs `[updates]` on: without it, nothing installs the merge, and the wish waits until the checkout is updated.
 
+### Built at home instead
+
+With `[wishes] builder = "home"` and [self-repair's fixer](self-repair.md#the-fixer) on, Build it queues the wish on
+the fixer, on the machine TARS runs on, instead of opening an issue: no issue is posted, the fixer's walls and checks
+hold (a container that reaches only Anthropic, can't push, and whose commits are checked for the household's own
+words before TARS pushes them), and steps 4 to 6 are the fixer's. The rest of this page is the GitHub builder,
+`"github"`, the default.
+
 ## What's held in code
 
 - **Nothing is built without a maintainer's tap**, and at most `[wishes] monthly` builds start in 30 days. TARS can't

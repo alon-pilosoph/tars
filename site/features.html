@@ -804,13 +804,15 @@
               </p>
             </div>
             <div>
-              <h3>It checks its own work</h3>
+              <h3>It fixes its own mistakes</h3>
               <p>
                 After each conversation, TARS looks for signs it got something wrong: you asked again, said “no”, an
-                answer failed or was slow, or its log shows trouble. Each morning the maintainers get what went wrong
-                and the likely cause, a line a cause, to mark worth fixing or not a problem.<span class="d">
-                  A conversation with no such sign costs nothing, and what was marked not a problem isn't raised
-                  again.</span
+                answer failed or was slow, or its log shows trouble. Each morning it tells the maintainers, in its own
+                words, the worst of what went wrong and the change it would make, with Do it and Leave it. Do it has
+                Claude Code build the fix on the machine TARS runs on and open a pull request.<span class="d">
+                  Each cause is asked about once, then only counted on Sundays. The fixer runs in a container that sees
+                  the evidence and a fresh checkout, can reach only Anthropic, and can't push: TARS pushes, after
+                  checking it for the household's own names.</span
                 >
               </p>
             </div>
