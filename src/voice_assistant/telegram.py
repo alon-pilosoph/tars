@@ -675,8 +675,8 @@ class TelegramTars:
             self._from(chat, chat_id, message)
 
     def _tapped(self, tap: dict) -> None:
-        """A tap on one of the menu's buttons, from the chat its card is in: done, and a new card says what happened
-        (the tapped one stays as it was, so the chat reads like any other). One Telegram only brought once it was too
+        """A tap on one of the menu's buttons, from the chat its card is in: done, and a plain message says what
+        happened (the card stays as it was, its buttons still there). One Telegram only brought once it was too
         old to answer (TARS was off) does nothing: the AC isn't turned on an hour after they asked."""
         chat, data = self._chats.get((tap.get("from") or {}).get("id")), str(tap.get("data") or "")
         card_at = tap.get("message") or {}
@@ -691,7 +691,7 @@ class TelegramTars:
                 return
             print(f"(Telegram: couldn't answer the tap: {e})")  # only the button's spinner
         print(f"(Telegram: {chat.person} tapped {data})", flush=True)
-        self._post_card(chat.chat_id, self._menu.tap(chat.person, data))
+        self._send(chat.chat_id, self._menu.tap(chat.person, data))
 
     def _post_card(self, chat_id: int, card: Card) -> None:
         try:
