@@ -436,9 +436,10 @@ Putting it together:
 
 With `[home] commands_on_pi`, the plainest requests skip the model: "lock the front door", "turn off the boiler",
 "switch the TV on", "set the AC to 23". The phrases are made from the house's own devices (`commands.py`): verbs ("turn
-on", "switch off", "put on", "lock", "make it ... degrees", or just "boiler off"), each device by its name and its label, 16 to 30 degrees for one that takes a
-temperature (a fixed range: a device that doesn't go that far says it couldn't), and the polite bits ("please", "can
-you", "hey TARS"). A request that's exactly one of them, as speech to text wrote it, is done at once:
+on", "switch off", "put on", "lock", "make it ... degrees", or just "boiler off", or "off the boiler" when the first word was lost), each device by its name and its label, 16 to 30 degrees for one that takes a
+temperature (a fixed range: a device that doesn't go that far says it couldn't), "turn on the AC on heat" for one with
+modes, and the polite bits ("please", "can you", "hey TARS"). "Put the AC on heat" isn't one: said of an AC that's
+on, it asks for another mode, and the model can tell. A request that's exactly one of them, as speech to text wrote it, is done at once:
 
 - **The home tool's own call**, with its checks: done only when the device says so, after the turn is over. Unlocking
   is never one of them: it stays with the model and [its challenge](#unlocking). Anything with more in it ("for forty
@@ -450,7 +451,11 @@ you", "hey TARS"). A request that's exactly one of them, as speech to text wrote
   error or a refusal ("Couldn't do that with the AC.").
 - **The exchange joins the conversation**, so "and the boiler too" can follow; the web UI marks the turn as done on
   the Pi. A follow-up (said without the wake word) goes to the model, which can tell it wasn't meant for TARS.
-- **With the cloud out of reach**, Vosk on the Pi listens to the recording for the same phrases alone (spoken forms,
+- **It's over once it's said.** While Flux still waits for more, words that are already a whole command let TARS's own
+  rules end the turn: 0.8 s of silence, 1.6 s when Smart Turn hears you mid-thought, instead of the 2.5 s backstop.
+  Replayed over a household's 46 saved requests that are or begin like a command ("turn off the AC in ten minutes"),
+  with every pause taken as one after a whole command, none was cut short.
+- **With the cloud out of reach** (`[home] commands_offline`, on by default), Vosk on the Pi listens to the recording for the same phrases alone (spoken forms,
   "a c" for AC), and a command it hears is done the same way: the door locks with the internet down.
 
 Measured so far on the Pi, with the household's own devices and a synthetic voice (21 takes of a house recording

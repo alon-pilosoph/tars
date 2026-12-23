@@ -986,6 +986,13 @@ class Assistant:
         else:
             session = BufferedSession(_over_the_cap) if usage.capped() else self.transcriber.session(expect)
         draft: Draft[Answer] | None = None
+        # A house command is over once it's said, whatever the service that follows the turn still waits for. Only
+        # where one may be done on the Pi (_prepare): not in a follow-up, nor an answer to what TARS asked.
+        so_far = getattr(session, "so_far", None) if self.commands and not follow_up and tag is None else None
+
+        def complete() -> bool:
+            return self.commands.commands.match(so_far()) is not None
+
         # Its name said during a follow-up is a call, whatever else is being said: nothing else listens for it then.
         watch_name = getattr(self.body, "watch_name", None) if follow_up and tag is None else None
         watch = watch_name() if watch_name else None
@@ -1019,6 +1026,7 @@ class Assistant:
                 on_pause=None if self.commands and self.commands.local_first else paused,
                 on_resume=resumed,
                 turn_state=session.turn_state,
+                complete=complete if so_far else None,
                 stop=stopped,
                 max_s=max_s,
                 lead=_found(after_name),

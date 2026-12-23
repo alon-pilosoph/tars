@@ -13,7 +13,7 @@ from .conftest import make_assistant
 DEVICES = [
     ("front door", "Front door", (STATUS, LOCK, UNLOCK), False),
     ("boiler", "Boiler", (STATUS, ON, OFF), False),
-    ("ac", "AC", (STATUS, ON, OFF, SET), True),
+    ("ac", "AC", (STATUS, ON, OFF, SET), True, ("cool", "heat", "dry")),
     ("tv", "TV", (STATUS, ON, OFF), False),
     ("tv lights", "TV lights", (STATUS, ON, OFF), False),
 ]
@@ -31,6 +31,11 @@ COMMANDS = Commands(DEVICES)
         ("AC to 23 degrees", Command("ac", SET, 23)),
         ("put the TV on", Command("tv", ON)),
         ("turn off the TV lights", Command("tv lights", OFF)),
+        ("Turn on the AC on heat.", Command("ac", ON, mode="heat")),
+        ("turn the AC on on heating, please", Command("ac", ON, mode="heat")),
+        ("Turn on the AC in cool mode", Command("ac", ON, mode="cool")),
+        ("will you turn the AC on to dry", Command("ac", ON, mode="dry")),
+        ("off the AC.", Command("ac", OFF)),
     ],
 )
 def test_a_house_command_is_matched_however_its_said(said, command):
@@ -46,12 +51,20 @@ def test_a_house_command_is_matched_however_its_said(said, command):
         "set the AC to 40",  # out of range: the model says so
         "don't turn on the boiler",
         "turn on the boiler and the AC",
+        "put the AC on heat",  # a change of mode, on an AC that may be on: its power button would turn it off
+        "turn on the boiler on heat",  # it has no modes
+        "turn on the AC on auto",  # not one of this AC's
+        "turn off the AC in ten minutes",
         "what's the weather",
         "",
     ],
 )
 def test_anything_else_goes_to_the_model(said):
     assert COMMANDS.match(said) is None
+
+
+def test_a_mode_is_passed_on_to_the_home_tool():
+    assert COMMANDS.match("turn on the AC on heat").args == {"device": "ac", "action": ON, "mode": "heat"}
 
 
 def test_two_devices_said_the_same_way_are_left_to_the_model():
@@ -225,6 +238,8 @@ def test_the_house_says_which_devices_take_a_temperature(tmp_path):
             "Couldn't do that with the front door.",
         ),
         ("refused: this reply searched the web", "Couldn't do that with the front door."),
+        ("already off, as far as the fire tv can tell, so nothing was sent", "The front door was like that already."),
+        ("nothing sent: TARS turned the AC off 8 seconds ago", "I only just sent that to the front door."),
         ("something new", "The front door didn't confirm it."),  # claims neither way
     ],
 )
@@ -238,6 +253,55 @@ def test_every_outcomes_lines_are_made_ahead():
     assert {"AC's on.", "AC's turning on.", "Sent it to the AC.", "Couldn't do that with the AC."} <= set(
         replies.lines(Command("ac", ON))
     )
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_vosk_listens_only_with_commands_offline(monkeypatch, tmp_path, offline):
+    import dataclasses
+    from pathlib import Path
+
+    from voice_assistant import commands
+    from voice_assistant.config import load_config
+    from voice_assistant.home import Device
+    from voice_assistant.wiring import house_commands
+
+    class Boiler(Device):
+        actions = (STATUS, ON, OFF)
+
+    def hear(pcm):
+        return ""
+
+    monkeypatch.setattr(commands, "vosk_hearing", lambda grammar, models: hear)
+    shipped = load_config(Path(__file__).parents[1] / "config.toml", local=False)
+    home_cfg = dataclasses.replace(shipped.home, commands_on_pi=True, commands_offline=offline)
+    home = types.SimpleNamespace(devices={"boiler": Boiler("boiler")}, call=lambda a, r: "")
+    made = house_commands(dataclasses.replace(shipped, home=home_cfg), tmp_path, home)
+    assert made.hear is (hear if offline else None) and made.commands.match("turn on the boiler")
+
+
+@pytest.mark.parametrize(
+    "kw, asked", [({}, True), ({"follow_up": True}, False), ({"tag": "(asked)"}, False)], ids=["first", "later", "tag"]
+)
+def test_only_a_first_request_is_over_once_its_a_whole_command(kw, asked):
+    assistant, _ = make_assistant([b"q"], ["turn off the boiler"])
+    assistant.commands = house([])
+    words, seen, record = ["turn off"], {}, assistant.body.record
+    make = assistant.transcriber.session
+
+    def session(expect=()):
+        made = make(expect)
+        made.so_far = lambda: words[0]
+        return made
+
+    assistant.transcriber.session = session
+    assistant.body.record = lambda **k: seen.update(k) or record(**k)
+    assistant.listen(**kw)
+    complete = seen["complete"]
+    assert (complete is not None) == asked
+    if asked:
+        assert not complete()
+        words[0] = "Turn off the boiler."
+        assert complete()
 
 
 def test_every_all_caps_word_of_a_label_is_spelled_out_for_vosk():

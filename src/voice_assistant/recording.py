@@ -237,7 +237,7 @@ def house_script(devices: list[DeviceWords], rng: random.Random) -> list[Prompt]
     name devices without asking for anything, which must not count, and plain requests. `devices`: as the house made
     them (commands.device_words), each said by its label. At most MOST_COMMANDS commands."""
     commands: list[tuple[str, str, str]] = []  # (how it opens, the words, what they mean)
-    for _, name, actions, warm in devices:
+    for _, name, actions, warm, *_ in devices:
         name = name.strip()
         if not name:
             continue

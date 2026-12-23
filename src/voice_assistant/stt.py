@@ -539,6 +539,11 @@ class FluxSession:
         with self._changed:
             return TurnState.FAILED if self._failed() else self._state
 
+    def so_far(self) -> str:
+        """The words heard so far, at once, whatever state the stream is in."""
+        with self._changed:
+            return self._text.strip()
+
     def finish(self) -> None:
         """The recording is over, whoever decided it: Flux gets no more audio, sends what it heard and closes."""
         with self._changed:
@@ -721,6 +726,7 @@ class _FallbackSession:
         # A main session that decides when the turn is over keeps doing so; if it fails, the recorder's own
         # silence rule ends the turn and the backup transcribes.
         self.turn_state = main.turn_state
+        self.so_far = getattr(main, "so_far", None)
         # Once the main session fails, the backup has every transcript after: a stream that's stalled would
         # otherwise make each one wait out its timeout first.
         self._main_failed = False

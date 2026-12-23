@@ -200,6 +200,27 @@ def test_if_flux_goes_quiet_the_backstop_ends_the_turn():
     assert rec.trailing_silence_s == pytest.approx(2.56)  # BACKSTOP_S, in whole 80 ms blocks
 
 
+@pytest.mark.parametrize("p_finished, waited", [(0.9, 0.8), (0.1, 1.6)])
+def test_a_whole_command_ends_by_the_recorder_s_own_rules_when_flux_stays_quiet(p_finished, waited):
+    turn = FakeTurn(p_finished)
+    rec = recorder("SSSSSS" + "." * 60, turn, end_silence_s=0.8, max_pause_s=1.6)
+    rec.record(mic(), turn_state=FluxTurns("L"), complete=lambda: True)
+    assert rec.trailing_silence_s == pytest.approx(waited) and turn.asked == 1
+
+
+def test_words_that_arent_a_whole_command_wait_for_flux_as_before():
+    rec = recorder("SSSSSS" + "." * 60, FakeTurn(0.9), end_silence_s=0.8)
+    rec.record(mic(), turn_state=FluxTurns("L"), complete=lambda: False)
+    assert rec.trailing_silence_s == pytest.approx(2.56)
+
+
+def test_going_on_after_a_whole_command_keeps_the_rest():
+    """ "Turn off the AC" (0.5 s) "in ten minutes": the pause is shorter than the wait, so nothing ends in it."""
+    rec = recorder("SSSSSS" + "." * 6 + "SSSS" + "." * 60, FakeTurn(0.9), end_silence_s=0.8)
+    pcm = rec.record(mic(), turn_state=FluxTurns("L"), complete=lambda: True)
+    assert blocks_in(pcm) >= 6 + 6 + 4
+
+
 def test_if_flux_fails_mid_turn_the_recorder_s_own_rules_take_over():
     events = []
     rec = recorder("SSSSSS" + "." * 60, end_silence_s=0.8, answer_early_s=0.2)
