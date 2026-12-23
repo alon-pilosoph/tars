@@ -295,6 +295,18 @@ def test_flux_that_never_sends_the_last_words_hands_the_whole_recording_to_the_b
     assert fallback.transcript() == "turn off the kitchen lights"
 
 
+def test_the_words_so_far_never_wait_nor_ask_the_backup(monkeypatch, flux):
+    quiet = with_backup(going_quiet(monkeypatch, has_backup=True), "the backup")
+    assert quiet.so_far() == "turn off the kitchen"
+    dropped = flux(FluxThatDrops([("Update", "what's the")]))
+    failing = with_backup(dropped, "the backup")
+    failing.feed(b"\0\0")
+    failing.feed(b"\0\0")
+    wait_for(dropped, TurnState.FAILED)
+    assert failing.so_far() == "what's the"
+    assert with_backup(BufferedSession(lambda pcm: "words"), "the backup").so_far is None
+
+
 def test_without_a_backup_flux_that_never_sends_the_last_words_gives_the_words_it_has(monkeypatch):
     session = going_quiet(monkeypatch, has_backup=False)
     session.finish()

@@ -60,6 +60,7 @@ class Body(Protocol):
         on_pause: Callable[[bytes], None] | None = None,
         on_resume: Callable[[], None] | None = None,
         turn_state: Callable[[], TurnState] | None = None,
+        complete: Callable[[], bool] | None = None,
         stop: Callable[[], bool] | None = None,
         max_s: float | None = None,
         lead: np.ndarray | None = None,

@@ -161,3 +161,9 @@ def test_local_first_needs_house_commands():
     assert any("needs commands_on_pi" in p for p in _problems(cfg))
     on = dataclasses.replace(cfg, home=dataclasses.replace(cfg.home, commands_on_pi=True))
     assert not any("local_first" in p for p in _problems(on))
+
+
+def test_local_first_needs_vosk_listening():
+    shipped = load_config(Path(__file__).parents[1] / "config.toml", local=False)
+    home = dataclasses.replace(shipped.home, commands_on_pi=True, local_first=True, commands_offline=False)
+    assert any("needs commands_offline" in p for p in _problems(dataclasses.replace(shipped, home=home)))

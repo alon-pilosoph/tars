@@ -65,6 +65,7 @@ class UtteranceRecorder:
         on_pause: Callable[[bytes], None] | None = None,
         on_resume: Callable[[], None] | None = None,
         turn_state: Callable[[], TurnState] | None = None,
+        complete: Callable[[], bool] | None = None,
         stop: Callable[[], bool] | None = None,
         max_s: float | None = None,
         lead: np.ndarray | None = None,
@@ -77,7 +78,9 @@ class UtteranceRecorder:
         recorded, from the moment speech starts (preroll first), for streaming transcription. `on_pause` gets the
         audio so far once `answer_early_s` into a pause, and `on_resume` is called if the speaker makes a sound after.
         With `turn_state` (a service that decides the turn, like stt.FluxSession), the service ends the turn and says
-        when to call on_pause and on_resume; the silence rule is only a backstop. `stop()`, asked every block, ends
+        when to call on_pause and on_resume; the silence rule is only a backstop. `complete()`, asked in a
+        pause while a service decides: whether the words so far are a whole request already (a house command). The
+        recorder's own rules may then end the turn, without waiting for the service. `stop()`, asked every block, ends
         it at once with None, as if nobody spoke (a stop button). `max_s` overrides the configured longest utterance:
         what's still said after it isn't recorded. `lead` is audio from just before listening began (what followed the
         wake word, already read off the mic): if speech runs on from it into the mic's audio, it's where the utterance
@@ -86,16 +89,16 @@ class UtteranceRecorder:
         """
         if speech is None:
             return self._record(mic, preroll_blocks, tail_blocks, start_timeout_s, on_audio, on_pause, on_resume,
-                                turn_state, stop, max_s, lead)  # fmt: skip
+                                turn_state, complete, stop, max_s, lead)  # fmt: skip
         usual, self._vad = self._vad, speech
         try:
             return self._record(mic, preroll_blocks, tail_blocks, start_timeout_s, on_audio, on_pause, on_resume,
-                                turn_state, stop, max_s, lead)  # fmt: skip
+                                turn_state, complete, stop, max_s, lead)  # fmt: skip
         finally:
             self._vad = usual
 
     def _record(self, mic, preroll_blocks, tail_blocks, start_timeout_s, on_audio, on_pause, on_resume, turn_state,
-                stop, max_s, lead) -> bytes | None:  # fmt: skip
+                complete, stop, max_s, lead) -> bytes | None:  # fmt: skip
         cfg = self._cfg
         timeout_s = cfg.start_timeout_s if start_timeout_s is None else start_timeout_s
         stopped = stop or (lambda: False)
@@ -121,6 +124,7 @@ class UtteranceRecorder:
         # the turn. An announced pause is undone by any sound that isn't clearly quiet.
         silence, announce_at, announced, stop_at = 0, pauses.early, False, pauses.end
         last_voiced, service_ended = len(blocks) - 1, False
+        finished: bool | None = None  # in this pause, whether they sounded finished; None: not asked yet
         while silence < stop_at and len(blocks) < max_blocks:
             if stopped():
                 return None
@@ -134,7 +138,7 @@ class UtteranceRecorder:
                     resume()
                     announced, announce_at = False, silence + pauses.early
             if p >= speaking:
-                silence, announce_at, stop_at = 0, pauses.early, pauses.end
+                silence, announce_at, stop_at, finished = 0, pauses.early, pauses.end, None
             elif p < quiet:
                 silence += 1
                 if silence == announce_at and pauses.early and not announced:
@@ -161,6 +165,12 @@ class UtteranceRecorder:
             elif state == TurnState.LISTENING and announced:
                 resume()
                 announced = False
+            if service and complete and p < quiet and silence >= own.end and complete():
+                if finished is None:
+                    finished = not self._turn or self._turn.p_finished(self._heard(blocks)) >= UNFINISHED
+                if finished or silence >= own.longest:
+                    service_ended = True  # no more audio is waited for, as when the service calls it
+                    break
 
         after = len(blocks) - 1 - last_voiced
         self.trailing_silence_s = after * BLOCK_SECONDS

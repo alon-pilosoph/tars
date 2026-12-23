@@ -316,6 +316,9 @@ class HomeConfig:
     # House commands handled on the Pi (docs/home.md#house-commands-on-the-pi): "lock the door", "AC to 23" done at
     # once with no model, from lines made ahead, and heard by Vosk when the cloud's speech to text is out of reach.
     commands_on_pi: bool = False
+    # With commands_on_pi: Vosk listens for a house command when the cloud can't be reached. Off, they're only ever
+    # taken from the cloud's transcript.
+    commands_offline: bool = True
     # With commands_on_pi: nothing goes to the cloud's speech to text until the request is over and Vosk has found
     # it isn't a house command. A command is then free and works offline; anything else loses the streaming head start.
     local_first: bool = False
@@ -863,6 +866,8 @@ def _problems(cfg: Config) -> list[str]:
         problems.append("[usage] monthly_cap_usd is dollars a month, or 0 for no cap")
     if cfg.home.local_first and not cfg.home.commands_on_pi:
         problems.append("[home] local_first hears house commands first: it needs commands_on_pi = true")
+    if cfg.home.local_first and not cfg.home.commands_offline:
+        problems.append("[home] local_first has Vosk hear house commands: it needs commands_offline = true")
     if bool(cfg.web.tls_cert) != bool(cfg.web.tls_key):
         problems.append("[web] tls_cert and tls_key go together: the certificate and its key")
     if cfg.web.talk_path and not re.fullmatch(r"/[A-Za-z0-9._~/-]*", cfg.web.talk_path):

@@ -620,11 +620,12 @@ def house_commands(cfg: Config, root: Path, home):
 
     commands = Commands(device_words(home.devices))
     replies = Replies({name: d.display for name, d in home.devices.items()}, cfg.llm.humor >= WITTY_FROM_HUMOR)
-    try:
-        hear = vosk_hearing(commands.grammar(), root / "models")
-    except Exception as e:  # noqa: BLE001 - commands still work from the cloud's transcript
-        print(f"(house commands: no listening on the Pi without the cloud: {e!r})")
-        hear = None
+    hear = None
+    if cfg.home.commands_offline:
+        try:
+            hear = vosk_hearing(commands.grammar(), root / "models")
+        except Exception as e:  # noqa: BLE001 - commands still work from the cloud's transcript
+            print(f"(house commands: no listening on the Pi without the cloud: {e!r})")
     print(f"(house commands: {sum(c is not None for c in commands.phrases.values())} phrases, handled on the Pi)")
     return HouseCommands(commands, replies, home.call, hear)
 
