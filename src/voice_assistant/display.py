@@ -11,6 +11,9 @@ It writes too: a few words in a pixel font, in colour (display_text.py), free an
 moment, or when asked. They go dark after a minute, and so does the goodbye's line, written for a few seconds when
 a conversation ends ("thanks", "that's all": lights_out).
 
+It can be a fish tank too (fishtank.py): a live simulation, on until turned off. Words, pictures and drawings go up over
+it, and the fish are back once their time is up.
+
 Retro Diffusion paints by default: a pixel-art model that draws on a true 64x64 grid, and writes a fuller prompt from
 the few words asked for (its own prompt expansion, left on). OpenAI's image model is the fallback, without a Retro
 Diffusion key. It paints a 1024x1024 picture, and saying "64x64" doesn't make it draw 64 cells, nor keep its grid
@@ -31,7 +34,8 @@ import socket
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -40,7 +44,8 @@ import numpy as np
 from . import usage
 from .conversations import FILE, SentItem
 from .files import atomic_write
-from .home import DELETE, DRAW, OFF, SAVE, SHOW, STATUS, WRITE, Device, HomeError, Request
+from .fishtank import FishTank, TankError
+from .home import DELETE, DRAW, FEED_FISH, FISH_TANK, OFF, SAVE, SHOW, STATUS, WRITE, Device, HomeError, Request
 
 SIZE = 64
 RETRO, OPENAI = "retrodiffusion", "openai"  # who paints ([[home.devices]] service)
@@ -511,7 +516,7 @@ class Panel:
     shared key, then takes "frame" and 64x64 RGB bytes and says "shown"."""
 
     def __init__(self, host: str, key: str, port: int = PANEL_PORT, timeout: float = PANEL_TIMEOUT_S):
-        self.host, self._key, self.port, self.timeout = host, key.encode(), port, timeout
+        self.host, self.key, self.port, self.timeout = host, key, port, timeout
 
     def show(self, frame: np.ndarray) -> None:
         """Raises HomeError, saying why, when the panel doesn't show it."""
@@ -547,22 +552,34 @@ class Panel:
             raise HomeError(f"the panel said {said or 'nothing'}")
 
     def _talk(self, command: bytes) -> str:
-        """The panel's one-line answer to `command`, once TARS has proved it has the key."""
+        """The panel's one-line answer to `command`."""
+        with self.talking() as ask:
+            return ask(command)
+
+    @contextmanager
+    def talking(self) -> Iterator[Callable[[bytes], str]]:
+        """A connection to the panel, once TARS has proved it has the key: a call with a command gives its one-line
+        answer. The panel takes one at a time, so it's not to be kept long. Raises HomeError when it doesn't answer."""
         try:
             with socket.create_connection((self.host, self.port), timeout=self.timeout) as s, s.makefile("rwb") as f:
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+                def ask(command: bytes) -> str:
+                    f.write(command)
+                    f.flush()
+                    return f.readline().decode(errors="replace").strip()
+
                 hello = f.readline().split()
                 if len(hello) != 3 or hello[0] != b"tars-panel":
                     raise HomeError(f"{self.host} isn't the panel")
-                f.write(b"auth " + hmac.new(self._key, hello[2], hashlib.sha256).hexdigest().encode() + b"\n")
-                f.flush()
-                if f.readline().strip() != b"ok":
+                if (
+                    ask(b"auth " + hmac.new(self.key.encode(), hello[2], hashlib.sha256).hexdigest().encode() + b"\n")
+                    != "ok"
+                ):
                     raise HomeError("the panel didn't take TARS's key: check DISPLAY_PANEL_KEY")
-                f.write(command)
-                f.flush()
-                said = f.readline().decode(errors="replace").strip()
+                yield ask
         except OSError as e:
             raise HomeError(f"the panel at {self.host} didn't answer ({e.strerror or e})") from None
-        return said
 
 
 # The device
@@ -575,13 +592,14 @@ def _words(text: str) -> set[str]:
 
 
 class Display(Device):
-    actions = (STATUS, WRITE, DRAW, SHOW, SAVE, DELETE, OFF)
+    actions = (STATUS, WRITE, DRAW, SHOW, SAVE, DELETE, FISH_TANK, FEED_FISH, OFF)
 
     def __init__(self, name: str, painter, root: Path, panel: Panel | None = None, editor: PhotoEditor | None = None):
         super().__init__(name)
         self.painter, self._root, self.panel, self.editor = painter, root, panel, editor
         if not panel:  # nothing to write on, nor to darken
-            self.actions = tuple(x for x in self.actions if x not in (WRITE, OFF))
+            self.actions = tuple(x for x in self.actions if x not in (WRITE, FISH_TANK, FEED_FISH, OFF))
+        self.tank = FishTank(root, panel) if panel else None
         self._history_lock = threading.Lock()
         self._shown = 0  # counts what the panel's been given: a timer darkens it only if nothing came since
         self._shown_lock = threading.Lock()
@@ -594,6 +612,12 @@ class Display(Device):
             "write (goal: a few words; font: one of these; colors: one per line; both always given; minutes: only if "
             "they say how long, else one) puts words on the panel in colour on black, free and instant. "
             f"Fonts: {display_text.catalog()}. "
+            if self.panel
+            else ""
+        )
+        fish = (
+            "fish_tank (minutes: only if they say how long, else until turned off) turns on a live fish tank, free, "
+            "which words and pictures go up over for their time; feed_fish drops food in for its fish; "
             if self.panel
             else ""
         )
@@ -617,7 +641,9 @@ class Display(Device):
             "back without painting it "
             "again, free; save keeps the last picture drawn, only when they ask to save or keep it: no other is kept, "
             "and you never offer; delete (goal: which, as its status lists them, one a call) drops a saved picture "
-            "for good, only when they ask for that; off darkens the panel. Asked to show something again, "
+            "for good, only when they ask for that; "
+            + fish
+            + "off darkens the panel, the fish tank too. Asked to show something again, "
             "show it rather than draw it anew"
         )
 
@@ -633,6 +659,7 @@ class Display(Device):
         listed = "; ".join(f"{e['goal']} ({e['when'][:10]})" for e in saved)
         return (
             f"{self.name}: {last}; {where}"
+            + ("; its fish tank is on" if self.tank and self.tank.on() else "")
             + (f"; the last one drawn, not saved: {unsaved['goal']}" if unsaved else "")
             + (f"; saved, newest first: {listed}" if saved else "; none saved")
         )
@@ -771,13 +798,25 @@ class Display(Device):
     # What the panel shows
 
     def _put(self, frame: np.ndarray, seconds: float | None = None) -> None:
-        """The frame on the panel; with `seconds`, dark again after, unless something else is shown by then; without,
-        until something else is or it's turned off. Raises HomeError when the panel doesn't take it."""
+        """The frame on the panel; with `seconds`, dark again after (or back to the fish tank, if that's on), unless
+        something else is shown by then; without, until something else is or it's turned off. Raises HomeError when the
+        panel doesn't take it."""
         with self._shown_lock:
             self._shown += 1
             mine = self._shown
-        self.panel.show(frame)
+        self._show_over_fish(frame, seconds)
         self._tick_later(mine, time.monotonic() + seconds if seconds else None)
+
+    def _show_over_fish(self, frame: np.ndarray, seconds: float | None) -> None:
+        """The frame on the panel, the fish tank held off it for `seconds` (None: for good) if it's on."""
+        if not self.tank.on():
+            return self.panel.show(frame)
+        self.tank.hold(seconds)
+        try:
+            self.panel.show(frame)
+        except HomeError:
+            self.tank.release()
+            raise
 
     def _tick_later(self, mine: int, end: float | None) -> None:
         wait = KEEP_S if end is None else min(KEEP_S, end - time.monotonic())
@@ -801,6 +840,7 @@ class Display(Device):
     def _darken(self) -> None:
         with self._shown_lock:
             self._shown += 1
+        self.tank.stop()
         self.panel.clear()
 
     def _darken_if(self, mine: int) -> None:
@@ -808,6 +848,8 @@ class Display(Device):
         with self._shown_lock:
             if self._shown != mine:
                 return
+        if self.tank.on():
+            return  # its time held off the panel is up too: the fish are back
         try:
             self._darken()
             print(f"(display: {self.name} dark, its time is up)")
@@ -832,9 +874,29 @@ class Display(Device):
         self._looks.appendleft(f"{font} in {', '.join(colours)}")
         return f"done: the panel shows {words!r} in {font}, {_stays(minutes)}"
 
+    def _fish_tank(self, args: dict, request: Request) -> str:
+        minutes = _minutes(args, request, 0)
+        with self._shown_lock:
+            self._shown += 1  # what was up is over: its timer has nothing to darken
+        try:
+            self.tank.start(minutes * 60 if minutes > 0 else None)
+        except TankError as e:
+            raise HomeError(str(e)) from None
+        return f"done: the fish tank is on the panel {_stays(minutes)}"
+
+    def _feed_fish(self) -> str:
+        if not self.tank.on():
+            raise HomeError("the fish tank isn't on, so there are no fish to feed: offer to turn it on")
+        self.tank.feed()
+        return "done: the fish are fed"
+
     def call(self, action: str, args: dict, request: Request) -> str:
         if action == WRITE:
             return self._write(args, request)
+        if action in (FISH_TANK, FEED_FISH):
+            if not self.panel:
+                raise HomeError(f"the {self.name} has no panel set (host), so there's nowhere for a fish tank")
+            return self._fish_tank(args, request) if action == FISH_TANK else self._feed_fish()
         if action in (SHOW, DELETE):
             which = str(args.get("goal") or args.get("title") or "").strip()  # a model may take it for a title
             return self._again(which, args, request) if action == SHOW else self._delete(which)
@@ -843,6 +905,8 @@ class Display(Device):
         if action == OFF:
             if not self.panel:
                 raise HomeError(f"the {self.name} has no panel set (host)")
+            if args.get("goodbye") and self.tank.on():
+                return "done: the fish tank stays on"  # "thanks" for feeding them isn't asking for it off
             self._darken()
             return f"done: the {self.name} is dark"
         if action != DRAW:
@@ -901,7 +965,7 @@ class Display(Device):
             return
         with self._shown_lock:
             self._shown += 1
-        self.panel.show(frame)
+        self._show_over_fish(frame, PICTURE_MINUTES * 60)
 
     def state(self) -> dict:
         """The panel as the TARS page shows it: its brightness (0-255, 0 when its buttons turned it off; None from
@@ -950,9 +1014,9 @@ class Display(Device):
 
 def lights_out(home) -> Callable[[str], None] | None:
     """What ending a conversation does: every display's panel says the goodbye's line ("You're welcome.") for a few
-    seconds, then goes dark, in the background, as `home` (a HomeTools) has them when it's said (devices can come up
-    after the start). None without a house. By what each device says it is and can do, and through its own write and
-    off: behind the hub (hub.py), none of them is a Display itself."""
+    seconds, then goes dark (or back to its fish tank, if that's on), in the background, as `home` (a HomeTools) has
+    them when it's said (devices can come up after the start). None without a house. By what each device says it is and
+    can do, and through its own write and off: behind the hub (hub.py), none of them is a Display itself."""
     if home is None:
         return None
 
@@ -966,7 +1030,7 @@ def lights_out(home) -> Callable[[str], None] | None:
                 args = {"goal": line, "font": font, "colors": colour, "minutes": GOODBYE_S / 60}
                 said = device.call(WRITE, args, Request())
             if not said.startswith("done"):  # nothing to write, or it wasn't: just dark
-                dark = device.call(OFF, {}, Request())
+                dark = device.call(OFF, {"goodbye": True}, Request())
                 said = f"{said}; {dark}" if said else dark
         except Exception as e:  # noqa: BLE001 - nobody's waiting to hear about it
             said = f"error: {e}"

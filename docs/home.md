@@ -406,6 +406,19 @@ minute, unless something else went up since; longer (`minutes`) only when the re
 Ending a conversation ("Hey TARS... thanks", "that's all") writes TARS's goodbye line ("You're welcome.") on the panel
 for a few seconds, in a legible font and a bright colour, then puts it out, in the background, while TARS says it.
 
+**fish_tank** ("turn on the fish tank") makes the panel a fish tank, until it's turned off, or for as long as they say
+("for an hour"). It's a live simulation, free and never the same twice (`fishtank.py`): the bigger fish each make up
+their own mind where to go, a school of tetras keeps together, a crab scuttles, weeds sway. Plain rules and chance, no
+model. **feed_fish** ("feed the fish") drops a pinch of food in, and they race for it; they're fed only when
+someone asks. Words, pictures, and photos and drawings from the Panel page go up over the tank for their
+time, then the fish are back; "thanks" leaves them on. **off** ends it. With the panel turned off by its buttons, the
+fish wait until it's turned up.
+
+The tank draws 20 frames a second in a process of its own, at a lower priority, so it never holds up the listening. The
+panel takes one connection at a time, so the tank lets go of it every second and before anything else is shown. The
+processes tell each other through small files in `display/` (`fishtank-*`). The tank ends when TARS stops, an update's
+restart too, and isn't turned on again by itself.
+
 A picture is kept only when someone asks: "save it" (**save**) puts the last one drawn in `display/history`, a PNG each,
 and `history.jsonl` with what was asked, the prompt sent for it, who painted it and when. One nobody saved is gone from
 there once the next is drawn (the copy posted to the page and chat stays in them). The display's status lists the last
