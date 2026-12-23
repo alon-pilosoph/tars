@@ -48,15 +48,21 @@ ACTIONS = (LIST, ADD, RENAME, REMOVE, UNDO)
 IMPORTED, ADDED, RENAMED, REMOVED, UNDID = "imported", "added", "renamed", "removed", "undid"
 DOOR_COVERS = ("garage", "door", "gate")  # the device classes of cover that let someone in
 NAME = re.compile(r"\w[\w '’&-]{0,39}")  # it's said aloud, and listed in the instructions: a few plain words
+GONE = ("unavailable", "unknown")  # an entity's state when Home Assistant can't reach it
+LATELY_S = 1800.0  # how long after a change TARS, restarted since, still knows what "undo that" is about
 BY_HAND = "that's done by hand, on the machine TARS runs on (docs/home.md#by-hand)"
 
 RULES = (
     "The devices the home tool works are yours to keep, with the devices tool: list them, add one, rename one, take "
     "one out, or undo the last change. When someone got something new: get it into Home Assistant first (the "
     "home_assistant tool's discovered and setup), find its entity there, then offer to add it here under a short name "
-    "people would say, so it can be asked for by name and used in skills. add says how it is now and what it could "
-    "do: tell them, and only do it when they say yes, in a new message; the same goes for every change here. Once "
-    "it's done, say you'll be back in a moment and what they can then ask for, to try it."
+    "people would say, so it can be asked for by name and used in skills.\n"
+    "For every change, call the tool as soon as you know what they want, without asking them to confirm first: it "
+    "changes nothing the first time, and answers with what to tell them and ask. When they say yes, in a new message, "
+    'call it again, with whatever they changed as they said it ("yes, call it the desk lamp": that name). '
+    "Who may change the devices is the tool's to say, from who's asking this time: call "
+    "it even if someone was refused before. Once it's done, say you'll be back in a moment and what they can then ask "
+    "for, to try it."
 )
 CAN = "add, rename or take out the devices you work in the house, with the devices tool"
 NEEDS = "adding a new device to the house, renaming one or taking one out"
@@ -425,7 +431,19 @@ class DevicesTool:
         clock: Callable[[], float] = time.time,
     ):
         self._keeper, self._hass, self._look, self._taken = keeper, hass, look, taken
-        self._second_turn = SecondTurn(clock)
+        self._second_turn, self._clock = SecondTurn(clock), clock
+        self._told_dead: set[str] = set()  # entities out of reach that TARS was told have a twin that answers
+
+    def note(self) -> str:
+        """The last change, for a while: TARS restarted to use it, so the conversation it was made in may be gone."""
+        last = self._keeper.devices.last()
+        if last is None or not 0 <= self._clock() - last["at"] < LATELY_S:
+            return ""
+        minutes = max(1, round((self._clock() - last["at"]) / 60))
+        return (
+            f'You changed your devices {minutes} min ago, then restarted: {_change(last)}. "Undo that", with nothing '
+            "else it could mean, is about this: the devices tool's undo."
+        )
 
     def toolset(self) -> toolbox.Toolset:
         return toolbox.one_tool(self, toolbox.ITS_OWN, "error: it failed ({e!r}); nothing is known to have changed")
@@ -469,6 +487,11 @@ class DevicesTool:
             raise DevicesError(f"there's already a {name} in the house")
         spec = self._spec(name, entity, details)
         now, could = self._look(spec)
+        if twin := self._twin(entity):
+            return (
+                f"not added: {entity} doesn't answer ({now}), but {twin} has the same name and does: use that one, "
+                "unless they mean the one that doesn't"
+            )
         if not self._second_turn.confirms(ADD, entity, request):
             return (
                 f"not yet: this would add {name}, a {what_it_is(spec)} (now: {now}); it could: {', '.join(could)}. "
@@ -495,11 +518,28 @@ class DevicesTool:
         if domain == CAMERA:
             return {"name": name, "kind": CAMERA, "entity": entity}
         spec = {"name": name, "entity": entity}
-        if details := [str(d).strip().lower() for d in details or [] if str(d).strip()]:
-            spec["details"] = details
+        others = [str(d).strip().lower() for d in details or []]
+        if others := [d for d in dict.fromkeys(others) if d and d != entity]:  # itself among them would be said twice
+            spec["details"] = others
         if problems := device_problems(self._keeper._home, [spec]):
             raise DevicesError("; ".join(problems))
         return spec
+
+    def _twin(self, entity: str) -> str:
+        """With `entity` out of reach, another of its kind with its name that answers (an integration added twice
+        leaves the old one behind, dead), and how it is; "" for none. Said once: asked for again, it's what they
+        mean."""
+        states = {s.get("entity_id"): s for s in self._hass.states()}
+        this = states.get(entity)
+        if this is None or this.get("state") not in GONE or entity in self._told_dead:
+            return ""
+        name, domain = _friendly(this), entity.partition(".")[0]
+        for other, state in states.items():
+            alike = name and other != entity and _friendly(state) == name and other.partition(".")[0] == domain
+            if alike and state.get("state") not in GONE:
+                self._told_dead.add(entity)
+                return f"{other} ({state.get('state')})"
+        return ""
 
     def rename(self, name: str, new: str, request: Request) -> str:
         spec, new = self._keeper.check_rename(name, new)
@@ -536,6 +576,20 @@ class DevicesTool:
         if not self._second_turn.confirms(UNDO, str(last["id"]), request):
             return f"not yet: this would {what}. Tell them, and do it only when they say yes, in a new message"
         return f"done: {what}; {self._keeper.undo(last['id'], request.speaker)}"
+
+
+def _friendly(state: dict) -> str:
+    return str((state.get("attributes") or {}).get("friendly_name") or "").strip().lower()
+
+
+def _change(change: dict) -> str:
+    """A change, in words."""
+    before, after = change["before"], change["after"]
+    if before is None:
+        return f"the {after['name']} was added"
+    if after is None:
+        return f"the {before['name']} was taken out"
+    return f"the {before['name']} was renamed {after['name']}"
 
 
 def _was(change: dict) -> str:

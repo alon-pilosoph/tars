@@ -178,7 +178,10 @@ out.
   TV box, a display, Spotify or a plugin's device.
 - **A rename follows into the skills** that run on the device. One whose own words name it may need them changed, and
   TARS says which. A `label` is dropped with the old name.
-- **The last change can be undone** ("undo that"), from the log kept of each (`devices_log`).
+- **The last change can be undone** ("undo that"), from the log kept of each (`devices_log`). For half an hour TARS is
+  told of it with every request, as the restart may have ended the conversation it was made in.
+- **One that doesn't answer, with a twin that does** (an integration added twice leaves the old entities behind, with
+  the same names) isn't added the first time: TARS is pointed to the one that answers.
 
 ### By hand
 

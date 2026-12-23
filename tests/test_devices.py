@@ -2,6 +2,7 @@
 and undone by asking, each on a second message, only for the maintainers, and never what could open a door."""
 
 import json
+import time
 import types
 
 import pytest
@@ -37,6 +38,8 @@ class FakeHA:
             "cover.blinds": ("closed", {"device_class": "blind"}),
             "binary_sensor.front_door": ("off", {"device_class": "door"}),
             "camera.nursery": ("idle", {}),
+            "sensor.nursery": ("unavailable", {"friendly_name": "Nursery"}),
+            "sensor.nursery_2": ("21.5", {"friendly_name": "Nursery"}),
             "button.bell": ("unknown", {}),
         }
     )
@@ -152,9 +155,30 @@ def test_a_device_is_added_on_a_second_message_told_first_how_it_is_now(house):
 
 
 def test_the_yes_may_change_its_name(house):
-    house.ask("add", name="desk", entity="light.desk", details=["sensor.desk_power"])
-    assert house.ask("add", name="desk lamp", entity="light.desk", details=["sensor.desk_power"]).startswith("done")
+    details = ["sensor.desk_power", "light.desk"]  # the model may list the device itself
+    house.ask("add", name="desk", entity="light.desk", details=details)
+    assert house.ask("add", name="desk lamp", entity="light.desk", details=details).startswith("done")
     assert house.devices.get("desk lamp")["details"] == ["sensor.desk_power"]
+
+
+def test_one_out_of_reach_is_told_of_its_twin_that_answers_once(house):
+    said = house.ask("add", name="nursery", entity="sensor.nursery")
+    assert said.startswith("not added") and "sensor.nursery_2 (21.5)" in said
+    assert house.ask("add", name="nursery", entity="sensor.nursery").startswith("not yet")  # it's what they mean
+    assert house.ask("add", name="nursery", entity="sensor.nursery_2").startswith("not yet")
+
+
+def test_a_change_is_known_for_a_while_after_the_restart_so_undo_that_means_it(house):
+    assert house.tool.note() == ""
+    for _ in range(2):
+        house.ask("rename", name="boiler", new_name="water heater")
+    restarted = DevicesTool(house.keeper, house.ha)
+    assert "the boiler was renamed water heater" in restarted.note()
+    later = DevicesTool(house.keeper, house.ha, clock=lambda: time.time() + 3600)
+    assert later.note() == ""
+    tools = HomeTools(HomeConfig(), {})
+    tools.keep(restarted)
+    assert "Undo that" in tools.note()
 
 
 def test_a_camera_is_added_as_one(house):

@@ -575,7 +575,8 @@ class HomeTools:
 
     def note(self) -> str:
         """What the devices say that changes as they're used, told on every request: rules() is told once."""
-        return "\n".join(n for d in self.devices.values() if (n := d.note()))
+        notes = [d.note() for d in self.devices.values()] + [self._keeper.note() if self._keeper else ""]
+        return "\n".join(n for n in notes if n)
 
     def call_ha(self, args: dict, request: Request) -> str:
         """The home_assistant tool. Its changes are made one at a time with the home tool's, under the same lock."""
