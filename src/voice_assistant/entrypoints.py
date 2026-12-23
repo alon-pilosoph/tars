@@ -24,6 +24,7 @@ from .wiring import (
     browse_tool,
     chat_brain_config,
     chat_home,
+    device_keeper,
     env_keys,
     errand_queue,
     ha_bundle_path,
@@ -111,6 +112,40 @@ def enroll_speaker(cfg: Config, person: str, mic_name: str, root: Path) -> None:
         print("Set enabled = true under [speaker] in config.toml to use it.")
 
 
+def devices_command(cfg: Config, root: Path, take_in: bool = False, remove: str | None = None) -> None:
+    """--devices: the devices TARS works, as it keeps them; --devices-import: config.local.toml's taken in;
+    --device-remove: one taken out."""
+    from .devices import Devices, DevicesError, key, what_it_is
+
+    kept = Devices(make_event_log(cfg, root).store)
+    changed = False
+    before = kept.specs()
+    kept.current(cfg.home.devices)  # the first time, the config's
+    if take_in:
+        if not cfg.home.devices:
+            raise ConfigError("There's no [[home.devices]] in config.local.toml to take in (docs/home.md#by-hand).")
+        for line in kept.take_in(cfg.home.devices):
+            print(line)
+        print("They can be deleted from config.local.toml now.")
+        changed = kept.specs() != before
+    if remove:
+        try:
+            print(f"{kept.remove(remove, None)['name']}: taken out")
+        except DevicesError as e:
+            raise ConfigError(str(e)) from None
+        if any(key(d["name"]) == key(remove) for d in cfg.home.devices):
+            print("Delete it from config.local.toml too, or --devices-import puts it back.")
+        changed = True
+    if not (take_in or remove):
+        for spec in kept.specs():
+            entity = f" ({spec['entity']})" if spec.get("entity") else ""
+            print(f"{spec['name']}: {what_it_is(spec)}{entity}")
+        if not kept.specs():
+            print("No devices yet (docs/home.md#adding-a-device).")
+    if changed:
+        print("Restart TARS to use it: systemctl --user restart 'voice-assistant*'")
+
+
 def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
     from .clustering import enroll_named, regroup
     from .signin import Accounts
@@ -155,6 +190,7 @@ def web_ui(cfg: Config, root: Path, host: str, port: int) -> None:
         relearn=functools.partial(enroll_named, log, speaker_id) if speaker_id else None,
         panel=panel_for_page(cfg, root),
         room=cfg.bodies.room,
+        devices=device_keeper(cfg, log.store),
     )
 
 
@@ -702,7 +738,7 @@ def typed(cfg: Config, root: Path) -> None:
 
     household = Household(cfg, root)
     start_metering(cfg, household.events)
-    home = make_home(cfg, root, announce, household.presence, own_speaker(cfg))
+    home = make_home(cfg, root, announce, household.presence, own_speaker(cfg), store=household.events.store)
     _, brain, voice = make_pipeline(
         cfg,
         root,
@@ -770,7 +806,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     clocks: list = []  # the skills' clock, once made: someone coming in by a door wakes it, for a "welcome home"
     start_presence(cfg, root, presence, reminders, lambda names, door: [c.nudge() for c in clocks])
     volume = own_speaker(cfg)
-    home = make_home(cfg, root, announcements.add, presence, volume, events=events, background=True)
+    home = make_home(cfg, root, announcements.add, presence, volume, events=events, background=True, store=events.store)
     start_auto_locks(cfg, root, announcements.add, presence, events, home)
     browser = voice_errands(cfg, events)
     skills = household.skills

@@ -484,12 +484,17 @@ class HomeTools:
         # Told the entity of a lock someone's asked to unlock, before and after: auto-lock counts from then
         # (autolock.Asked, set in wiring.make_home). It can only delay a lock.
         self.unlock_asked: Callable[[str], None] | None = None
+        self._keeper = None  # the brain's `devices` tool: adding, renaming and taking out devices (devices.py)
         self.ha = None
         if hass is not None:
             listed = {str(v) for d in cfg.devices for k, v in d.items() if k in ("entity", "battery", "door")}
             listed |= {str(e) for d in cfg.devices for e in d.get("details", [])}
             setup = HASetup(hass, list(maintainers), ha_config, listed)
             self.ha = HAAccess(hass, self._may_unlock, self._lock, setup=setup, unlocking=self._unlocking)
+
+    def keep(self, tool) -> None:
+        """Offers `tool` (devices.DevicesTool) with the house's: its list of devices, changed by asking."""
+        self._keeper = tool
 
     @property
     def changing(self) -> threading.Lock:
@@ -516,6 +521,8 @@ class HomeTools:
         does."""
         can = [CAN_HOME] * bool(self.devices) + ([self.ha.can] if self.ha else [])
         needs = [NEEDS_HOME] * bool(self.devices) + ([self.ha.needs] if self.ha else [])
+        if self._keeper:
+            can, needs = [*can, self._keeper.can], [*needs, self._keeper.needs]
         return toolbox.Toolset(self._tools(), [self.rules()], can, needs)
 
     def _tools(self) -> list[toolbox.Tool]:
@@ -526,6 +533,8 @@ class HomeTools:
         if self.ha:
             failed = "error: couldn't reach Home Assistant ({e!r}); nothing is known to have changed"
             tools.append(toolbox.Tool(self.ha.tool, toolbox.ITS_OWN, self._call_ha, failed))
+        if self._keeper:
+            tools += self._keeper.toolset().tools
         return tools + [self._plugin_tool(t) for t in self._plugin_tools]
 
     def _call(self, args, turn: toolbox.Turn) -> str:
@@ -559,12 +568,15 @@ class HomeTools:
             said += list(dict.fromkeys(r for d in self.devices.values() if (r := d.rules())))
         if self.ha:
             said.append(self.ha.rules)
+        if self._keeper:
+            said.append(self._keeper.rules)
         said += [t.rules for t in self._plugin_tools if t.rules]
         return "\n".join(said)
 
     def note(self) -> str:
         """What the devices say that changes as they're used, told on every request: rules() is told once."""
-        return "\n".join(n for d in self.devices.values() if (n := d.note()))
+        notes = [d.note() for d in self.devices.values()] + [self._keeper.note() if self._keeper else ""]
+        return "\n".join(n for n in notes if n)
 
     def call_ha(self, args: dict, request: Request) -> str:
         """The home_assistant tool. Its changes are made one at a time with the home tool's, under the same lock."""

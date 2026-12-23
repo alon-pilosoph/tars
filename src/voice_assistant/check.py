@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1240,8 +1240,9 @@ def service_checks(cfg: Config, root: Path, ask_home_model: bool = False) -> Ser
     )
 
 
-def check_all(cfg: Config, root: Path, silent: bool = False) -> int:
-    """`silent`: nothing played, nothing listened to: the voice is made and not said."""
+def check_all(cfg: Config, root: Path, silent: bool = False, device_notes: Sequence[str] = ()) -> int:
+    """`silent`: nothing played, nothing listened to: the voice is made and not said. `device_notes`: what someone
+    should see to about the devices TARS keeps (devices.with_devices)."""
     from . import wiring
     from .audio import BLOCK_SECONDS, Microphone, NoDeviceError, Speaker, device_names, find_device
     from .haconfig import KEY_NAME
@@ -1317,7 +1318,7 @@ def check_all(cfg: Config, root: Path, silent: bool = False) -> int:
 
     def devices():
         if not cfg.home.devices:
-            return Result("The house", SKIP, "no devices ([[home.devices]] in config.toml)")
+            return Result("The house", SKIP, "no devices (docs/home.md#adding-a-device)")
         built = made_house()
         return within(60, "The house", lambda: house(built, hass_check().status == OK), "a device didn't answer", "")
 
@@ -1412,6 +1413,7 @@ def check_all(cfg: Config, root: Path, silent: bool = False) -> int:
         ("Web UI", lambda: web(functools.partial(http_status, verify=False), web_port(), cfg)),
         ("Home Assistant", hass_check),
         ("The house", devices),
+        *(("Devices", lambda n=n: Result("Devices", WARN, n, "docs/home.md#by-hand")) for n in device_notes),
         *([("TARS's speaker", speaker_volume), (BUTTONS, lambda: buttons(cfg))] if aloud else []),
         (PRESENCE, lambda: within(60, PRESENCE, lambda: routers_now(cfg, secret), "a router didn't answer", "")),
         ("Backup", lambda: backup(cfg, lambda: wiring.make_backup(cfg, root))),

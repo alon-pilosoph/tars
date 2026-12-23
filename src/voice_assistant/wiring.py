@@ -767,12 +767,14 @@ def make_chat_when_out(cfg: Config, presence, reminders):
 
 
 def make_home(
-    cfg: Config, root: Path, announce=None, presence=None, speaker=None, mic=None, events=None, background=False
-):
+    cfg: Config, root: Path, announce=None, presence=None, speaker=None, mic=None, events=None, background=False,
+    store=None,
+):  # fmt: skip
     """The devices in the house, as [home] lists them, with "who's home" given `presence`, TARS's own speaker given
     `speaker` (own_speaker's) and its microphone given `mic` (a chat's), as a HomeTools, or None. Like every service,
     optional: one that can't be made (no token, a missing extra, a plugin's own problem) is left out with a line saying
-    why. `announce(line)`: how TARS says something on its own, later (how a task on the TV went)."""
+    why. `announce(line)`: how TARS says something on its own, later (how a task on the TV went). `store`: the event
+    database's, to add, rename and take out devices by asking (devices.py); None: the devices are as they are."""
     if not (cfg.home.devices or cfg.home.url or presence or speaker or mic):
         return None
     from .androidtv import make_tv_agent
@@ -804,9 +806,15 @@ def make_home(
         extra[device.name] = device
     built = build(cfg.home, context, extra)
     if built.tools:
-        from .hub import behind_hub
+        from .hub import HubHomeAssistant, behind_hub
 
-        behind_hub(built.tools, context.hass)  # the house reached through the hub (docs/house-hub.md)
+        hub = behind_hub(built.tools, context.hass)  # the house reached through the hub (docs/house-hub.md)
+        if store is not None and cfg.household.maintainers:
+            tools = built.tools
+            from .devices import DevicesTool
+
+            hass = HubHomeAssistant(hub) if context.hass is not None else None
+            tools.keep(DevicesTool(device_keeper(cfg, store), hass, hub.look, lambda: set(tools.devices)))
     if built.tools and (asked := {d["entity"]: a for d, _, _, a in auto_locks(cfg, root)}):
         built.tools.unlock_asked = lambda entity: asked[entity].mark() if entity in asked else None
     for name, why in built.unavailable.items():
@@ -816,6 +824,14 @@ def make_home(
     if built.tools and built.tools.ha:
         print("(home: and all of Home Assistant, with the home_assistant tool)")
     return built.tools
+
+
+def device_keeper(cfg: Config, store):
+    """Changes to the devices TARS keeps (devices.Keeper), each used once TARS has restarted."""
+    from .devices import Devices, Keeper
+    from .settings import restart_soon
+
+    return Keeper(Devices(store), cfg.home, cfg.household.maintainers, restart_soon)
 
 
 def tv_watch(cfg: Config, home):
@@ -1050,7 +1066,8 @@ def chat_home(cfg: Config, root: Path, presence=None, events=None, announce=None
         from .mic_mute import MicMute
 
         mic = MicMute(events.store.folder)
-    return make_home(cfg, root, announce, presence, own_speaker(cfg), mic)
+    store = events.store if events else None
+    return make_home(cfg, root, announce, presence, own_speaker(cfg), mic, store=store)
 
 
 def ask_to_say(folder: Path, text: str) -> None:

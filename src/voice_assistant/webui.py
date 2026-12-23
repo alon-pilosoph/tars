@@ -134,6 +134,14 @@ class Tick(BaseModel):
     done: bool
 
 
+class DeviceName(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class DeviceRename(DeviceName):
+    new_name: str = Field(min_length=1, max_length=100)
+
+
 class UseVersion(BaseModel):
     version: str
 
@@ -259,6 +267,7 @@ def create_app(
     panel: Callable[[], object | None] | None = None,
     talk_path: str = "",
     room: str = "home",
+    devices=None,
 ) -> FastAPI:
     """`aloud`: this home has TARS's microphone and speaker ([audio] enabled); without, the page hides what's about
     hearing (Review, Voices, Models). `recluster` regroups the voices (see clustering.regroup); None hides the
@@ -278,7 +287,8 @@ def create_app(
     `relearn()`: the voiceprints made again from the people's requests (clustering.enroll_named), the night after the
     Voices page changes whose a request is (people.People.relearn); None with speaker ID off. `panel()`: the LED
     panel's display (display.Display, made on first use), for the Panel page; None: no panel, no Panel page.
-    `room`: this machine's own microphone's room ([bodies] room), for the Models page's list of what listens."""
+    `room`: this machine's own microphone's room ([bodies] room), for the Models page's list of what listens.
+    `devices` (devices.Keeper): the house's devices, for the Devices page; None: none to show or change."""
     app = FastAPI(title="TARS")
     if accounts is not None:
         from .signin import add_sign_in
@@ -700,6 +710,43 @@ def create_app(
         if not skills.delete(skill_id):
             raise HTTPException(404, "no such skill")
         return {"ok": True}
+
+    def signed_in(request: Request) -> str | None:
+        """Who's signed in on the page; None with sign-in off."""
+        from .signin import COOKIE
+
+        return accounts.session(request.cookies.get(COOKIE)) if accounts is not None else None
+
+    def change_device(request: Request, change: Callable[[str | None], str]):
+        """A change to the devices, for whoever may make it: with sign-in, only TARS's maintainers."""
+        from .devices import DevicesError
+
+        if devices is None:
+            raise HTTPException(404, "no devices here")
+        person = signed_in(request)
+        if accounts is not None and (refused := devices.refused(person)):
+            raise HTTPException(403, refused)
+        try:
+            change(person)
+        except DevicesError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"ok": True}
+
+    @app.get("/api/devices")
+    def list_devices(request: Request):
+        """The Devices page: what TARS works in the house, by name. Added by talking to TARS; here, only renamed and
+        taken out."""
+        if devices is None:
+            return {"devices": [], "can_change": False}
+        return devices.page(signed_in(request), accounts is not None)
+
+    @app.post("/api/devices/rename")
+    def rename_device(body: DeviceRename, request: Request):
+        return change_device(request, lambda person: devices.rename(body.name, body.new_name, person))
+
+    @app.post("/api/devices/remove")
+    def remove_device(body: DeviceName, request: Request):
+        return change_device(request, lambda person: devices.remove(body.name, person))
 
     @app.get("/api/memories")
     def list_memories():

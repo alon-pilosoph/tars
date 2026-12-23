@@ -5,6 +5,7 @@ import { type GuessFilter, LINK, type PersonFilter, type Tab } from "../params";
 import type {
   Cluster,
   Conversation,
+  DevicesInfo,
   Health,
   Item,
   ModelsInfo,
@@ -67,7 +68,7 @@ export interface Snapshot {
 
 /** What a load reads, an endpoint each: one that fails leaves the rest. */
 export type LoadPart =
-  "events" | "clusters" | "models" | "status" | "convs" | "items" | "reminders" | "skills" | "memories";
+  "events" | "clusters" | "models" | "status" | "convs" | "items" | "reminders" | "skills" | "devices" | "memories";
 /** The parts the last load couldn't get, with why. */
 export type LoadErrors = Partial<Record<LoadPart, string>>;
 
@@ -87,6 +88,7 @@ export interface State {
   reminders: RemindersInfo | null; // always as the server has them: they change by the minute
   memories: MemoriesInfo | null; // what TARS knows about people
   skills: SkillsInfo | null; // what TARS was taught, as the server has it: taught by talking, any time
+  devices: DevicesInfo | null; // what TARS works in the house, changed by talking too
   health: Health | null; // the Status page's, loaded when it's shown, and with Refresh while it is
   healthError: string;
   people: PeoplePage | null; // the Voices page's, loaded the same way
@@ -118,6 +120,7 @@ let current: State = {
   items: [],
   reminders: null,
   skills: null,
+  devices: null,
   memories: null,
   health: null,
   healthError: "",

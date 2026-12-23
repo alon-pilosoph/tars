@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .config import ANDROID_TV, CAMERA, DISPLAY, SPOTIFY, HomeConfig
-from .home import TOKEN_KEY, Built, Check, Context, Device, HomeTools, Request
+from .home import TOKEN_KEY, Built, Check, Context, Device, HomeError, HomeTools, Request
 
 if TYPE_CHECKING:
     from .plugins import Loaded, PluginTool
@@ -56,6 +56,19 @@ class LocalHub:
         if request not in HA_REQUESTS or self._hass is None:
             raise ValueError(f"not a request the hub makes of Home Assistant: {request}")
         return getattr(self._hass, request)(*args, **kwargs)
+
+    def look(self, spec: dict) -> tuple[str, tuple[str, ...]]:
+        """A device that isn't one yet (devices.py), as a [[home.devices]] entry for something in Home Assistant: how
+        it is now, and what it could do. HomeError if Home Assistant doesn't have it, or a detail of it."""
+        from .hass import camera_device, entity_device
+
+        if self._hass is None:
+            raise HomeError("Home Assistant isn't set up here")
+        for entity in (spec["entity"], *spec.get("details", [])):
+            self._hass.state(entity)
+        make = camera_device if spec.get("kind") == CAMERA else entity_device
+        device = make(spec["name"], spec, self._hass)
+        return device.status(), tuple(device.actions)
 
     def live(self, on_status: Callable[[str, str], None]):
         """The devices' statuses as Home Assistant's events change them (hass.Live), each handed to

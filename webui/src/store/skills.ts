@@ -1,7 +1,7 @@
 import { del, post } from "../api";
 import type { Skill } from "../types";
 import { saveThenReload } from "./actions";
-import { confirm } from "./ui";
+import { cap, confirm } from "./ui";
 
 export const pauseSkill = (sk: Skill, paused: boolean) =>
   saveThenReload(
@@ -27,5 +27,3 @@ export async function deleteSkill(sk: Skill) {
   });
   if (ok) await saveThenReload(() => del(`/api/skills/${sk.id}`), "Deleted.", { fail: "Couldn't delete it" });
 }
-
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

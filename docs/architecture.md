@@ -190,7 +190,7 @@ the brain (`tools=`), with nothing in `llm.py` to change.
   round is the last. Every call and its result goes in the log, `(tool feeds {...}: error: ...)`, cut at 300
   characters.
 - **Reminders** (`remind`, `cancel_reminder`, `snooze_reminder`): see [reminders](reminders.md).
-- **The house** (`home`, with `[[home.devices]]`): devices through Home Assistant, an Android TV box over ADB with an
+- **The house** (`home`, over the devices TARS keeps, `devices.py`): devices through Home Assistant, an Android TV box over ADB with an
   agent for tasks that take several steps on screen, and a plugin's own. A change is "done" only when the device
   reports it, waits until the turn is over (a draft thrown away changes nothing), and unlocking has rules in code: by
   voice, a trusted voice recognised surely on the request itself, and the word "unlock" heard. See

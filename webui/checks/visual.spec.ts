@@ -65,6 +65,8 @@ const STATES = [
   "tab=voices&toast=renamed",
   "tab=voices&playing=19-request",
   "tab=voices&demo=empty",
+  "tab=devices",
+  "tab=devices&demo=empty",
   "tab=models",
   "tab=models&modal=rollback:v1",
   "tab=models&demo=empty",
@@ -181,7 +183,7 @@ test("the header fits at every width: the tab bar below on a phone, the tabs on 
   page,
 }) => {
   await serveFromDisk(page);
-  for (const width of [360, 390, 480, 640, 720, 721, 860, 1040, 1041, 1280]) {
+  for (const width of [360, 390, 480, 640, 720, 721, 860, 1040, 1041, 1180, 1181, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`${ORIGIN}/index.html?demo`);
     await pageReady(page);

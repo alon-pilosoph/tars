@@ -55,6 +55,26 @@ RULES = (
 )
 
 
+class SecondTurn:
+    """What's only done on a second turn: asked for once, said back, and then confirmed by the same person in a later
+    message, within CONFIRM_WITHIN_S."""
+
+    def __init__(self, clock: Callable[[], float] = time.time):
+        self._clock = clock
+        self._pending: dict[tuple[str, str], tuple[str, str, float]] = {}  # (action, target): (who, heard, when)
+
+    def confirms(self, action: str, target: str, request: Request) -> bool:
+        """Whether this is the second turn for `target`. The first only notes it."""
+        key, now = (action, target), self._clock()
+        who, heard = (request.speaker or "").strip().lower(), request.heard.strip()
+        asked = self._pending.get(key)
+        if asked and asked[0] == who and asked[1] != heard and now - asked[2] < CONFIRM_WITHIN_S:
+            del self._pending[key]
+            return True
+        self._pending[key] = (who, heard, now)
+        return False
+
+
 class HASetup:
     """`people`: who may change the setup ([household] maintainers). `history`: Home Assistant's setup history
     (haconfig.HAConfig), None if it isn't kept. `listed`: the entity ids of the devices [home] lists, so a removal
@@ -68,9 +88,9 @@ class HASetup:
         listed: set[str] | None = None,
         clock: Callable[[], float] = time.time,
     ):
-        self._hass, self._history, self._listed, self._clock = hass, history, listed or set(), clock
+        self._hass, self._history, self._listed = hass, history, listed or set()
         self._people = {p.strip().lower() for p in people}
-        self._pending: dict[tuple[str, str], tuple[str, str, float]] = {}  # (action, target): (who, heard, when)
+        self._second_turn = SecondTurn(clock)
 
     def call(self, action: str, target: str, query: str, data: str | None, request: Request) -> str:
         if action in CHANGING:
@@ -223,7 +243,7 @@ class HASetup:
         if not entry or found is None:
             return "error: remove needs target, an integration's entry id, as integrations lists them"
         what = f"{found['domain']} ({found.get('title', '')})"
-        if not self._confirmed(REMOVE, entry, request):
+        if not self._second_turn.confirms(REMOVE, entry, request):
             ids = {e["entity_id"] for e in self._hass.entity_entries() if e.get("config_entry_id") == entry}
             mine = sorted(ids & self._listed)
             undo = " It can be undone from the setup history." if self._kept() else " It can't be undone from here."
@@ -246,7 +266,7 @@ class HASetup:
         )
         if found is None:
             return "error: undo needs target, a change as setup_history lists it"
-        if not self._confirmed(UNDO, found.commit, request):
+        if not self._second_turn.confirms(UNDO, found.commit, request):
             return (
                 f'not yet: undoing "{found.message}" puts Home Assistant\'s setup back as it was before it, and '
                 "restarts Home Assistant (a minute without the house). Tell them, and undo it only when they say yes, "
@@ -254,18 +274,6 @@ class HASetup:
             )
         made = self._history.restore(f"{found.commit}^")
         return f'done: undid "{found.message}", kept as change {made[:8]}; Home Assistant is restarting'
-
-    def _confirmed(self, action: str, target: str, request: Request) -> bool:
-        """Whether this is the second turn for `target`: the same person, a later message, within CONFIRM_WITHIN_S.
-        The first only notes it."""
-        key, now = (action, target), self._clock()
-        who, heard = (request.speaker or "").strip().lower(), request.heard.strip()
-        asked = self._pending.get(key)
-        if asked and asked[0] == who and asked[1] != heard and now - asked[2] < CONFIRM_WITHIN_S:
-            del self._pending[key]
-            return True
-        self._pending[key] = (who, heard, now)
-        return False
 
     def _hand_off(self, flow: str, handler: str = "") -> str:
         """Where they finish it themselves: the setup's page in Home Assistant."""

@@ -338,6 +338,25 @@ export interface NewReminder {
   max_tries: number | null;
 }
 
+/** A device TARS works, as the Devices page shows it (devices.Keeper.page): added by talking to TARS. */
+export interface Device {
+  id: number;
+  name: string;
+  label: string | null; // how it's written for people, when that isn't its name
+  what: string; // "light", "AC or heating"
+  entity: string | null; // its Home Assistant id
+  added: number;
+  person: string | null; // who had TARS add it; null: from the config
+  by_hand: boolean; // a lock: never changed from here
+  renames: boolean;
+  skills: string[]; // the ones that use it
+}
+
+export interface DevicesInfo {
+  devices: Device[];
+  can_change: boolean; // whether who's looking may
+}
+
 /** A skill, as the Skills page shows it (skills.Skills.page): taught by talking to TARS. */
 export interface Skill {
   id: number;

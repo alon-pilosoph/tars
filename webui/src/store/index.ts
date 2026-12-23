@@ -7,6 +7,7 @@ export * from "./models";
 export * from "./nav";
 export * from "./reminders";
 export * from "./skills";
+export * from "./devices";
 export * from "./memory";
 export * from "./selectors";
 export * from "./ui";

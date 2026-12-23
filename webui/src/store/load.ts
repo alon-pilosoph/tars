@@ -5,6 +5,7 @@ import type {
   ApiConversation,
   Cluster,
   Conversation,
+  DevicesInfo,
   Item,
   ModelsInfo,
   RemindersInfo,
@@ -27,6 +28,7 @@ interface Data {
   items: Item[];
   reminders: RemindersInfo | null;
   skills: SkillsInfo | null;
+  devices: DevicesInfo | null;
   memories: MemoriesInfo | null;
 }
 
@@ -64,6 +66,7 @@ const PART_NAMES: Record<LoadPart, string> = {
   items: "what TARS sent",
   reminders: "the reminders",
   skills: "the skills",
+  devices: "the devices",
   memories: "what TARS knows",
 };
 
@@ -114,18 +117,20 @@ export function within<D extends Pick<Data, "events" | "convs" | "items">>(snap:
 type Loaded = { data: Data; failed: LoadErrors };
 
 async function fetchData(): Promise<Loaded> {
-  const [events, clusters, models, status, convs, items, reminders, skills, memories] = await Promise.allSettled([
-    getJson<TarsEvent[]>("/api/events"),
-    getJson<Cluster[]>("/api/clusters"),
-    getJson<ModelsInfo>("/api/models"),
-    getJson<Status>("/api/status"),
-    getJson<ApiConversation[]>("/api/conversations"),
-    getJson<Item[]>("/api/items"),
-    getJson<RemindersInfo>("/api/reminders"),
-    getJson<SkillsInfo>("/api/skills"),
-    getJson<MemoriesInfo>("/api/memories"),
-  ]);
-  const answers = { events, clusters, models, status, convs, items, reminders, skills, memories };
+  const [events, clusters, models, status, convs, items, reminders, skills, devices, memories] =
+    await Promise.allSettled([
+      getJson<TarsEvent[]>("/api/events"),
+      getJson<Cluster[]>("/api/clusters"),
+      getJson<ModelsInfo>("/api/models"),
+      getJson<Status>("/api/status"),
+      getJson<ApiConversation[]>("/api/conversations"),
+      getJson<Item[]>("/api/items"),
+      getJson<RemindersInfo>("/api/reminders"),
+      getJson<SkillsInfo>("/api/skills"),
+      getJson<DevicesInfo>("/api/devices"),
+      getJson<MemoriesInfo>("/api/memories"),
+    ]);
+  const answers = { events, clusters, models, status, convs, items, reminders, skills, devices, memories };
   const { data, failed } = settle<Answers>(answers, get());
   return { data: { ...data, ...normalize(data.convs, data.items) }, failed };
 }
