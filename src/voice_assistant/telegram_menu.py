@@ -1,10 +1,10 @@
 """The Telegram bot's menu: the commands done by code at once, with no model in between, and their cards.
 
 A card is a message with buttons: /ac is the AC with Cool, Heat and Off, /on and /off a button a device, /reminders
-what's coming up, each with its Cancel, /mic the microphone with Mute and Unmute. A tap does what its button says, and
-a plain message says what happened: the card stays, and its buttons still work. Every change goes through the home tool
-(home.HomeTools.call), as from the chat's person, with the same checks as one asked for in words. Nothing here unlocks
-anything, and a lock has no button.
+what's coming up, each with its Cancel, /fish the LED panel's fish tank with On, Feed and Off, /mic the microphone
+with Mute and Unmute. A tap does what its button says, and a plain message says what happened: the card stays, and its
+buttons still work. Every change goes through the home tool (home.HomeTools.call), as from the chat's person, with the
+same checks as one asked for in words. Nothing here unlocks anything, and a lock has no button.
 
 A button names its device by a hash of its name, so one on an old card never works another device after the house's
 list changes. telegram.py posts the cards and hands over the taps. /draw is the one that costs money: an image model
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from .events import person_key
-from .home import DRAW, OFF, ON, PRESS, SET, WRITE, Device, HomeError, Request, spoken_name
+from .home import DRAW, FEED_FISH, FISH_TANK, OFF, ON, PRESS, SET, WRITE, Device, HomeError, Request, spoken_name
 from .mic_mute import DEVICE as MIC
 from .reminders import CANCELLABLE, MESSAGE, TIMER, when
 from .reminders import name as called
@@ -39,18 +39,25 @@ COMMANDS = {
     "reminders": "What's coming up, and cancel it",
     "say": "Say something aloud at home: /say dinner's ready",
     "panel": "Write on the panel: /panel dinner's ready, or /panel off",
+    "fish": "The fish tank on the panel: on, feed or off",
     "draw": "Draw a picture: /draw a fox in the snow",
     "volume": "TARS's volume at home: /volume 40, up, down",
     "mic": "Mute or unmute TARS's microphone at home",
     "new": "Start a new conversation",
     "status": "How TARS is running, and what it's spent",
 }
-CARDS = ("/ac", "/on", "/off", "/reminders", "/panel", "/mic", "/status")  # the ones answered here
+CARDS = ("/ac", "/on", "/off", "/reminders", "/panel", "/fish", "/mic", "/status")  # the ones answered here
 
 NO_AC = "There's no AC here that I can work."
 NOTHING_TO_SWITCH = "There's nothing here I can turn on or off."
 NO_PANEL = "There's no panel here to write on."
 PANEL_HOW = "Send /panel and a few words, like: /panel dinner's ready\n/panel off darkens it."
+FISH_OFF = "fish_off"  # the fish tank card's Off
+FISH = {"on": FISH_TANK, "feed": FEED_FISH, "off": FISH_OFF}  # its buttons, or a word after /fish
+TENDED = {FISH_TANK: "The fish tank's on.", FEED_FISH: "The fish are fed.", FISH_OFF: "The panel's dark."}
+THE_TANK = "The fish tank"
+NO_TANK = "There's no panel here for a fish tank."
+NO_FISH = "The fish tank isn't on, so there's no one to feed. Turn it on first."
 NO_DRAWING = "There's nothing here for me to draw on."
 DRAW_HOW = "Send /draw and what to draw, like: /draw a fox in the snow"
 NO_MIC = "I can't reach my microphone from here."
@@ -94,6 +101,7 @@ class Menu:
             "reminders": self.reminders is not None,
             "say": aloud,
             "panel": self._panel() is not None,
+            "fish": self._tank() is not None,
             "draw": self._easel() is not None,
             "volume": aloud,
             "mic": aloud,
@@ -124,6 +132,9 @@ class Menu:
     def _panel(self) -> Device | None:
         return next((d for d in self._devices() if WRITE in d.actions and OFF in d.actions), None)
 
+    def _tank(self) -> Device | None:
+        return next((d for d in self._devices() if FISH_TANK in d.actions), None)
+
     def _easel(self) -> Device | None:
         return next((d for d in self._devices() if DRAW in d.actions), None)
 
@@ -142,6 +153,8 @@ class Menu:
             return [self._coming_up(person)]
         if command == "/panel":
             return [Card(self._write(person, rest))]
+        if command == "/fish":
+            return [self._fish(person, rest)]
         if command == "/mic":
             return [self._mic()]
         return [Card(self._how_it_runs() if self._looks_after(person) else NOT_YOURS)]
@@ -154,6 +167,8 @@ class Menu:
         device = next((d for d in self._devices() if _key(d) == about), None)
         if device is None:
             return GONE
+        if what in FISH.values():
+            return self._tend(person, device, what) if FISH_TANK in device.actions else GONE
         if device.name == MIC:
             if what not in (ON, OFF):
                 return GONE
@@ -282,7 +297,7 @@ class Menu:
         done = skill is not None and self.skills.delete(number)
         return f"Cancelled: {skill.name}" if done else gone
 
-    # /panel and /mic
+    # /panel, /fish, /draw and /mic
 
     def _write(self, person: str, rest: str) -> str:
         if (panel := self._panel()) is None:
@@ -294,6 +309,23 @@ class Menu:
             return "The panel's dark." if said.startswith("done") else outcome(said)
         said = self._call(person, panel, WRITE, goal=rest)
         return "It's on the panel." if said.startswith("done") else outcome(said)
+
+    def _fish(self, person: str, rest: str) -> Card:
+        """The same buttons whether it's on or not: the card stays in the chat, and the tank comes and goes."""
+        if (tank := self._tank()) is None:
+            return Card(NO_TANK)
+        if what := FISH.get(rest.casefold().strip(" .!")):
+            return Card(self._tend(person, tank, what))
+        key = _key(tank)
+        return Card(THE_TANK, [[(label.title(), f"{TAP}{what}:{key}") for label, what in FISH.items()]])
+
+    def _tend(self, person: str, tank: Device, what: str) -> str:
+        said = self._call(person, tank, OFF if what == FISH_OFF else what)
+        if said.startswith("done"):
+            return {FISH_TANK: "The fish tank's on.", FEED_FISH: "The fish are fed.", FISH_OFF: "The panel's dark."}[
+                what
+            ]
+        return NO_FISH if what == FEED_FISH and "isn't on" in said else outcome(said)
 
     def draw(self, person: str, rest: str, emit: Callable[[object], None]) -> tuple[str, bool]:
         """/draw, which takes the image model some seconds, and money: what to say, and whether there's a picture.

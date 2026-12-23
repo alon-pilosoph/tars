@@ -20,7 +20,9 @@ from voice_assistant.telegram_menu import (
     DRAW_HOW,
     GONE,
     NO_AC,
+    NO_FISH,
     NO_PANEL,
+    NO_TANK,
     NOT_YOURS,
     NOTHING_SET,
     PANEL_HOW,
@@ -332,6 +334,35 @@ def test_panel_writes_the_words_darkens_and_says_how():
     assert said == ["It's on the panel.", "The panel's dark.", PANEL_HOW]
     assert did(panel) == [("write", {"goal": "dinner's ready"}), ("off", {})]
     assert Menu(house(Fake("boiler"))).run("Alon", "/panel", "hi")[0].text == NO_PANEL
+
+
+TANK = ("status", "write", "fish_tank", "feed_fish", "off")
+
+
+def test_the_fish_tanks_card_turns_it_on_feeds_the_fish_and_turns_it_off():
+    panel = Fake("display", actions=TANK)
+    menu = Menu(house(Fake("boiler"), panel))
+    (card,) = menu.run("Alon", "/fish")
+    assert labels(card) == [["On", "Feed", "Off"]]
+    said = [press(menu, card, b) for b in ("On", "Feed", "Off")]
+    assert said == ["The fish tank's on.", "The fish are fed.", "The panel's dark."]
+    assert did(panel) == [("fish_tank", {}), ("feed_fish", {}), ("off", {})]
+    assert menu.run("Alon", "/fish", "feed")[0].text == "The fish are fed."
+    assert did(panel)[-1] == ("feed_fish", {})
+
+
+def test_feeding_a_real_display_with_no_tank_on_says_to_turn_it_on(tmp_path):
+    from voice_assistant.display import Display, Panel
+
+    menu = Menu(house(Display("display", None, tmp_path, Panel("127.0.0.1", "k", 1))))
+    assert menu.run("Alon", "/fish", "feed")[0].text == NO_FISH
+
+
+def test_a_home_without_a_panel_has_no_fish():
+    menu = Menu(house(Fake("boiler")))
+    assert menu.run("Alon", "/fish")[0].text == NO_TANK
+    assert "fish" not in [c["command"] for c in menu.commands("Alon")]
+    assert "fish" in [c["command"] for c in Menu(house(Fake("display", actions=TANK))).commands("Alon")]
 
 
 class Easel(Fake):
