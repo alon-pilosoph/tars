@@ -60,7 +60,7 @@ the chat instead.
 | /say dinner's ready | said aloud at home, word for word, after a chime and never over a conversation; even while TARS is muted. For a message with who it's from, and word of when it was said, write "tell the house…" |
 | /volume 40, /volume up | TARS's speaker set, or turned a step (10%); /volume alone says the level |
 | /home | who's home, then the house at a glance: a short line a device ("Front door: locked; battery 80%"); what nothing can tell (IR) is left out |
-| /ac, /on, /off, /reminders, /panel, /mic, /status | [the menu's cards](#the-menu), worked with buttons |
+| /ac, /on, /off, /reminders, /panel, /fish, /mic, /status | [the menu's cards](#the-menu), worked with buttons |
 | /new | starts a new conversation: TARS forgets this one |
 | "I took the pills" | acknowledges a reminder that was said aloud at home and is waiting for a "got it" |
 | "order the usual margherita from Wolt" | with [browser] on, an errand in TARS's browser ([browser.md](browser.md)): "On it.", then the order to approve here, and how it went |
@@ -70,7 +70,7 @@ the chat instead.
 The commands are in the bot's menu, and done by code at once ([`telegram_menu.py`](../src/voice_assistant/telegram_menu.py)):
 no model reads them, so they're instant, cost nothing (but `/draw`, whose painter is paid for, under the month's cap), and can't be talked into anything else. A plain message does
 the same things too, more slowly ("tell the house dinner's ready", "mute yourself"). Each chat's menu has only what
-this home has something for: no `/ac` without an AC, no `/panel` without a display's panel.
+this home has something for: no `/ac` without an AC, no `/panel` or `/fish` without a display's panel.
 
 Some answer with a card: a message with buttons. Each tap gets a plain message below, saying what
 happened; the card stays as it was, and its buttons keep working.
@@ -81,6 +81,7 @@ happened; the card stays as it was, and its buttons keep working.
 | /on, /off | a button for each device that turns on and off. `/off boiler` does it at once. Something with only a power button (an IR soundbar) has it pressed, and the answer says it switches either way |
 | /reminders | what's coming up, soonest first: timers, reminders, messages, and what TARS will do once ("AC on at 5:30"), each with **Cancel** |
 | /panel | `/panel dinner's ready` writes it on the LED panel for a minute, `/panel off` darkens it |
+| /fish | the [LED panel's fish tank](home.md#a-display), with **On**, **Feed** and **Off** (the panel dark); `/fish feed` does it at once |
 | /draw | `/draw a fox in the snow` has the display's image model paint it ([a display](home.md#a-display)): the picture comes here and goes on the panel, in about 10 seconds. "Save it" keeps it |
 | /mic | whether TARS is listening at home, with **Mute** and **Unmute** |
 | /status | for the maintainers (`[household] maintainers`) only: what isn't right, or that everything's running, and the month's spend against the cap |
