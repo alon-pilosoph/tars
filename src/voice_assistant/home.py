@@ -43,10 +43,11 @@ HISTORY = "history"
 SHOW, WATCH = "show", "watch"
 DRAW, SAVE, DELETE = "draw", "save", "delete"  # a display: paint something, keep it, drop one kept (display.py)
 WRITE = "write"  # a display: a few words on its panel (display_text.py)
+FISH_TANK, FEED_FISH = "fish_tank", "feed_fish"  # a display: a live fish tank on its panel, and food (fishtank.py)
 # The actions every device kind together can take, in the order the tool lists them; a plugin may add its own.
 ACTIONS = (
     *(STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH),
-    *(DRAW, SAVE, DELETE, WRITE),
+    *(DRAW, SAVE, DELETE, WRITE, FISH_TANK, FEED_FISH),
 )
 # The actions that only read: they go through at once, change nothing, and are fine after a web search.
 READS = (STATUS, HISTORY)
@@ -153,7 +154,7 @@ class Request:
 # What a turn may still do with a photo in front of it (Request.by_photo), by kind of device: an LED panel's pictures
 # and words, since the worst a photo's words could make of them is a picture on the panel, never a door, a heater or a
 # message. Drawing from the photo itself needs it most: "turn this photo into a cartoon on the panel".
-SAFE_WITH_A_PHOTO = {"Display": (DRAW, WRITE, SHOW, OFF)}
+SAFE_WITH_A_PHOTO = {"Display": (DRAW, WRITE, SHOW, FISH_TANK, FEED_FISH, OFF)}
 
 
 def _safe_with_a_photo(device: Device, action: str, request: Request) -> bool:

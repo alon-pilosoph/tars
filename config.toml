@@ -412,7 +412,8 @@ pause_tvs = false
 # [[home.devices]]
 # name = "display"
 # kind = "display"                                  # a 64x64 LED panel: "draw" paints pixel art, shows it on the
-#                                                   #   panel and sends a picture of it to the TARS page and chat
+#                                                   #   panel and sends a picture of it to the TARS page and chat;
+#                                                   #   with host, "fish_tank" makes the panel a live fish tank
 # service = "retrodiffusion"                        # optional: who paints, retrodiffusion (the default with
 #                                                   #   RETRO_DIFFUSION_API_KEY in .env) or openai
 # style = "rd_core__default"                        # optional: Retro Diffusion's model and style
