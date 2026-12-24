@@ -21,7 +21,8 @@ dependencies = [
     "httpx>=0.28",  # Home Assistant, Telegram, Deepgram's endpoint for whole recordings, and the status pages
     "defusedxml>=0.7.1",  # feeds and the TV's screen dumps: XML from outside, read without entities
     "webauthn>=3.0.1",  # passkey sign-in for the web UI
-    "pillow>=11",  # the display: reading the image model's pixel art and drawing the panel's preview
+    "pillow>=11",
+    "tars-panel",  # the LED panel: its fish tank, words, pictures and drawing ([tool.uv.sources])
 ]
 
 [project.urls]
@@ -115,6 +116,9 @@ security = [
 
 # openWakeWord's metadata pulls in tflite-runtime on Linux, which has no wheels for Python 3.12. TARS runs it through
 # ONNX (and microWakeWord through ai-edge-litert), so its dependencies are declared here without it.
+[tool.uv.sources]
+tars-panel = { git = "https://github.com/alon-pilosoph/tars-panel", tag = "v0.1.0" }
+
 [[tool.uv.dependency-metadata]]
 name = "openwakeword"
 version = "0.6.0"

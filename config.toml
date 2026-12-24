@@ -420,8 +420,10 @@ pause_tvs = false
 # service = "retrodiffusion"                        # optional: who paints, retrodiffusion (the default with
 #                                                   #   RETRO_DIFFUSION_API_KEY in .env) or openai
 # style = "rd_core__default"                        # optional: Retro Diffusion's model and style
-# host = "tars-panel.local"                         # optional: the panel itself (firmware/led-panel), shown each
-#                                                   #   picture; its key is DISPLAY_PANEL_KEY in .env
+# host = "tars-panel.local"                         # optional: the panel itself (github.com/alon-pilosoph/tars-panel
+#                                                   #   has its firmware); its key is DISPLAY_PANEL_KEY in .env
+# fonts = ["Jersey", "Tiny5", "Jacquard 12"]        # optional: the fonts TARS picks from when it writes (by default,
+#                                                   #   nine), or "all" 29 (tars-panel fonts lists them)
 
 [presence]
 # Who's home (docs/presence.md): whose phone the home network's routers see, asked every every_s seconds by the

@@ -360,64 +360,52 @@ The photo is the newest one still in front of the model, so "try again" a messag
 it's put away for the model and for drawing alike. Without an OpenAI key the tool says it can't, before drawing
 anything. It's the one change a message with a photo may make ([security](security.md)).
 
-OpenAI's art has to be read onto the panel. Asking for "64x64" doesn't get 64 cells, and the grid it draws drifts a
-pixel here and there, so the grid is found, not assumed: the cell counts whose lines sit on the most colour edges are
-tried, each line moved to the strongest edge near it, and the grid whose flat cells rebuild the image best is read, a
-colour per cell. The asked-for 64x64 wins when it's nearly as good: a model paints a few details (an eye's glint) on
-half cells, which a finer grid explains a little better, but shrinking that back to 64 averages them away. Coarser art
-is scaled up whole; finer art is shrunk and snapped back to its own colours; anything not on a grid at all is shrunk.
-Art that's 64x64 already (Retro Diffusion's) is taken as it is, and anything see-through is an LED that's off.
+OpenAI's art has to be read onto the panel: asked for 64x64, it draws a grid that drifts a pixel here and there. The
+[tars-panel](https://github.com/alon-pilosoph/tars-panel) package finds that grid and reads it, a colour per cell. Retro
+Diffusion's art is 64x64 already and taken as it is.
 
-A photo framed on the [TARS page's Panel page](web-ui.md#pages) is squeezed to 64x64 rather than read on a grid,
-after turning it upright (phones store many sideways, with a tag saying so), stretching its brightness, lifting its
-colours a little (1.15x) and sharpening it, so a face still reads on 64 LEDs. Brightness is stretched across the
-colours together: stretched one colour at a time, skin turned orange. It's shown for 15 minutes, like a drawn one, and is
-the last picture after, as one drawn is.
+A photo framed on the [TARS page's Panel page](web-ui.md#pages) is squeezed to 64x64 rather than read on a grid, its
+brightness stretched and its colours lifted a little, so a face still reads. It's shown for 15 minutes, like a drawn one,
+and is the last picture after, as one drawn is. The last frame is kept in `display/last.png`.
 
-Either way, dark colours are lifted, since the panel lights nothing below about 8 of 255. The preview follows the
-panel's colour path (ESP32-HUB75-MatrixPanel-DMA: RGB565, the CIE 1931 curve, a linear brightness window). The last
-frame is kept in `display/last.png`.
+The panel itself, with `host` set to its address: a 64x64 HUB75 panel with an Adafruit MatrixPortal S3 on its back, running
+tars-panel's firmware, on the house's Wi-Fi. [That repo](https://github.com/alon-pilosoph/tars-panel/blob/main/docs/hardware.md)
+says how to build and flash it, and has everything that decides what its LEDs show; TARS decides what to show, when, and
+for how long. Each picture goes to the panel as well as to the page and chat, and TARS says so; when the panel doesn't
+answer, the picture still goes to the chat and TARS says the panel didn't show it. TARS proves itself with a key both sides
+share (`DISPLAY_PANEL_KEY` in `.env`, `PANEL_KEY` in the firmware's `secrets.h`). **off** darkens it.
 
-The panel itself, with `host` set to its address: an Adafruit MatrixPortal S3 plugged onto the back of a 64x64 HUB75
-panel, running our firmware (`firmware/led-panel`), on the house's Wi-Fi. Each picture goes to it as well as to the
-page and chat, and TARS says so; when the panel doesn't answer, the picture still goes to the chat and TARS says the
-panel didn't show it. TARS proves itself with a key both sides share (`DISPLAY_PANEL_KEY` in `.env`, `TARS_KEY` in
-the firmware's `secrets.h`). **off** darkens it. Asked `state`, the panel says how bright it is (`state <0-255>`, its brightness step from its buttons; 0, off), which the TARS page's [Panel page](web-ui.md#pages) uses to say it's off; firmware older than that answers it as unknown.
-
-Pictures (drawn, shown again, a photo from the Panel page, or a drawing from its Draw once they pause) stay 15 minutes, then the panel goes dark, unless
-something else is shown first; asked for longer ("leave it up", "for an hour", "all night"), they stay that long, or
-until turned off. TARS's timers don't survive TARS restarting, so the firmware watches too: an hour after TARS last
-gave it a frame or a `keep`, it goes dark by itself. TARS sends `keep` every 20 minutes for whatever was asked to stay
-longer; firmware older than that answers it as unknown and never darkens itself.
+Pictures (drawn, shown again, a photo from the Panel page, or a drawing from its Draw) stay 15 minutes, then the panel goes
+dark, unless something else is shown first; asked for longer ("leave it up", "for an hour", "all night"), they stay that
+long, or until turned off. The firmware watches too: an hour after it was last told anything, it goes dark by itself.
 
 **write** puts a few words on the panel, in colour on black, free and at once: TARS's own way to mark a moment, unasked
 and sparingly ("Welcome back" when someone comes in, "News time" when it offers the news, "Good night"), or asked
-("write Dinner's ready on the display"). Two or three words, so they read from across the room. `font` is one of nine
-pixel fonts, each named for its look (arcade, bold, gothic, clean...) and described to the model, which is told to pick
-one and the colours (`colors`, one per line: #rrggbb or a name, and "warm amber" is taken as amber) every time, asked to
-write or not, to suit the words. It's also told, on every request, how the last three looked, so the next ones differ.
-Left out, they're `clean` and warm amber. The words are wrapped, set in the font's biggest size that
-fits (some come in several, drawn apart or doubled) and centred (`display_text.py`). They go dark after a
-minute, unless something else went up since; longer (`minutes`) only when the request says how long ("for ten minutes",
-"leave it up"), whatever the model picks. The fonts are bitmaps of open-licensed pixel fonts
-(`display_fonts.json`, made by `tools/display_fonts.py`; the credits are in ATTRIBUTION.md and the licences in
-`display_fonts.LICENSES.md`).
+("write Dinner's ready on the display"). Two or three words, so they read from across the room. TARS picks the `font` and
+the colours (`colors`, one per line: #rrggbb or a name, and "warm amber" is taken as amber) every time, asked to write or
+not, to suit the words, and is told on every request how the last three looked, so the next ones differ. Left out, they're
+Ark Pixel and warm amber. The words are wrapped, set in the font's biggest size that fits, and centred. They go dark after
+a minute, unless something else went up since; longer (`minutes`) only when the request says how long ("for ten minutes",
+"leave it up"), whatever the model picks.
+
+`fonts` is which of the package's 29 pixel fonts TARS picks from: by default Press Start 2P, Silkscreen, Tiny5, Micro 5,
+Jersey, Jacquard 12, Jacquarda Bastarda 9, Monocraft and Ark Pixel; a list of your own, or `"all"`. Each one is described
+to the model on every request, so a shorter list is a little cheaper. One asked for by name ("write it in Galmuri") is used
+whether it's on the list or not. `uv run tars-panel fonts` lists them.
 
 Ending a conversation ("Hey TARS... thanks", "that's all") writes TARS's goodbye line ("You're welcome.") on the panel
 for a few seconds, in a legible font and a bright colour, then puts it out, in the background, while TARS says it.
 
-**fish_tank** ("turn on the fish tank") makes the panel a fish tank, until it's turned off, or for as long as they say
-("for an hour"). It's a live simulation, free and never the same twice (`fishtank.py`): the bigger fish each make up
-their own mind where to go, a school of tetras keeps together, a crab scuttles, weeds sway. Plain rules and chance, no
-model. **feed_fish** ("feed the fish") drops a pinch of food in, and they race for it; they're fed only when
-someone asks. Words, pictures, and photos and drawings from the Panel page go up over the tank for their
-time, then the fish are back; "thanks" leaves them on. **off** ends it. With the panel turned off by its buttons, the
-fish wait until it's turned up.
+**fish_tank** ("turn on the fish tank") makes the panel a live fish tank, until it's turned off, or for as long as they say
+("for an hour"). It's a surprise each time: one of 24 places, from a coral reef to a koi pond or the deep sea, with whoever
+lives there; or the place they ask for ("show me the koi pond"). Plain rules and chance, no model, free. **feed_fish**
+("feed the fish") drops a pinch of food in, and they race for it; they're fed only when someone asks. Words, pictures, and
+photos and drawings from the Panel page go up over the tank for their time, then the fish are back; "thanks" leaves them
+on. **off** ends it. With the panel turned off by its buttons, the fish wait until it's turned up.
 
-The tank draws 20 frames a second in a process of its own, at a lower priority, so it never holds up the listening. The
-panel takes one connection at a time, so the tank lets go of it every second and before anything else is shown. The
-processes tell each other through small files in `display/` (`fishtank-*`). The tank ends when TARS stops, an update's
-restart too, and isn't turned on again by itself.
+One process of its own has the panel, at a lower priority, so drawing 20 frames a second never holds up the listening. The
+assistant, Telegram and the TARS page all ask it, through a socket in `display/tars-panel`; whichever asks first starts it,
+and it ends when that one's service is restarted (an update does), taking the fish with it.
 
 A picture is kept only when someone asks: "save it" (**save**) puts the last one drawn in `display/history`, a PNG each,
 and `history.jsonl` with what was asked, the prompt sent for it, who painted it and when. One nobody saved is gone from
@@ -428,22 +416,6 @@ drops a saved one, its PNG too, for good: the one saved in those words, or the o
 TARS asks which and deletes nothing. Brightness is the board's Up and Down buttons, nine steps from off, capped so one
 USB-C supply runs it all. The last lit step is kept across restarts; off is for now, and the next picture lights it
 again.
-
-Putting it together:
-
-- **The E jumper.** A 64x64 panel needs the fifth address line: on the back of the MatrixPortal, bridge the middle
-  pad of the "8 / 16" jumper to 8 with a blob of solder (16 for panels that take E on pin 16; the panel's datasheet
-  says).
-- **Flash it first, on its own**, by USB from a computer: copy `src/secrets.example.h` to `src/secrets.h` and fill it
-  in, then `pio run -e usb -t upload` in `firmware/led-panel`. Later updates go over Wi-Fi (`pio run -e ota -t
-  upload`). Off the panel, a computer's USB port isn't asked for the panel's current.
-- **The board hangs past the panel's edge.** It plugs onto the panel's input connector (the one the arrows point away
-  from) with its body sticking out beyond the panel, Up and Down buttons at the edge. Lying over the panel instead
-  turns it round: every pin lands on the wrong signal, and the panel stays dark.
-- **Power.** One of the panel lead's 4-pin plugs into the panel's power socket; its red fork under the board's 5V
-  screw, black under GND. Then a USB-C charger that gives 5 V at 3 A, into the board. The panel starts dark,
-  after a power cut too. Hold Up while plugging it in for a test card instead (colour bars, ramps, a white frame) and
-  a dot bottom right that turns green once it's on Wi-Fi.
 
 ### House commands on the Pi
 
