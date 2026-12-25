@@ -30,13 +30,10 @@ static const uint32_t PLAY_RATE = 24000;                            // the brain
 // A body holds at least 30 s of reply (the brain sends it faster than it plays); a long answer runs past that, so
 // 64 s, in PSRAM. Fuller than that, the connection waits for room, which slows the brain's sending.
 static const size_t REPLY_BYTES = 64 * PLAY_RATE * sizeof(int16_t);
-static const float BODY_CEILING_S = 120.0f;
+static const float BODY_CEILING_S = 120.0f;  // the most a conversation streams, whatever the brain says
 // Silence before each playback: the amplifier is switched on when sound starts, and takes a moment to come up, which
 // cut the first syllable ("Yes?" heard as "es?").
-// After a playback, what the microphone hears is left out for a moment: the amplifier switching off clicks loudly
-// (measured 17000 of 32767, for about 200 ms), which the brain would take for someone starting to speak.
-static const uint32_t AFTER_PLAY_MS = 250;
-static const size_t LEAD_IN_BYTES = 120 * PLAY_RATE / 1000 * sizeof(int16_t);  // the most a conversation streams, whatever the brain says
+static const size_t LEAD_IN_BYTES = 120 * PLAY_RATE / 1000 * sizeof(int16_t);
 static const int PROTOCOL = 1;
 
 void TarsBody::setup() {
@@ -145,7 +142,8 @@ void TarsBody::on_audio_(const std::vector<uint8_t> &data) {
     this->debug_energy_ += double(samples[i]) * samples[i];
   this->debug_samples_ += count;
 #endif
-  if (this->listening_ && millis() >= this->quiet_until_)
+  // While TARS speaks and straight after, too: people answer "Yes?" the moment it ends.
+  if (this->listening_)
     this->up_->write(data.data(), count * sizeof(int16_t));
 }
 
@@ -388,7 +386,6 @@ void TarsBody::stop_streaming_() {
 }
 
 void TarsBody::stop_playing_(bool tell) {
-  this->quiet_until_ = millis() + AFTER_PLAY_MS;
   this->lead_in_left_ = 0;
   this->taking_reply_ = false;
   this->reply_->reset();
@@ -422,7 +419,6 @@ void TarsBody::feed_speaker_() {
     } else if (!this->speaker_->has_buffered_data()) {
       this->speaker_->finish();
       this->saying_unreachable_ = false;
-      this->quiet_until_ = millis() + AFTER_PLAY_MS;
 #ifdef TARS_BODY_DEBUG_LEVELS
       ESP_LOGI(TAG, "t=%u would say played (nothing buffered)", (unsigned) millis());
 #endif
@@ -455,7 +451,6 @@ void TarsBody::feed_speaker_() {
     char played[64];
     snprintf(played, sizeof(played), "{\"type\":\"played\",\"id\":%" PRId32 ",\"cut\":false}", this->playing_);
     ESP_LOGD(TAG, "Played %" PRId32, this->playing_);
-    this->quiet_until_ = millis() + AFTER_PLAY_MS;
     this->send_text_(played);
     this->playing_ = -1;
     this->taking_reply_ = false;
