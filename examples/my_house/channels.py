@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from voice_assistant.androidtv import POLL_S, STOP_WAIT_S, AndroidTV, open_app, still_on_it
-from voice_assistant.home import HomeError
+from voice_assistant.home import HomeError, cause
 
 KESHET, KAN = "com.keshet.mako.VODAndroidTV", "com.applicaster.il.ch1"
 SCREEN_WAIT_S = 25.0  # a screen of the app coming up; on a Fire TV Stick the first takes 17 s
@@ -97,6 +97,7 @@ class Tuner:
             say = f"{channel.name} is on."
         except (Stuck, HomeError) as e:
             say = f"I couldn't put {channel.name} on: {e}."
+            print(f"(tv: {channel.name} failed: {e}{cause(e)})")
         except Exception as e:  # noqa: BLE001 - said, never raised: nobody is waiting on this thread
             print(f"(tv: {channel.name} failed: {e!r})")
             say = f"I couldn't put {channel.name} on."

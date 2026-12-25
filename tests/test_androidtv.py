@@ -666,3 +666,16 @@ def test_muted_news_that_asks_nothing_leaves_it_muted():
     assistant.announcements.add("Toy Story is playing.")
     assistant.say_announcements(follow_up_s=4.0)
     assert assistant.muted
+
+
+def test_a_box_that_doesnt_answer_is_said_without_its_address(monkeypatch, tmp_path):
+    import adb_shell.adb_device
+
+    def refuse(self, **kwargs):
+        raise TimeoutError("Reading from 10.0.0.8:5555 timed out (3.0 seconds)")
+
+    monkeypatch.setattr(adb_shell.adb_device.AdbDeviceTcp, "connect", refuse)
+    with pytest.raises(HomeError) as failed:
+        AndroidTV("10.0.0.8", tmp_path / "key").awake()
+    assert str(failed.value) == "the TV isn't answering"
+    assert "10.0.0.8" in repr(failed.value.__cause__)  # still there for the log

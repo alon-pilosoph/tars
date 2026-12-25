@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from .home import Device
+from .home import Device, cause
 
 EVERY_S = 15.0
 STALE_S = 60.0  # an answer older than this is no answer: a device that stopped answering isn't taken as on
@@ -54,7 +54,7 @@ class TvWatch:
             try:
                 on = on or bool(device.sounding())
             except Exception as e:  # noqa: BLE001 - one that can't say isn't on
-                print(f"(tv watch: the {device.name} didn't say whether it's on: {e!r})")
+                print(f"(tv watch: the {device.name} didn't say whether it's on: {e!r}{cause(e)})")
         was, self._on, self._at = self._on, on, self._clock()
         if on != was:
             print(f"(tv watch: {'a TV is on' if on else 'the TVs are off'})")

@@ -165,7 +165,7 @@ class AndroidTV:
         try:
             adb.connect(rsa_keys=[signer], auth_timeout_s=self._auth_timeout_s)
         except Exception as e:
-            raise HomeError(f"the TV box didn't answer at {self._host} ({type(e).__name__}: {e})") from e
+            raise HomeError("the TV isn't answering") from e  # may be said aloud: the details are for the log (cause)
         self._adb = adb
         self._remember()
         return adb
@@ -209,9 +209,9 @@ class AndroidTV:
                 except Exception as e:
                     self.close()
                     if attempt == 2:
-                        raise HomeError(f"the TV box stopped answering ({type(e).__name__})") from e
+                        raise HomeError("the TV stopped answering") from e
                     if not (repeatable or isinstance(e, ConnectionError)):
-                        why = f"the TV box didn't answer in time ({type(e).__name__}); it may have done it all the same"
+                        why = "the TV didn't answer in time; it may have done it all the same"
                         raise HomeError(why) from e
         raise AssertionError("unreachable")
 

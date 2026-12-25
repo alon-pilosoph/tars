@@ -779,7 +779,13 @@ def make_home(
     if not (cfg.home.devices or cfg.home.url or presence or speaker or mic):
         return None
     from .androidtv import make_tv_agent
-    from .home import Context, build
+    from .home import Context, build, plain
+
+    if announce is not None:
+        say = announce
+
+        def announce(line: str) -> None:
+            say(plain(line))
 
     env = root / ".env"
     context = Context(root, lambda name: dotenv_values(env).get(name) or None, announce=announce)
