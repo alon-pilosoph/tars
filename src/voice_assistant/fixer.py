@@ -167,7 +167,7 @@ class Fixer:
                 (self._clock(), kind, ref, title, QUEUED, self._clock()),
             )
             evidence = self._folder(fix_id) / "evidence"
-            shutil.rmtree(evidence, ignore_errors=True)
+            _remove(evidence)
             evidence.mkdir(parents=True)
             (evidence / "brief.md").write_text(brief)
             for name, text in files.items():
@@ -231,7 +231,7 @@ class Fixer:
         folder = self._folder(fix["id"])
         ours, work, out, evidence = (folder / name for name in ("ours", "repo", "out", "evidence"))
         for path in (ours, work, out):
-            shutil.rmtree(path, ignore_errors=True)
+            _remove(path)
         out.mkdir(parents=True)
         again = fix["branch"] is not None
         branch = fix["branch"] or self._branch(fix)
@@ -357,7 +357,7 @@ class Fixer:
                 "UPDATE fixes SET state=?, sha=?, moved=? WHERE id=?",
                 (MERGED, pull["merge_commit_sha"], now, fix["id"]),
             )
-            shutil.rmtree(self._folder(fix["id"]), ignore_errors=True)
+            _remove(self._folder(fix["id"]))
             return
         if pull["state"] == "closed":
             self._fail(fix, "it was closed without merging", still_open=False)
@@ -402,7 +402,7 @@ class Fixer:
         self.store.write(
             "UPDATE fixes SET state=?, note=?, moved=? WHERE id=?", (FAILED, why[:NOTE_CHARS], self._clock(), fix["id"])
         )
-        shutil.rmtree(self._folder(fix["id"]), ignore_errors=True)
+        _remove(self._folder(fix["id"]))
         if fix["pr"] and still_open:
             try:  # not why: that's the agent's own words, unchecked, and this is public
                 self._gh().comment(fix["pr"], "TARS's fixer has stopped working on this pull request.")
@@ -491,7 +491,9 @@ class Fixer:
                 "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
             }
         where = ["-C", str(repo)] if repo else []
-        command = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", *where, *args]
+        # No housekeeping left running behind it: it writes to the checkout while that's being deleted.
+        quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+        command = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", *quiet, *where, *args]
         # Bytes: text mode would turn a \r into a line of its own, which check() wouldn't know was added.
         done = self._run(command, capture_output=True, timeout=300, check=False, env=env)
         if done.returncode not in fine:
@@ -521,7 +523,19 @@ class Fixer:
         """The checkout and what it said go after each run; the evidence stays while CI may send it back."""
         folder = self._folder(fix_id)
         for name in ("ours", "repo", "out"):
-            shutil.rmtree(folder / name, ignore_errors=True)
+            _remove(folder / name)
+
+
+def _remove(folder: Path) -> None:
+    """Deletes a folder and all that's in it, if it's there: the household's evidence may be. Something still writing to
+    it as it's deleted would leave part of it behind, so it's looked at again; said when it won't go."""
+    for wait in (0.1, 0.5, 2, None):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        if wait:
+            time.sleep(wait)
+    print(f"(fixer: couldn't delete all of {folder})")
 
 
 def python_mount(base: Path) -> list[str]:
