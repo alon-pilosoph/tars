@@ -1130,7 +1130,10 @@ def device_problems(home: HomeConfig, devices: list[dict]) -> list[str]:
                     problems.append(f"{where} ({DISPLAY}): {key} is the image model's, as a name")
             if "host" in d and not (isinstance(d["host"], str) and d["host"].strip()):
                 problems.append(f"{where} ({DISPLAY}): host is the panel's address, like tars-panel.local")
-            extra = [k for k in d if k not in ("name", "kind", "service", "style", "model", "quality", "host")]
+            fonts = d.get("fonts", "all")
+            if fonts != "all" and not (isinstance(fonts, list) and fonts and all(isinstance(f, str) for f in fonts)):
+                problems.append(f'{where} ({DISPLAY}): fonts is a list of the fonts TARS picks from, or "all"')
+            extra = [k for k in d if k not in ("name", "kind", "service", "style", "model", "quality", "host", "fonts")]
             problems += [f"{where} ({DISPLAY}) has no setting {k}" for k in extra]
         elif kind == SPOTIFY:
             if not (isinstance(d.get("play_on"), str) and d["play_on"].strip()):

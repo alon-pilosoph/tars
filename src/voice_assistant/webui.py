@@ -839,7 +839,7 @@ def create_app(
         if len(data) > MOST_PHOTO_BYTES:
             raise HTTPException(413, "That photo is too big.")
         try:
-            return await run_in_threadpool(display.photo, data)
+            return await run_in_threadpool(display.pictures.photo, data)
         except ValueError as e:
             raise HTTPException(422, f"{str(e)[:1].upper()}{str(e)[1:]}.") from None
 

@@ -42,8 +42,8 @@ PLAY, DO = "play", "do"
 HISTORY = "history"
 SHOW, WATCH = "show", "watch"
 DRAW, SAVE, DELETE = "draw", "save", "delete"  # a display: paint something, keep it, drop one kept (display.py)
-WRITE = "write"  # a display: a few words on its panel (display_text.py)
-FISH_TANK, FEED_FISH = "fish_tank", "feed_fish"  # a display: a live fish tank on its panel, and food (fishtank.py)
+WRITE = "write"  # a display: a few words on its panel (display.py)
+FISH_TANK, FEED_FISH = "fish_tank", "feed_fish"  # a display: a live fish tank on its panel, and food (display.py)
 # The actions every device kind together can take, in the order the tool lists them; a plugin may add its own.
 ACTIONS = (
     *(STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH),
@@ -417,7 +417,7 @@ def home_tool(devices: dict[str, Device]) -> dict:
             "string",
             (
                 "do: what they asked, in their words; draw: what to draw; show, save, delete: which picture; "
-                "write: the words."
+                "write: the words; fish_tank: where."
             ),
         ),
         "font": ("string", "write: a font the display lists, always given; null: not writing."),

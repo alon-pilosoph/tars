@@ -2498,6 +2498,15 @@ wheels = [
 ]
 
 [[package]]
+name = "tars-panel"
+version = "0.1.0"
+source = { git = "https://github.com/alon-pilosoph/tars-panel?tag=v0.1.0#7ba79a0b929eee31e80f238e910e9c217a6c5bd0" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pillow" },
+]
+
+[[package]]
 name = "threadpoolctl"
 version = "3.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2715,6 +2724,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "scipy" },
     { name = "soundfile" },
+    { name = "tars-panel" },
     { name = "uvicorn" },
     { name = "webauthn" },
     { name = "websockets" },
@@ -2817,6 +2827,7 @@ requires-dist = [
     { name = "sherpa-onnx", marker = "extra == 'local'", specifier = ">=2.0" },
     { name = "sounddevice", marker = "extra == 'voice'", specifier = ">=0.4.7" },
     { name = "soundfile", specifier = ">=0.14.0" },
+    { name = "tars-panel", git = "https://github.com/alon-pilosoph/tars-panel?tag=v0.1.0" },
     { name = "tinytuya", marker = "extra == 'my-house'", specifier = ">=1.17" },
     { name = "uvicorn", specifier = ">=0.30" },
     { name = "vosk", marker = "extra == 'voice'", specifier = "==0.3.44" },

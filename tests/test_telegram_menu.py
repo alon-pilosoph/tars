@@ -352,9 +352,14 @@ def test_the_fish_tanks_card_turns_it_on_feeds_the_fish_and_turns_it_off():
 
 
 def test_feeding_a_real_display_with_no_tank_on_says_to_turn_it_on(tmp_path):
-    from voice_assistant.display import Display, Panel
+    import io
 
-    menu = Menu(house(Display("display", None, tmp_path, Panel("127.0.0.1", "k", 1))))
+    from tars_panel import Panel
+    from tars_panel.outputs import Terminal
+
+    from voice_assistant.display import Display
+
+    menu = Menu(house(Display("display", None, tmp_path, Panel(Terminal(io.StringIO())))))
     assert menu.run("Alon", "/fish", "feed")[0].text == NO_FISH
 
 
