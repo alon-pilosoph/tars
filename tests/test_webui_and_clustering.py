@@ -454,10 +454,50 @@ def test_the_panel_page_shows_a_photo_and_darkens_the_panel(log):
     assert client.post("/api/panel/show", content=b"").status_code == 422
 
 
+def test_the_panel_page_puts_the_fish_tank_in_a_place(log):
+    import base64 as b64
+
+    import numpy as np
+
+    from voice_assistant.home import HomeError
+
+    class Tank:
+        place = None
+
+        def tank_on(self, place):
+            self.place = place or "reef"
+            return {"tank": self.place, "cast": ["clownfish", "6 chromis"]}
+
+        def feed(self):
+            if not self.place:
+                raise HomeError("the fish tank isn't on, so there are no fish to feed")
+
+        def now_shown(self):
+            return np.full((64, 64, 3), 7, np.uint8)
+
+    tank = Tank()
+    client = TestClient(create_app(log, panel=lambda: tank))
+    fed = client.post("/api/panel/feed")
+    assert fed.status_code == 409 and fed.json()["detail"] == "The fish tank isn't on."
+    places = client.get("/api/panel/places").json()
+    assert len(places) == 24 and {"name": "koi pond", "title": "Koi pond"} in places
+    assert client.post("/api/panel/tank", json={"place": "koi pond"}).json()["tank"] == "koi pond"
+    assert client.post("/api/panel/tank", json={}).json()["tank"] == "reef"  # a surprise
+    assert client.post("/api/panel/tank", json={"place": "the moon"}).status_code == 422
+    assert client.post("/api/panel/feed").status_code == 200
+    assert b64.b64decode(client.get("/api/panel/frame").json()["frame"]) == bytes([7]) * 64 * 64 * 3
+    picture = client.get("/api/panel/places/koi pond/picture")
+    assert picture.headers["content-type"] == "image/gif" and "max-age" in picture.headers["cache-control"]
+    still = client.get("/api/panel/places/koi pond/picture?moving=false")
+    assert still.headers["content-type"] == "image/png"
+    assert client.get("/api/panel/places/nowhere/picture").status_code == 404
+
+
 def test_without_a_panel_there_is_no_panel_page(log):
     client = TestClient(create_app(log))
     assert client.get("/api/status").json()["panel"] is False
     assert client.post("/api/panel/off").status_code == 501
+    assert client.get("/api/panel/places").status_code == 501
 
 
 def test_the_panel_page_says_how_the_panel_is(log):

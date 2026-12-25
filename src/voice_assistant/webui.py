@@ -146,6 +146,10 @@ class UseVersion(BaseModel):
     version: str
 
 
+class TankBody(BaseModel):
+    place: str | None = None  # None: a surprise
+
+
 class ReminderBody(BaseModel):
     kind: Literal[TIMER, REMINDER, MESSAGE]
     text: str | None = None
@@ -884,9 +888,64 @@ def create_app(
 
     @app.get("/api/panel")
     def panel_now():
-        """The panel now, for the Panel page: its brightness (0-255; 0, turned off with its buttons; None, not known)
-        and whether it answered."""
+        """The panel now, for the Panel page: its brightness (0-255; 0, turned off with its buttons; None, not known),
+        whether it answered, and its fish tank: the place (None, off) and who's in it."""
         return the_panel().state()
+
+    @app.get("/api/panel/frame")
+    def panel_frame():
+        """What the panel shows now (64x64 RGB, base64)."""
+        from .home import HomeError
+
+        try:
+            return {"frame": base64.b64encode(the_panel().now_shown().tobytes()).decode()}
+        except HomeError as e:
+            raise HTTPException(502, f"The panel didn't answer: {e}.") from None
+
+    @app.get("/api/panel/places")
+    def panel_places():
+        """Where the fish tank can be, in the order they're shown: each place's name and its title."""
+        from . import display
+
+        the_panel()
+        return [{"name": name, "title": title} for name, title in display.PLACES.items()]
+
+    @app.get("/api/panel/places/{name}/picture")
+    def panel_place_picture(name: str, moving: bool = True):
+        """What one looks like, 64x64: a GIF, or a PNG for someone who'd rather nothing moved."""
+        from . import display
+
+        the_panel()
+        if name not in display.PLACES:
+            raise HTTPException(404, "There's no such place.")
+        kept = {"Cache-Control": "private, max-age=604800"}
+        return Response(
+            display.place_picture(name, moving), media_type=f"image/{'gif' if moving else 'png'}", headers=kept
+        )
+
+    @app.post("/api/panel/tank")
+    def panel_tank(body: TankBody):
+        """The fish tank on the panel, in a place or as a surprise: where it is, and who's in it."""
+        from . import display
+        from .home import HomeError
+
+        device = the_panel()
+        if body.place is not None and body.place not in display.PLACES:
+            raise HTTPException(422, "There's no such place.")
+        try:
+            return device.tank_on(body.place)
+        except HomeError as e:
+            raise HTTPException(502, f"The panel didn't show it: {e}.") from None
+
+    @app.post("/api/panel/feed")
+    def panel_feed():
+        from .home import HomeError
+
+        try:
+            the_panel().feed()
+        except HomeError as e:
+            raise HTTPException(409, "The fish tank isn't on." if "isn't on" in str(e) else f"{e}.") from None
+        return {"ok": True}
 
     @app.post("/api/panel/off")
     def panel_off():

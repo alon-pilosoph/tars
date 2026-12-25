@@ -595,9 +595,12 @@ def test_the_page_finds_the_display_with_a_panel(tmp_path):
 def test_how_bright_the_panel_is(tmp_path):
     panel = SeenPanel()
     d = Display("display", OpenAIImages(Images()), tmp_path, panel)
-    assert d.state() == {"brightness": 40, "reachable": True}
+    assert d.state() == {"brightness": 40, "reachable": True, "tank": None, "cast": []}
+    d.call("fish_tank", {"goal": "koi pond"}, Request())
+    now = d.state()
+    assert now["tank"] == "koi pond" and "koi" in now["cast"]
     panel.matrix.broken = REFUSED
-    assert d.state() == {"brightness": None, "reachable": False}
+    assert d.state() == {"brightness": None, "reachable": False, "tank": None, "cast": []}
 
 
 def test_a_picture_stays_fifteen_minutes_unless_asked_for_longer(tmp_path):
@@ -733,6 +736,8 @@ def test_the_fish_tank_goes_on_is_fed_and_goes_off(tmp_path):
     [
         *((place, place) for place in HABITATS),
         ("the deep sea", "deep"),
+        ("home aquarium", "tank"),
+        ("Coral reef", "reef"),
         ("a coral reef", "reef"),
         ("Koi pond", "koi pond"),
         ("the pond with the koi", "koi pond"),
@@ -785,6 +790,24 @@ def test_a_panel_that_doesnt_answer_has_no_fish(tmp_path):
     with pytest.raises(HomeError, match="didn't answer"):
         d.call("fish_tank", {}, Request())
     assert d.panel.status().tank is None
+
+
+def test_the_page_picks_a_place_feeds_and_sees_the_panel(tmp_path):
+    d = fish(tmp_path)
+    with pytest.raises(HomeError, match="no fish to feed"):
+        d.feed()
+    assert d.tank_on("lava")["tank"] == "lava"
+    assert d.tank_on(None)["tank"] in HABITATS
+    d.feed()
+    assert d.now_shown().shape == (64, 64, 3) and d.now_shown().any()
+    assert set(display.PLACES) == set(HABITATS) and display.PLACES["sunken temple"] == "Sunken temple"
+
+
+def test_a_places_picture_moves_or_doesnt():
+    moving = Image.open(io.BytesIO(display.place_picture("koi pond", True)))
+    assert moving.format == "GIF" and moving.size == (64, 64) and moving.n_frames == 18
+    still = Image.open(io.BytesIO(display.place_picture("koi pond", False)))
+    assert still.format == "PNG" and still.size == (64, 64)
 
 
 # Its fonts

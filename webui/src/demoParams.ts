@@ -14,7 +14,8 @@
    ?chatonly=1: a chat-only home ([audio] enabled = false): no pages about hearing
    ?talk=listening|speaking|long|insecure|refused|gone: the Talk page in that state (none: ready)
    ?photo=framing|chosen|shown: the Panel page with a made-up photo being framed, chosen, or shown
-   ?draw=blank|drawn: the Panel page's Draw, empty or with a made-up doodle */
+   ?draw=blank|drawn: the Panel page's Draw, empty or with a made-up doodle
+   ?fish=off|on: the Panel page's Fish, with the tank off or on */
 import { PARAMS, idParam, oneOf } from "./params";
 import type { LoadPart } from "./store/core";
 
@@ -32,6 +33,7 @@ export const DEMO_LINK = {
   chatOnly: PARAMS.get("chatonly") === "1",
   photo: oneOf(PARAMS.get("photo"), ["framing", "chosen", "shown"] as const),
   draw: oneOf(PARAMS.get("draw"), ["blank", "drawn"] as const),
+  fish: oneOf(PARAMS.get("fish"), ["off", "on"] as const),
   talk: oneOf(PARAMS.get("talk"), ["listening", "speaking", "long", "insecure", "refused", "gone"] as const),
   state: oneOf(PARAMS.get("state"), ["loading", "error"] as const),
   seenAll: PARAMS.get("seen") === "all",

@@ -1,16 +1,17 @@
 """The Telegram bot's menu: the commands done by code at once, with no model in between, and their cards.
 
 A card is a message with buttons: /ac is the AC with Cool, Heat and Off, /on and /off a button a device, /reminders
-what's coming up, each with its Cancel, /fish the LED panel's fish tank with On, Feed and Off, /mic the microphone
-with Mute and Unmute. A tap does what its button says, and a plain message says what happened: the card stays, and its
-buttons still work. Every change goes through the home tool (home.HomeTools.call), as from the chat's person, with the
-same checks as one asked for in words. Nothing here unlocks anything, and a lock has no button.
+what's coming up, each with its Cancel, /fish the LED panel's fish tank with On, Feed, Off and its places, /mic the
+microphone with Mute and Unmute. A tap does what its button says, and a plain message says what happened: the card
+stays, and its buttons still work. Every change goes through the home tool (home.HomeTools.call), as from the chat's
+person, with the same checks as one asked for in words. Nothing here unlocks anything, and a lock has no button.
 
 A button names its device by a hash of its name, so one on an old card never works another device after the house's
 list changes. telegram.py posts the cards and hands over the taps. /draw is the one that costs money: an image model
 paints it. See docs/telegram.md#the-menu.
 """
 
+import re
 import time
 import zlib
 from collections.abc import Callable, Collection
@@ -54,6 +55,8 @@ NO_PANEL = "There's no panel here to write on."
 PANEL_HOW = "Send /panel and a few words, like: /panel dinner's ready\n/panel off darkens it."
 FISH_OFF = "fish_off"  # the fish tank card's Off
 FISH = {"on": FISH_TANK, "feed": FEED_FISH, "off": FISH_OFF}  # its buttons, or a word after /fish
+PLACES_CARD, PLACE = "places", "place="  # its button for the list of places, and what each of those sends
+WHERE_TO = "Where should the fish tank be?"
 TENDED = {FISH_TANK: "The fish tank's on.", FEED_FISH: "The fish are fed.", FISH_OFF: "The panel's dark."}
 THE_TANK = "The fish tank"
 NO_TANK = "There's no panel here for a fish tank."
@@ -159,16 +162,22 @@ class Menu:
             return [self._mic()]
         return [Card(self._how_it_runs() if self._looks_after(person) else NOT_YOURS)]
 
-    def tap(self, person: str, data: str) -> str:
-        """Does what the button that sent `data` back says: what happened, for the chat."""
+    def tap(self, person: str, data: str) -> str | Card:
+        """Does what the button that sent `data` back says: what happened, for the chat, or another card."""
         what, _, about = data.removeprefix(TAP).partition(":")
         if what in ("reminder", "once"):
             return self._cancel(person, what, about)
         device = next((d for d in self._devices() if _key(d) == about), None)
         if device is None:
             return GONE
-        if what in FISH.values():
-            return self._tend(person, device, what) if FISH_TANK in device.actions else GONE
+        if what in FISH.values() or what == PLACES_CARD or what.startswith(PLACE):
+            if FISH_TANK not in device.actions:
+                return GONE
+            if what == PLACES_CARD:
+                return self._places(device)
+            if what.startswith(PLACE):
+                return self._visit(person, device, what.removeprefix(PLACE))
+            return self._tend(person, device, what)
         if device.name == MIC:
             if what not in (ON, OFF):
                 return GONE
@@ -314,10 +323,32 @@ class Menu:
         """The same buttons whether it's on or not: the card stays in the chat, and the tank comes and goes."""
         if (tank := self._tank()) is None:
             return Card(NO_TANK)
-        if what := FISH.get(rest.casefold().strip(" .!")):
+        said = rest.casefold().strip(" .!")
+        if what := FISH.get(said):
             return Card(self._tend(person, tank, what))
+        if said == PLACES_CARD:
+            return self._places(tank)
+        if said:
+            return Card(self._visit(person, tank, said))
         key = _key(tank)
-        return Card(THE_TANK, [[(label.title(), f"{TAP}{what}:{key}") for label, what in FISH.items()]])
+        tend = [(label.title(), f"{TAP}{what}:{key}") for label, what in FISH.items()]
+        return Card(THE_TANK, [tend, [("Places", f"{TAP}{PLACES_CARD}:{key}")]])
+
+    def _places(self, tank: Device) -> Card:
+        from .display import PLACES
+
+        key = _key(tank)
+        return Card(WHERE_TO, _rows([(title, f"{TAP}{PLACE}{name}:{key}") for name, title in PLACES.items()], 2))
+
+    def _visit(self, person: str, tank: Device, place: str) -> str:
+        """The fish tank in one of its places, as a button has it or in someone's own words."""
+        from .display import PLACES
+
+        said = self._call(person, tank, FISH_TANK, goal=place)
+        if not said.startswith("done"):
+            return outcome(said)
+        found = re.search(r"\((.+?), with ", said)  # where it understood, when it was in their words
+        return f"{PLACES.get(found[1] if found else place, 'The fish tank')}: it's on the panel."
 
     def _tend(self, person: str, tank: Device, what: str) -> str:
         said = self._call(person, tank, OFF if what == FISH_OFF else what)

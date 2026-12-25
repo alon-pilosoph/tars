@@ -81,7 +81,7 @@ happened; the card stays as it was, and its buttons keep working.
 | /on, /off | a button for each device that turns on and off. `/off boiler` does it at once. Something with only a power button (an IR soundbar) has it pressed, and the answer says it switches either way |
 | /reminders | what's coming up, soonest first: timers, reminders, messages, and what TARS will do once ("AC on at 5:30"), each with **Cancel** |
 | /panel | `/panel dinner's ready` writes it on the LED panel for a minute, `/panel off` darkens it |
-| /fish | the [LED panel's fish tank](home.md#a-display), with **On**, **Feed** and **Off** (the panel dark); `/fish feed` does it at once |
+| /fish | the [LED panel's fish tank](home.md#a-display), with **On** (a surprise), **Feed** and **Off** (the panel dark), and **Places**, a card with all 24 to pick from; `/fish feed` or `/fish koi pond` does it at once |
 | /draw | `/draw a fox in the snow` has the display's image model paint it ([a display](home.md#a-display)): the picture comes here and goes on the panel, in about 10 seconds. "Save it" keeps it |
 | /mic | whether TARS is listening at home, with **Mute** and **Unmute** |
 | /status | for the maintainers (`[household] maintainers`) only: what isn't right, or that everything's running, and the month's spend against the cap |

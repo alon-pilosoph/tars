@@ -398,7 +398,7 @@ for a few seconds, in a legible font and a bright colour, then puts it out, in t
 
 **fish_tank** ("turn on the fish tank") makes the panel a live fish tank, until it's turned off, or for as long as they say
 ("for an hour"). It's a surprise each time: one of 24 places, from a coral reef to a koi pond or the deep sea, with whoever
-lives there; or the place they ask for ("show me the koi pond"). Plain rules and chance, no model, free. **feed_fish**
+lives there; or the place they ask for ("show me the koi pond"), or pick, on the TARS page's Panel page or with `/fish` in Telegram. Plain rules and chance, no model, free. **feed_fish**
 ("feed the fish") drops a pinch of food in, and they race for it; they're fed only when someone asks. Words, pictures, and
 photos and drawings from the Panel page go up over the tank for their time, then the fish are back; "thanks" leaves them
 on. **off** ends it. With the panel turned off by its buttons, the fish wait until it's turned up.

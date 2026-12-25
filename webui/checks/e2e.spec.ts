@@ -511,6 +511,29 @@ test("the Panel page frames a photo, previews it as the panel's LEDs, shows it a
   await expect(page.getByRole("button", { name: "The panel is off" })).toBeDisabled();
 });
 
+test("the Panel page's fish tank goes on in a place, is fed, surprises, and goes off", async () => {
+  await nav("Panel").click();
+  await page.getByRole("button", { name: "Fish", exact: true }).click();
+  await expect(page.getByText("The fish tank is off")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Feed the fish" })).toBeDisabled();
+  const pond = page.getByRole("button", { name: "Koi pond" });
+  await expect(page.locator(".pf-place")).toHaveCount(24);
+  await pond.scrollIntoViewIfNeeded();
+  await expect.poll(() => pond.locator("img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(64);
+  const live = page.waitForResponse(r => r.url().endsWith("/api/panel/frame") && r.ok());
+  await pond.click();
+  await expect(pond).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".pf-copy")).toContainText(/^Koi pondWith .*koi/);
+  await live;
+  await page.getByRole("button", { name: "Feed the fish" }).click();
+  await expect(page.getByRole("button", { name: "Fed" })).toBeVisible();
+  await page.getByRole("button", { name: "Surprise me" }).click();
+  await expect(page.locator(".pf-place[aria-pressed=true]")).toHaveCount(1);
+  await page.getByRole("button", { name: "Turn the panel off" }).click();
+  await expect(page.getByText("The fish tank is off")).toBeVisible();
+  await page.getByRole("button", { name: "Photo", exact: true }).click();
+});
+
 test("the Panel page says plainly, under Show, when TARS can't be reached", async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?tab=panel");

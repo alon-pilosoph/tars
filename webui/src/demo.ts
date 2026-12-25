@@ -1,5 +1,6 @@
 /* Demo data for ?demo: a sample household, so every state can be opened from a link. */
 import type { Opts } from "./api";
+import placesSheet from "./demo-places.png";
 import { type Frame, type Rgb, blank, dab, line } from "./drawing";
 import { DEMO_LINK } from "./demoParams";
 import { personName } from "./format";
@@ -1237,9 +1238,19 @@ export async function demoApi(path: string, opts: Opts = {}): Promise<unknown> {
   }
   if (p === "/api/panel/look" || p === "/api/panel/show")
     return { frame: await demoFrame(opts.body instanceof Blob ? opts.body : null) };
-  if (p === "/api/panel/off") return ok;
+  if (p === "/api/panel/off") {
+    demoTank = { tank: null, cast: [] };
+    return ok;
+  }
   if (p === "/api/panel/draw") return ok;
-  if (p === "/api/panel" && method === "GET") return { brightness: 40, reachable: true };
+  if (p === "/api/panel" && method === "GET") return { brightness: 40, reachable: true, ...demoTank };
+  if (p === "/api/panel/places") return DEMO_PLACES.map(([name, title]) => ({ name, title }));
+  if (p === "/api/panel/tank") {
+    const place = body.place ?? DEMO_PLACES[Math.floor(Math.random() * DEMO_PLACES.length)][0];
+    return (demoTank = { tank: place, cast: DEMO_PLACES.find(([name]) => name === place)![2] });
+  }
+  if (p === "/api/panel/feed") return ok;
+  if (p === "/api/panel/frame") return { frame: await demoTankFrame() };
   if (p === "/api/models") return d.models;
   if (p === "/api/status")
     return { aloud: !DEMO_LINK.chatOnly, clustering: true, enroll_at: 5, health: true, talk: true, panel: true };
@@ -1603,6 +1614,69 @@ function demoMachine(trouble: boolean): MachineHealth {
     disk_low: trouble,
     uptime_s: 3 * 86400 + 4 * 3600,
   };
+}
+
+/* The fish tank's demo: every place in one picture (tools/demo_places.py), and who's in it there. */
+
+const DEMO_PLACES: [name: string, title: string, cast: string[]][] = [
+  ["tank", "Home aquarium", ["seahorse", "turtle", "clownfish", "4 minnow"]],
+  ["reef", "Coral reef", ["puffer", "turtle", "clownfish", "6 chromis"]],
+  ["lagoon", "Lagoon", ["butterflyfish", "puffer", "dolphin", "6 minnow"]],
+  ["deep", "Deep sea", ["hatchet", "viper", "anglerfish", "7 lantern"]],
+  ["shipwreck", "Shipwreck", ["tang", "angelfish", "grouper", "8 sardine"]],
+  ["kelp forest", "Kelp forest", ["butterflyfish", "turtle", "seahorse", "6 chromis"]],
+  ["arctic", "Arctic", ["narwhal", "squid", "seal", "8 sardine"]],
+  ["sunken temple", "Sunken temple", ["butterflyfish", "lionfish", "angelfish", "7 tetra"]],
+  ["mangrove", "Mangrove", ["seahorse", "angelfish", "catfish", "8 minnow"]],
+  ["jungle river", "Jungle river", ["piranha", "piranha", "piranha", "catfish", "8 cardinal"]],
+  ["koi pond", "Koi pond", ["koi", "koi", "koi", "koi", "5 minnow"]],
+  ["moonlight", "Moonlight", ["turtle", "seahorse", "jellyfish", "5 sardine"]],
+  ["blue cave", "Blue cave", ["angelfish", "whale-shark", "tang", "7 sardine"]],
+  ["lava", "Lava", ["octopus", "puffer", "nautilus", "6 cardinal"]],
+  ["seagrass", "Seagrass", ["seahorse", "ray", "puffer", "7 minnow"]],
+  ["treasure", "Treasure", ["clownfish", "parrotfish", "octopus", "4 tetra"]],
+  ["open ocean", "Open ocean", ["tuna", "tuna", "whale-shark", "12 sardine"]],
+  ["jelly garden", "Jelly garden", ["jellyfish", "jellyfish", "jellyfish", "jellyfish", "jellyfish", "5 lantern"]],
+  ["harbour", "Harbour", ["seahorse", "trout", "tuna", "8 sardine"]],
+  ["goldfish bowl", "Goldfish bowl", ["goldfish", "goldfish", "goldfish"]],
+  ["autumn lake", "Autumn lake", ["trout", "trout", "catfish", "6 minnow"]],
+  ["tide pool", "Tide pool", ["butterflyfish", "puffer", "clownfish", "3 chromis"]],
+  ["whale bones", "Whale bones", ["nautilus", "octopus", "hatchet", "6 lantern"]],
+  ["sunlit well", "Sunlit well", ["discus", "axolotl", "catfish", "7 cardinal"]],
+];
+let demoTank: { tank: string | null; cast: string[] } =
+  DEMO_LINK.fish === "on"
+    ? { tank: "koi pond", cast: DEMO_PLACES.find(([n]) => n === "koi pond")![2] }
+    : { tank: null, cast: [] };
+
+const demoSheet = async () => {
+  const img = new Image();
+  img.src = placesSheet;
+  await img.decode();
+  return img;
+};
+
+const demoTile = (sheet: HTMLImageElement, place: string) => {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const i = DEMO_PLACES.findIndex(([name]) => name === place);
+  c.getContext("2d")!.drawImage(sheet, (i % 6) * 64, Math.floor(i / 6) * 64, 64, 64, 0, 0, 64, 64);
+  return c;
+};
+
+export async function demoPlaces(): Promise<Record<string, string>> {
+  const sheet = await demoSheet();
+  return Object.fromEntries(DEMO_PLACES.map(([name]) => [name, demoTile(sheet, name).toDataURL()]));
+}
+
+async function demoTankFrame(): Promise<string> {
+  if (!demoTank.tank) return btoa("\0".repeat(64 * 64 * 3));
+  const { data } = demoTile(await demoSheet(), demoTank.tank)
+    .getContext("2d")!
+    .getImageData(0, 0, 64, 64);
+  let bytes = "";
+  for (let i = 0; i < data.length; i += 4) bytes += String.fromCharCode(data[i], data[i + 1], data[i + 2]);
+  return btoa(bytes);
 }
 
 /* The Panel page's demo: a made-up photo (a sunset over hills, a house), and the panel's frame of what's sent. */
