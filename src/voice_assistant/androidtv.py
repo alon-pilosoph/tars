@@ -108,6 +108,23 @@ SLOW_READ_S = 20.0
 IDLE_S = 30.0
 
 
+PAIR_AGAIN = (
+    "The TV no longer accepts my key, so I can't work it: it may have been reset, or restarted and forgotten me. To "
+    "let me in again, run `uv run python -m voice_assistant.androidtv pair` in TARS's folder on its machine, with the "
+    'TV on, and tick "Always allow" when the TV asks.'
+)
+
+
+class NotPaired(HomeError):
+    """The box answers, but doesn't accept TARS's key."""
+
+
+def _dont_ask(_adb) -> None:
+    """Called by the ADB library just before it has the box ask "Allow USB debugging?". Only pairing asks: the box
+    keeps every question it's sent and shows them one after another, so asking at each look would bury the TV."""
+    raise NotPaired("the TV no longer accepts TARS's key: it has to be paired again")
+
+
 class AndroidTV:
     """One ADB connection, made when first needed and again after it drops. Every call is short, and a box that
     doesn't answer is a HomeError."""
@@ -119,14 +136,18 @@ class AndroidTV:
         auth_timeout_s: float = 3.0,
         seen: Seen | None = None,
         clock: Callable[[], float] = time.monotonic,
+        pairing: bool = False,
+        tell: Callable[[str], None] | None = None,
     ):
         """`seen`: where the box was last found, and its hardware address, so that a box the router gave another
-        address is found again (found.py); None: only ever at `address`."""
+        address is found again (found.py); None: only ever at `address`. `pairing`: whether the box may ask the person
+        in front of it to accept TARS's key. `tell`: tells the maintainers, once, that it has to be paired again."""
         host, _, port = address.partition(":")
         self._key = f"androidtv:{address}"  # the address in config.toml names the box, wherever it is now
         self._seen = seen
         self._host, self._port = (seen.get(self._key).get("address") if seen else None) or host, int(port or 5555)
         self._key_path, self._auth_timeout_s = key_path, auth_timeout_s
+        self._pairing, self._tell, self._told = pairing, tell, False
         self._adb = None
         self._lock = threading.RLock()
         self._clock, self._used = clock, 0.0
@@ -147,6 +168,22 @@ class AndroidTV:
             mac = mac_of(self._host) or known.get("mac")
             if known != {**known, "address": self._host, "mac": mac}:
                 self._seen.put(self._key, address=self._host, mac=mac or "")
+            if known.get("refused") == "told":
+                self._seen.put(self._key, refused="no")
+        self._told = False
+
+    def _refused(self) -> None:
+        """Tells the maintainers it has to be paired again: once, over restarts too, until it accepts TARS again."""
+        if self._tell is None or self._told or (self._seen and self._seen.get(self._key).get("refused") == "told"):
+            return
+        self._told = True
+        try:
+            self._tell(PAIR_AGAIN)
+        except Exception as e:  # noqa: BLE001 - whatever was asked of the TV still gets its answer
+            print(f"(tv: couldn't tell the maintainers to pair it again: {e!r})")
+            return
+        if self._seen is not None:
+            self._seen.put(self._key, refused="told")
 
     def _device(self):
         if self._adb is not None:
@@ -163,7 +200,12 @@ class AndroidTV:
         # Short: a box that's unplugged or off the Wi-Fi is said to be, rather than leaving a voice turn waiting.
         adb = AdbDeviceTcp(self._host, self._port, default_transport_timeout_s=CONNECT_TIMEOUT_S)
         try:
-            adb.connect(rsa_keys=[signer], auth_timeout_s=self._auth_timeout_s)
+            asking = None if self._pairing else _dont_ask
+            adb.connect(rsa_keys=[signer], auth_timeout_s=self._auth_timeout_s, auth_callback=asking)
+        except NotPaired:
+            adb.close()
+            self._refused()
+            raise
         except Exception as e:
             raise HomeError("the TV isn't answering") from e  # may be said aloud: the details are for the log (cause)
         self._adb = adb
@@ -190,6 +232,8 @@ class AndroidTV:
             for attempt in (1, 2):
                 try:
                     device = self._device()
+                except NotPaired:
+                    raise  # a second try would be turned down too
                 except HomeError:
                     if attempt == 2:
                         raise
@@ -859,7 +903,8 @@ def make(name: str, spec: dict, context: Context) -> TvDevice:
         import adb_shell  # noqa: F401 - only whether it's there
     except ImportError:
         raise ValueError('it needs the optional extra "tv": uv sync --all-extras') from None
-    box = AndroidTV(spec["address"], context.root / KEY_FILE, seen=Seen(context.root / FOUND_FILE))
+    tell = context.tell if context.background else None  # one process tells, or it would be told twice
+    box = AndroidTV(spec["address"], context.root / KEY_FILE, seen=Seen(context.root / FOUND_FILE), tell=tell)
     agent = context.tv_agent(box) if context.tv_agent else None
     return TvDevice(name, box, agent)
 
@@ -885,7 +930,8 @@ def main() -> None:
         found = ", ".join(d["name"] for d in boxes) or "none"
         raise SystemExit(f"TARS needs one TV box with an address (found: {found}); pick one with --device")
     print('Connecting; if the TV asks "Allow USB debugging?", tick Always allow and choose OK.', flush=True)
-    box = AndroidTV(boxes[0]["address"], root / KEY_FILE, auth_timeout_s=60.0, seen=Seen(root / FOUND_FILE))
+    seen = Seen(root / FOUND_FILE)
+    box = AndroidTV(boxes[0]["address"], root / KEY_FILE, auth_timeout_s=60.0, seen=seen, pairing=True)
     try:
         if args.command == "pair":
             print(f"Connected: the box is {'awake' if box.awake() else 'asleep'}; in front: {box.app() or '-'}")

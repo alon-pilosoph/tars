@@ -679,3 +679,80 @@ def test_a_box_that_doesnt_answer_is_said_without_its_address(monkeypatch, tmp_p
         AndroidTV("10.0.0.8", tmp_path / "key").awake()
     assert str(failed.value) == "the TV isn't answering"
     assert "10.0.0.8" in repr(failed.value.__cause__)  # still there for the log
+
+
+class Keyed:
+    """An ADB connection to a box that accepts TARS's key only while `trusts`: it asks on its screen (`asked`) unless
+    the callback stops it, as adb_shell's connect does."""
+
+    trusts, asked, tried = False, 0, 0
+
+    def __init__(self, host, port, default_transport_timeout_s):
+        pass
+
+    def connect(self, rsa_keys, auth_timeout_s, auth_callback=None):
+        Keyed.tried += 1
+        if not Keyed.trusts:
+            if auth_callback is not None:
+                auth_callback(self)
+            Keyed.asked += 1
+            raise TimeoutError("nobody accepted it")
+
+    def shell(self, command, **kwargs):
+        return "mWakefulness=Awake"
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def keyed(monkeypatch):
+    import adb_shell.adb_device
+
+    from voice_assistant import androidtv
+
+    monkeypatch.setattr(adb_shell.adb_device, "AdbDeviceTcp", Keyed)
+    monkeypatch.setattr(androidtv, "mac_of", lambda ip: None)
+    monkeypatch.setattr(Keyed, "trusts", False)
+    monkeypatch.setattr(Keyed, "asked", 0)
+    monkeypatch.setattr(Keyed, "tried", 0)
+    return Keyed
+
+
+def test_a_box_that_turns_the_key_down_is_never_made_to_ask_and_the_maintainers_are_told_once(keyed, tmp_path):
+    from voice_assistant.found import Seen
+
+    told = []
+
+    def box():
+        return AndroidTV("10.0.0.8", tmp_path / "key", seen=Seen(tmp_path / "found.json"), tell=told.append)
+
+    first = box()
+    for _ in range(3):
+        with pytest.raises(HomeError, match="has to be paired again"):
+            first.awake()
+    assert keyed.asked == 0 and keyed.tried == 3  # not tried twice each time
+    with pytest.raises(HomeError):
+        box().awake()  # after a restart
+    assert len(told) == 1 and "androidtv pair" in told[0]
+    keyed.trusts = True
+    assert first.awake()
+    first.close()
+    keyed.trusts = False
+    with pytest.raises(HomeError):
+        first.awake()
+    assert len(told) == 2  # it was accepted in between: news again
+
+
+def test_only_pairing_makes_the_box_ask(keyed, tmp_path):
+    with pytest.raises(HomeError, match="isn't answering"):
+        AndroidTV("10.0.0.8", tmp_path / "key", pairing=True).awake()
+    assert keyed.asked > 0
+
+
+def test_not_being_able_to_tell_still_answers_what_was_asked(keyed, tmp_path):
+    def broken(text):
+        raise OSError("no chat")
+
+    with pytest.raises(HomeError, match="has to be paired again"):
+        AndroidTV("10.0.0.8", tmp_path / "key", tell=broken).awake()

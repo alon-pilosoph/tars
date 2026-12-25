@@ -964,9 +964,12 @@ and only a request that isn't one is sent, whole, once it's over
   set an AC Home Assistant has as off, it turns it on first, since an IR one may send nothing while it's "off". And
   someone can say "the AC is actually off" when it didn't take.
 - **ADB is a key to the TV.** Anyone on the home network whose key the TV accepted can work it; TARS's key is in
-  `voice_data/androidtv/`. The TV's "Allow USB debugging?" is what lets a new one in.
+  `voice_data/androidtv/`. The TV's "Allow USB debugging?" is what lets a new one in, and only
+  `androidtv pair` makes it ask. If the TV stops accepting TARS's key (a reset, sometimes a restart), TARS doesn't ask
+  again by itself: it says so when asked for the TV, and tells the maintainers once, in their chats, to pair it again.
 - **A device that doesn't answer costs a sentence, not the reply.** Home Assistant down, a box off the Wi-Fi: TARS
-  says what didn't work, and everything else goes on.
+  says what didn't work, and everything else goes on. What a device announces on its own is said without network
+  addresses or errors' names; those are in the log.
 - **Who's home** is a device too, `who's home`, with only a status, when [presence](presence.md) is on: "who's home?"
   is answered from whose phone is on the home Wi-Fi. It's the one device a Telegram chat has.
 - **Not yet:** working the house from Telegram (a chat can't unlock, but could check and change the rest), scenes
