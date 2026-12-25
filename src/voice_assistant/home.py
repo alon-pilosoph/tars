@@ -192,6 +192,29 @@ class HomeError(Exception):
     """A device, or Home Assistant, didn't answer or refused: said to the model as an error."""
 
 
+def cause(e: Exception) -> str:
+    """What was behind an error, for the log only: " [TimeoutError('...')]", or nothing."""
+    return f" [{e.__cause__!r}]" if e.__cause__ is not None else ""
+
+
+ADDRESS = r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"
+ERROR_NAME = r"\b[A-Z]\w+(?:Error|Exception)\b"
+BRACKETS = re.compile(r"\s*\((?:[^()]|\([^()]*\))*\)")  # with one pair inside, as an error's own words may have
+
+
+def plain(line: str) -> str:
+    """A line TARS says on its own, without what only a log should have: network addresses and errors' names, and
+    whatever is in brackets with them. No model rewords these lines, so a device's error would be read out as is."""
+    technical = re.compile(f"{ADDRESS}|{ERROR_NAME}")
+    if not technical.search(line):
+        return line
+    said = BRACKETS.sub(lambda m: "" if technical.search(m[0]) else m[0], line)
+    said = re.sub(rf"(?:\s+(?:at|from|to|on))?\s*{ADDRESS}", "", said)
+    said = re.sub(rf"{ERROR_NAME}:?\s*", "", said)
+    print(f"(said without its technical part: {line})")
+    return re.sub(r"\s+([.,:;!?])", r"\1", said).strip()
+
+
 class Check(NamedTuple):
     """One line of `voice-assistant --check` about a device: ok, warn or fail, what was found, and what to do."""
 

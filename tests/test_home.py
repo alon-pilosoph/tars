@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from evals.house import DEVICES, make_house
-from voice_assistant import llm
+from voice_assistant import home, llm
 from voice_assistant.config import ConfigError, HomeConfig, load_config
 from voice_assistant.draft import Draft
 from voice_assistant.home import (
@@ -760,3 +760,37 @@ def test_a_turn_with_a_photo_still_changes_nothing_but_the_panel():
     photo_turn = Request("alon", by_chat=True, read_the_web=True, by_photo=True)
     assert h.tools.call(args("boiler", "on"), photo_turn).startswith("refused")
     assert h.ha.state("switch.boiler") == "off"
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (
+            "I couldn't: the box didn't answer at 10.0.0.8 (TcpTimeoutException: 10.0.0.8:5555 timed out (3.0 s)).",
+            "I couldn't: the box didn't answer.",
+        ),
+        ("The panel at 10.0.0.9 didn't answer (timed out).", "The panel didn't answer (timed out)."),
+        ("It failed: ConnectionResetError: gone.", "It failed: gone."),
+        ("Channel 12 is on.", "Channel 12 is on."),
+        ("Toy Story (1995), or Toy Story 4?", "Toy Story (1995), or Toy Story 4?"),
+        ("It's 21.5 degrees, at 20:15.", "It's 21.5 degrees, at 20:15."),
+    ],
+)
+def test_what_is_said_on_its_own_has_no_addresses_or_error_names(line, said):
+    assert home.plain(line) == said
+
+
+def test_every_device_announces_through_the_guard(monkeypatch, tmp_path):
+    from voice_assistant import wiring
+
+    said, contexts = [], []
+
+    def build_nothing(cfg, context, extra):
+        contexts.append(context)
+        return build(HomeConfig(), context, {})
+
+    monkeypatch.setattr(home, "build", build_nothing)
+    cfg = load_config(Path(__file__).parent.parent / "config.toml", local=False)
+    wiring.make_home(cfg, tmp_path, said.append, speaker=types.SimpleNamespace(name="speaker"))
+    contexts[0].announce("The box didn't answer at 10.0.0.8.")
+    assert said == ["The box didn't answer."]

@@ -138,7 +138,8 @@ def setup(settings: dict, context: Context) -> dict[str, Callable[[dict], Device
             import adb_shell  # noqa: F401 - only whether it's there
         except ImportError:
             raise ValueError('it needs the optional extra "tv": uv sync --all-extras') from None
-        box = AndroidTV(spec["address"], context.root / KEY_FILE, seen=Seen(context.root / FOUND_FILE))
+        tell = context.tell if context.background else None  # one process tells, or it would be told twice
+        box = AndroidTV(spec["address"], context.root / KEY_FILE, seen=Seen(context.root / FOUND_FILE), tell=tell)
         agent = context.tv_agent(box, extra_rules=STREMIO_RULES) if context.tv_agent else None
         screen = None
         if spec.get("tv_address"):
