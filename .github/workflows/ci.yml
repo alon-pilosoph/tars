@@ -1,8 +1,10 @@
 # The screenshot tests stay local: their baselines are macOS's (fonts render differently on Linux).
 name: CI
 
+# A pull request's pushes run once, for the pull request; pushes to main, for main.
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:

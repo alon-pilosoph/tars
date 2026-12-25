@@ -3,6 +3,7 @@ checked for what's fenced off, the household's own words and tokens before TARS 
 CI failing runs it again; merged and installed, the cause is marked fixed. Here git is real (a local repository
 stands in for GitHub) and `docker` is played by a fake that edits and commits as Claude Code would."""
 
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from voice_assistant.fixer import (
     WAITING,
     WISH,
     Fixer,
+    _remove,
     private_words,
     python_mount,
 )
@@ -221,6 +223,27 @@ def test_nothing_is_pushed_with_the_household_s_words_a_token_or_a_fenced_file(w
     assert "I dropped the fix for “Lights said off”: nothing was pushed" in world.told[-1]
     assert "Robin" not in world.told[-1] and "KITCHEN" not in world.told[-1]
     assert not (world.ws / "fix-1").exists()
+
+
+def test_a_folder_still_being_written_to_is_deleted_all_the_same(tmp_path, monkeypatch, capsys):
+    """As git's housekeeping does, left running behind a commit: part of the evidence stayed."""
+    folder, real, left = tmp_path / "fix-1", shutil.rmtree, [2]
+
+    def beaten_to_it(path, ignore_errors):
+        real(path, ignore_errors=ignore_errors)
+        if left[0]:
+            left[0] -= 1
+            (path / "objects").mkdir(parents=True)
+
+    monkeypatch.setattr("voice_assistant.fixer.shutil.rmtree", beaten_to_it)
+    monkeypatch.setattr("voice_assistant.fixer.time.sleep", lambda s: None)
+    folder.mkdir()
+    _remove(folder)
+    assert not folder.exists() and capsys.readouterr().out == ""
+    left[0] = 99
+    folder.mkdir()
+    _remove(folder)
+    assert "couldn't delete all of" in capsys.readouterr().out
 
 
 def test_the_household_s_words_in_the_pull_request_s_text_stop_it_too(world):

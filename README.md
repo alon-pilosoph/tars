@@ -173,6 +173,7 @@ Every option tried, with its numbers and the setup steps: [running everything at
 
 ```bash
 uv run pytest                                # offline tests: no devices or API keys
+tools/ci.sh                                  # everything CI runs, but the end-to-end tests: before a push
 uv run python -m evals --estimate            # what the scenario evals would cost; without it they run (paid APIs)
 ```
 
