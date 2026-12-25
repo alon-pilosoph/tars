@@ -80,8 +80,13 @@ Found with it in a bedroom, where a question after "Yes?" went unheard:
 - **The echo canceller's plain mode** (`sr_low_cost`). M5Stack's `fd_low_cost` adds a suppression stage, for a
   wake word over music, that muffled the microphone by 12 dB or more for about two seconds after anything played,
   measured with a tone: just when someone answers "Yes?".
-- **A moment after each playback is left out** (250 ms): the amplifier switching off clicks loudly (about half of
-  full scale for 200 ms), which the brain would take for someone starting to speak.
+- **Nothing is left out after a playback.** The 250 ms after each one used to be, for a loud burst taken for the
+  amplifier clicking off, and the first word of an answer to "Yes?" went with it ("off the boiler"). The burst is the
+  end of the sound itself getting past the echo canceller: a third as loud for a tone a third as loud, none for
+  silence, the same with the amplifier kept on. Over 14 recordings of "Yes?" on the device, nothing after its end
+  was enough for the brain's speech detector to take as someone starting to talk.
+- **The echo canceller learns with use.** The first "Yes?" after a restart comes back at close to full scale; by the
+  ninth it's about 25 times quieter.
 - **120 ms of silence before each playback**: the amplifier is switched on when sound starts and takes a moment to
   come up, which cut "Yes?" to "es?".
 
