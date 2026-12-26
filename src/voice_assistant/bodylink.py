@@ -462,6 +462,10 @@ class BodyListener:
         self.port = self._servers[0].socket.getsockname()[1]
         self.ssl_port = None
         if ssl is not None:
+            # No session tickets: one arriving right after the TLS handshake now and then makes the websockets library's
+            # threading client (17.4) miss the reply to its own, 1 in 2,000 connects or so. They only save a page that
+            # comes back a few milliseconds.
+            ssl.num_tickets = 0
             self._servers.append(serve(self._handle, host, ssl_port, max_size=MAX_FRAME, compression=None, ssl=ssl))
             self.ssl_port = self._servers[1].socket.getsockname()[1]
         self._threads = [

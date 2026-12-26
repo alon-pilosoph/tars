@@ -622,6 +622,7 @@ def test_a_page_served_over_https_reaches_the_bodies_over_wss(tmp_path):
         ws.send(json.dumps({"type": "hello", "protocol": 1, "ticket": "t1"}))
         assert json.loads(ws.recv(timeout=5))["type"] == "welcome"
         assert listener.pages.get(timeout=5).person == "stacey" and listener.port != listener.ssl_port
+        assert server.num_tickets == 0  # a ticket could make a client miss the welcome
         ws.close()
     finally:
         listener.close()
