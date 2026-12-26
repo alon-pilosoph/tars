@@ -10,6 +10,7 @@ Its audio is tools/demo_audio/ (synthetic voices, committed), so it builds the s
 """
 
 import argparse
+import functools
 import json
 import shutil
 import struct
@@ -485,21 +486,27 @@ def main() -> None:
         health=Health(log, ["assistant", "web"], Services(demo_services, demo_page), lambda unit: None).report,
         accounts=Accounts(log.store) if args.sign_in else None,
         talk=(args.talk, args.talk) if args.talk else None,
-        panel=lambda: DemoPanel(),
+        panel=functools.cache(lambda: demo_panel(args.folder)),
     )
 
 
-class DemoPanel:
-    """The demo's LED panel, for the Panel page: takes every photo and every off, with no panel to show them on."""
+def demo_panel(folder: Path):
+    """The demo's LED panel, for the Panel page: a real one's Display, with nothing lit at the other end."""
+    from tars_panel import Output, Panel
 
-    def show_photo(self, frame) -> None:
-        print(f"(demo panel: a photo, {frame.shape[1]}x{frame.shape[0]})")
+    from voice_assistant.display import Display
 
-    def turn_off(self) -> None:
-        print("(demo panel: dark)")
+    class Unlit(Output):
+        def show(self, frame) -> None:
+            pass
 
-    def state(self) -> dict:
-        return {"brightness": 40, "reachable": True}
+        def clear(self) -> None:
+            pass
+
+        def brightness(self) -> int:
+            return 40
+
+    return Display("panel", None, folder, Panel(Unlit()))
 
 
 def scripted_brain(log: EventLog, port: int) -> None:

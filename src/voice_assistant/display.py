@@ -5,6 +5,7 @@ reading a picture onto 64x64, live drawing, and sharing the one panel between th
 Here is what's TARS's own: what the model is told it can do and when, how long things stay, what's paid for, the
 pictures kept, and the goodbye."""
 
+import io
 import json
 import random
 import re
@@ -13,11 +14,13 @@ from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from tars_panel import HABITATS, PaintError, Panel, PanelError, PictureError, TextError, pictures, text
+from tars_panel import HABITATS, PaintError, Panel, PanelError, PictureError, Tank, TextError, pictures, text
 from tars_panel.painters import OpenAIImages, Painting, RetroDiffusion
+from tars_panel.player import Status
 
 from . import usage
 from .conversations import FILE, SentItem
@@ -87,10 +90,37 @@ def _words(text: str) -> set[str]:
     }  # fmt: skip
 
 
+# The fish tank's places as people see them, where the package's name says too little by itself.
+_TITLES = {"tank": "Home aquarium", "reef": "Coral reef", "deep": "Deep sea"}
+PLACES = {place: _TITLES.get(place) or place.capitalize() for place in HABITATS}
+
+
+@lru_cache(maxsize=2 * len(PLACES))
+def place_picture(place: str, moving: bool) -> bytes:
+    """What `place` looks like, 64x64, for whoever's choosing one: two seconds of it as a GIF, or a PNG."""
+    tank = Tank(place, seed=1, sunset=True)
+    tank.step(6)
+    if not moving:
+        return pictures.png(tank.frame())
+    from PIL import Image
+
+    frames = []
+    for _ in range(18):
+        tank.step(1 / 9)
+        frames.append(Image.fromarray(tank.frame()))
+    palette = frames[0].quantize(256)  # one for all, or the colours flicker
+    first, *rest = (f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames)
+    out = io.BytesIO()
+    first.save(out, "GIF", save_all=True, append_images=rest, duration=110, loop=0)
+    return out.getvalue()
+
+
 def _place(asked: str) -> str | None:
     """The fish tank's place they mean: "the deep sea" is deep, "a coral reef" is reef. None when they said none."""
-    if (exactly := asked.strip().lower()) in HABITATS:
-        return exactly
+    exactly = asked.strip().lower()
+    for place, title in PLACES.items():
+        if exactly in (place, title.lower()):
+            return place
     said = _words(asked) - {"fish", "tank", "aquarium", "panel", "surprise", "any", "me", "sea", "place"}
     if not said:
         return "deep" if "sea" in asked.lower() else None
@@ -467,13 +497,39 @@ class Display(Device):
 
     def state(self) -> dict:
         """The panel as the TARS page shows it: its brightness (0-255, 0 when its buttons turned it off; None from
-        firmware too old to say, or when it doesn't answer) and whether it answered."""
+        firmware too old to say, or when it doesn't answer), whether it answered, and its fish tank."""
+        now = {"brightness": None, "reachable": False, "tank": None, "cast": []}
         if self.panel:
             try:
-                return {"brightness": self.panel.brightness(), "reachable": True}
+                now |= {"brightness": self.panel.brightness(), "reachable": True}
+                now |= self._in_the_tank(self.panel.status())
             except PanelError:
                 pass
-        return {"brightness": None, "reachable": False}
+        return now
+
+    @staticmethod
+    def _in_the_tank(status: Status) -> dict:
+        """The fish tank's place, None when it's off, and who's in it."""
+        return {"tank": status.tank, "cast": list(status.cast)}
+
+    def tank_on(self, place: str | None) -> dict:
+        """The fish tank in `place`, or a surprise: where it is and who's in it. Raises HomeError when the panel
+        doesn't take it, ValueError for a place there isn't."""
+        self._needs_panel()
+        with _said():
+            return self._in_the_tank(self.panel.tank(place))
+
+    def feed(self) -> None:
+        """Food for the fish. Raises HomeError when there are none."""
+        self._needs_panel()
+        with _said():
+            self.panel.feed()
+
+    def now_shown(self) -> np.ndarray:
+        """What the panel shows now, 64x64 RGB. Raises HomeError when it can't be asked."""
+        self._needs_panel()
+        with _said():
+            return self.panel.frame()
 
     def turn_off(self) -> None:
         """The panel dark, the fish tank off too. Raises HomeError when it doesn't answer."""

@@ -12,11 +12,13 @@ import { createPortal } from "react-dom";
 import { getJson, post, postImage } from "../api";
 import { DEMO_LINK } from "../demoParams";
 import { type Crop, PANEL, SENT, clamped, cover, panned, shown, sizeAt, sliderOf, zoomedAt } from "../framing";
-import { type Panel, ledPanel } from "../ledPanel";
+import type { Panel } from "../ledPanel";
+import { PANEL_GONE, fromBase64, said, usePanel } from "../panelTools";
 import { toast } from "../store";
 import { PageHead } from "./Blocks";
 import { Icon } from "./Icon";
 import { PanelDraw } from "./PanelDraw";
+import { PanelFish } from "./PanelFish";
 
 const LOOK_AFTER_MS = 200; // after the last drag or zoom, TARS is asked for the panel's exact look
 const LONGEST = 2400; // a photo is shrunk to this on its long side when it's picked: plenty to frame, light to move
@@ -69,18 +71,6 @@ const jpeg = (c: HTMLCanvasElement) =>
   new Promise<Blob>((ok, fail) =>
     c.toBlob(b => (b ? ok(b) : fail(new Error("That photo couldn't be read."))), "image/jpeg", 0.9),
   );
-
-/** What went wrong, in words for people: a request that never reached TARS is the browser's own words otherwise
-    ("Load failed", "Failed to fetch"). */
-const PANEL_GONE = "Couldn't reach the panel.";
-const said = (e: unknown) =>
-  e instanceof TypeError
-    ? "Can't reach TARS."
-    : /^The panel (didn't|isn't)/.test((e as Error).message)
-      ? PANEL_GONE
-      : (e as Error).message;
-
-const fromBase64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 /** A picked photo, upright as it was taken and at most LONGEST on its long side. */
 async function loadPhoto(file: Blob): Promise<Photo> {
@@ -137,25 +127,21 @@ function useLook(panel: RefObject<Panel | null>, photo: Photo | null, crop: Crop
   }, [panel, photo, cx, cy, size]);
 }
 
-/** A panel drawn on `canvas` for as long as it's on the page. */
-function usePanel(canvas: RefObject<HTMLCanvasElement | null>) {
-  const panel = useRef<Panel | null>(null);
-  useLayoutEffect(() => {
-    panel.current = ledPanel(canvas.current!);
-    return () => panel.current?.stop();
-  }, [canvas]);
-  return panel;
-}
-
 const keyOf = (p: Photo | null, c: Crop | null) =>
   p && c ? `${p.id}|${Math.round(c.cx)}|${Math.round(c.cy)}|${Math.round(c.size)}` : null;
 
 type Framer = { photo: Photo; crop: Crop | null; opener: HTMLElement | null };
 
-type Mode = "photo" | "draw";
+const MODES = { photo: "Photo", draw: "Draw", fish: "Fish" } as const;
+type Mode = keyof typeof MODES;
+const SUBS: Record<Mode, string> = {
+  photo: "Put a photo on the LED panel.",
+  draw: "Draw on the LED panel, live.",
+  fish: "Make the LED panel a fish tank.",
+};
 
 export function PanelPage() {
-  const [mode, setMode] = useState<Mode>(DEMO_LINK.draw ? "draw" : "photo");
+  const [mode, setMode] = useState<Mode>(DEMO_LINK.fish ? "fish" : DEMO_LINK.draw ? "draw" : "photo");
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [crop, setCrop] = useState<Crop | null>(null);
   const [framer, setFramer] = useState<Framer | null>(null);
@@ -276,7 +262,7 @@ export function PanelPage() {
   );
   const modes = (
     <div className="seg pp-mode" role="group" aria-label="What to put on the panel">
-      {(["photo", "draw"] as const).map(m => (
+      {(Object.keys(MODES) as Mode[]).map(m => (
         <button
           key={m}
           aria-pressed={mode === m}
@@ -285,7 +271,7 @@ export function PanelPage() {
             setProblem("");
           }}
         >
-          {m === "photo" ? "Photo" : "Draw"}
+          {MODES[m]}
         </button>
       ))}
     </div>
@@ -294,16 +280,19 @@ export function PanelPage() {
   // Both stay on the page, one hidden: switching back finds the photo, or the drawing, as it was left.
   return (
     <>
-      <PageHead
-        title="Panel"
-        sub={mode === "draw" ? "Draw on the LED panel, live." : "Put a photo on the LED panel."}
-      />
+      <PageHead title="Panel" sub={SUBS[mode]} />
       {modes}
       <PanelDraw hidden={mode !== "draw"} onProblem={setProblem} onShown={() => setPanelOn(true)}>
         {problemLine}
         {offButton}
       </PanelDraw>
-      <section className="pp-area" hidden={mode === "draw"}>
+      {mode === "fish" && (
+        <PanelFish panelOn={panelOn} onProblem={setProblem} onShown={() => setPanelOn(true)}>
+          {problemLine}
+          {offButton}
+        </PanelFish>
+      )}
+      <section className="pp-area" hidden={mode !== "photo"}>
         {/* On a phone the panel takes a paste: held, the phone offers its own Paste, and nothing can be typed. */}
         <div
           className="pp-led"

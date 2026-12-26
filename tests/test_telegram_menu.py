@@ -27,6 +27,7 @@ from voice_assistant.telegram_menu import (
     NOTHING_SET,
     PANEL_HOW,
     TAP,
+    WHERE_TO,
     Menu,
     outcome,
 )
@@ -343,12 +344,40 @@ def test_the_fish_tanks_card_turns_it_on_feeds_the_fish_and_turns_it_off():
     panel = Fake("display", actions=TANK)
     menu = Menu(house(Fake("boiler"), panel))
     (card,) = menu.run("Alon", "/fish")
-    assert labels(card) == [["On", "Feed", "Off"]]
+    assert labels(card) == [["On", "Feed", "Off"], ["Places"]]
     said = [press(menu, card, b) for b in ("On", "Feed", "Off")]
     assert said == ["The fish tank's on.", "The fish are fed.", "The panel's dark."]
     assert did(panel) == [("fish_tank", {}), ("feed_fish", {}), ("off", {})]
     assert menu.run("Alon", "/fish", "feed")[0].text == "The fish are fed."
     assert did(panel)[-1] == ("feed_fish", {})
+
+
+def test_the_fish_tanks_places_are_a_card_of_their_own_and_each_a_tap():
+    panel = Fake(
+        "display", actions=TANK, says="done: the fish tank is on the panel (koi pond, with koi, 4 minnow), until"
+    )
+    menu = Menu(house(panel))
+    (card,) = menu.run("Alon", "/fish")
+    places = press(menu, card, "Places")
+    assert places.text == WHERE_TO and sum(map(len, places.rows)) == 24 and did(panel) == []
+    assert places.rows[0][0][0] == "Home aquarium" and all(len(row) == 2 for row in places.rows)
+    assert all(len(data.encode()) <= 64 for row in places.rows for _, data in row)  # Telegram's most for a button
+    assert press(menu, places, "Koi pond") == "Koi pond: it's on the panel."
+    assert did(panel) == [("fish_tank", {"goal": "koi pond"})]
+    assert menu.run("Alon", "/fish", "places")[0].text == WHERE_TO
+
+
+def test_a_place_can_be_said_after_fish_in_any_words(tmp_path):
+    import io
+
+    from tars_panel import Panel
+    from tars_panel.outputs import Terminal
+
+    from voice_assistant.display import Display
+
+    menu = Menu(house(Display("display", None, tmp_path, Panel(Terminal(io.StringIO())))))
+    assert menu.run("Alon", "/fish", "the deep sea")[0].text == "Deep sea: it's on the panel."
+    assert "has no place like 'the moon'" in menu.run("Alon", "/fish", "the moon")[0].text
 
 
 def test_feeding_a_real_display_with_no_tank_on_says_to_turn_it_on(tmp_path):
@@ -520,6 +549,17 @@ def test_a_card_is_posted_and_a_tap_answered_in_plain_words_without_the_model():
     t.handle(tap(first.rows[0][0][1]))
     assert did(boiler) == [("on", {})] and bot.answered == ["t"] and brain.asked == []
     assert bot.cards == [first] and bot.said()[-1] == "Boiler: it's on."
+
+
+def test_a_button_can_open_another_card_whose_taps_work_too():
+    bot, panel = FakeBot(), Fake("display", actions=TANK, says="done: the fish tank is on the panel (lava, with squid)")
+    t, brain = chatting(bot, panel)
+    t.handle(message("/fish"))
+    t.handle(tap(bot.cards[0].rows[1][0][1]))
+    assert bot.cards[1].text == WHERE_TO and did(panel) == []
+    t.handle(tap(next(data for row in bot.cards[1].rows for title, data in row if title == "Lava")))
+    assert did(panel) == [("fish_tank", {"goal": "lava"})] and bot.said()[-1] == "Lava: it's on the panel."
+    assert brain.asked == []
 
 
 def test_a_tap_telegram_brought_too_late_does_nothing():

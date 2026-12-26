@@ -3157,6 +3157,67 @@ details.how {
   gap: 10px;
 }
 
+/* Fish: the places, each its own little panel. Square and in whole pixels, as the panel is. */
+.pf-copy {
+  min-height: 62px; /* who's in it takes a line or two: nothing under it moves */
+}
+.pf-head {
+  margin: 28px 0 12px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.pf-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px 12px;
+}
+.pf-place {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+}
+.pf-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #000;
+  transition: opacity 0.2s;
+}
+.pf-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.pf-place:hover .pf-picture {
+  opacity: 0.85;
+}
+.pf-place.going .pf-picture {
+  opacity: 0.5;
+}
+.pf-place[aria-pressed="true"] .pf-picture {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--ink);
+}
+.pf-place:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.pf-place:focus-visible .pf-picture {
+  box-shadow: var(--focus);
+}
+.pf-title {
+  font-size: 14px;
+  line-height: 1.3;
+}
+.pf-place[aria-pressed="true"] .pf-title {
+  font-weight: 500;
+}
+
 /* A phone: the panel above the actions, and framing full screen, like the phone's own photo picker. */
 @media (max-width: 720px) {
   .pp-area {
@@ -3170,6 +3231,16 @@ details.how {
   .pp-pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
+  }
+  .pf-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* Off, there's nothing on the panel to see: the places come up instead. */
+  .pf-off .pp-led {
+    display: none;
+  }
+  .pp-area {
+    scroll-margin-top: 72px; /* clear of the bar at the top */
   }
   .pd-swatches {
     grid-template-columns: repeat(5, minmax(0, 1fr));

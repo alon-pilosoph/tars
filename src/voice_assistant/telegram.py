@@ -691,7 +691,11 @@ class TelegramTars:
                 return
             print(f"(Telegram: couldn't answer the tap: {e})")  # only the button's spinner
         print(f"(Telegram: {chat.person} tapped {data})", flush=True)
-        self._send(chat.chat_id, self._menu.tap(chat.person, data))
+        said = self._menu.tap(chat.person, data)
+        if isinstance(said, Card):  # a button for more buttons
+            self._post_card(chat.chat_id, said)
+        else:
+            self._send(chat.chat_id, said)
 
     def _post_card(self, chat_id: int, card: Card) -> None:
         try:
