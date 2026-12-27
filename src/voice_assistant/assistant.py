@@ -23,7 +23,7 @@ import numpy as np
 from . import closing, usage
 from .audio import AudioDeviceError, chime
 from .body import NO_WAKE, Body, BodyGone, Wake
-from .commands import ON_PI, Command, HouseCommands, sentences
+from .commands import ON_IT, ON_IT_AFTER_S, ON_PI, Command, HouseCommands, sentences
 from .config import GREETS, LLMConfig, RemindersConfig
 from .control import Op, Refused
 from .conversations import LLM, STT, SentItem
@@ -1379,13 +1379,25 @@ class Assistant:
 
     def _command_reply(self, answer: Answer, command: Command, prompt: str, request: Request) -> Answer:
         """A house command, done with the home tool once the turn is over and answered from lines made ahead, with no
-        model; the exchange joins the conversation."""
+        model; the exchange joins the conversation. A house that takes a while gets ON_IT first, while it's at it."""
         answer.on_pi, answer.t_asked = True, time.perf_counter()
         commands = self.commands
 
         def pieces() -> Iterator[str]:
+            called: Future[str] = Future()
+
+            def call() -> None:
+                try:
+                    called.set_result(commands.call(command.args, request))
+                except BaseException as e:  # noqa: BLE001 - raised again where it's waited for
+                    called.set_exception(e)
+
+            threading.Thread(target=usage.carried(call), daemon=True, name="house-command").start()
+            # Only once the turn is over: said in a pause, it would talk over them, for something that may not be done.
+            if request.go_ahead() and not wait([called], ON_IT_AFTER_S).done:
+                yield f"{ON_IT} "
             try:
-                result = commands.call(command.args, request)
+                result = called.result()
             except Exception as e:  # noqa: BLE001 - a device's failure, said as one
                 result = f"error: {e!r}"
             print(f"(house command on the Pi: {command.device} {command.action}: {result})")
