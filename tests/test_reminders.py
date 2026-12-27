@@ -328,7 +328,7 @@ def test_a_message_that_waits_until_someone_is_back_cant_be_on_telegram(reminder
     back = NewReminder(MESSAGE, "the plumber called", "stacey", due=None)
     with pytest.raises(ValueError, match="said aloud"):
         reminders.add(back, TELEGRAM, voices=["stacey"], channel=TELEGRAM, now=NOW)
-    with pytest.raises(ValueError, match="aloud or on Telegram"):
+    with pytest.raises(ValueError, match="aloud, on Telegram or on a call"):
         reminders.add(NewReminder(REMINDER, "x", due=NOW + 60), VOICE, channel="sms", now=NOW)
 
 

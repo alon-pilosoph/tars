@@ -561,7 +561,7 @@ def test_every_tool_the_brain_has_of_its_own_is_kept_from_plugins(garden):
         brain = OpenAIChat(
             fake_openai_chat(lambda m: ""),
             LLMConfig(web_search=True, send=True),
-            reminders=types.SimpleNamespace(),
+            reminders=types.SimpleNamespace(calls="Robin"),
             remind_tools=remind_tools,
             home=house,
             browser=part(errands.BROWSE_TOOL),

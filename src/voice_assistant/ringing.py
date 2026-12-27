@@ -1,0 +1,208 @@
+"""The calls TARS makes (docs/phone.md#tars-calling-you): a reminder asked for as a call ("call me at seven") rings its
+person's phone when it's due. Part of the phone's service: phone.py answers for the call once it's picked up.
+
+Only the PIN's holder is called, on one number from .env, one call at a time and MAX_A_DAY a day. A call that doesn't
+reach them is tried once more (reminders.CALL_TRIES), and then what it was for goes to their Telegram chat, or, with
+none, is said aloud at home.
+"""
+
+import json
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+
+from .events import person_key
+from .files import atomic_write
+from .reminders import CALL, Reminders, line
+
+RING_S = 25  # how long the phone rings: past it, many go to voicemail
+ANSWER_S = 45.0  # from asking Twilio to its telling us it was answered
+TELL_S = 90.0  # from its being answered to knowing whether they heard it
+MAX_CALL_S = 1900  # a little past phone.MAX_CALL_S
+MAX_A_DAY = 10
+TOO_LATE_S = 15 * 60.0  # due longer ago than this (the service was off), nobody expects the phone to ring
+EVERY_S = 2.0
+REST_S = 30.0  # after the table fails
+DAY_S = 86400.0
+HOW = "Say got it, or your PIN to talk."
+
+# "Got it", "okay thanks", "yep, I'm up": nothing but these, one of them from SURELY, as what's heard may be a
+# voicemail's greeting, or someone saying "yeah?" as they pick up.
+SURELY = frozenset(["got", "ok", "okay", "alright", "awake", "up"])
+ALSO = frozenset(["it", "all", "right", "thanks", "thank", "you", "yes", "yeah", "yep", "sure", "great", "cool", "good",
+                  "i'm", "i", "am", "will", "do", "bye", "tars", "perfect", "that", "one", "hey"])  # fmt: skip
+
+
+def got_it(text: str) -> bool:
+    said = re.sub(r"[^\w\s']", " ", text.lower().replace("’", "'")).split()
+    return bool(SURELY.intersection(said)) and all(w in SURELY or w in ALSO for w in said)
+
+
+@dataclass(frozen=True)
+class Dialer:
+    """Places a call with Twilio, from TARS's number to its person's; `answered` is asked what to do once it's
+    answered. `host`: the API of the region the number's calls and the token are in."""
+
+    account: str
+    token: str = field(repr=False)
+    number: str
+    to: str
+    answered: str
+    host: str = "api.twilio.com"
+
+    def __call__(self) -> None:
+        """Raises RuntimeError, with Twilio's own reason, when it isn't placed."""
+        fields = {"From": self.number, "To": self.to, "Url": self.answered, "Timeout": RING_S, "TimeLimit": MAX_CALL_S}
+        url = f"https://{self.host}/2010-04-01/Accounts/{self.account}/Calls.json"
+        try:
+            r = httpx.post(url, data=fields, auth=(self.account, self.token), timeout=15)
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Twilio couldn't be reached ({type(e).__name__})") from None
+        if r.is_success:
+            return
+        try:
+            said = r.json()
+            why = f"{said.get('code')}: {said.get('message')}"
+        except ValueError, AttributeError:
+            why = "no reason given"
+        raise RuntimeError(f"Twilio refused the call: {r.status_code}, {why}")
+
+
+class Ring:
+    """One call being made: what it says, in TARS's voice (`line`, a WAV file) or, without it, in Twilio's."""
+
+    def __init__(self, text: str, line: bytes | None):
+        self.text, self.line = text, line
+        self.answered, self.over = threading.Event(), threading.Event()
+        self.reached = False
+
+    def done(self, reached: bool) -> None:
+        self.reached = reached
+        self.over.set()
+
+
+class Ringing:
+    """The call being made, between the thread making it and the server, which is told when it's answered."""
+
+    def __init__(self, dialer: Dialer):
+        self._dialer, self._lock = dialer, threading.Lock()
+        self._now: Ring | None = None
+        self.busy = False  # a call is going on, either way (phone.py says)
+
+    def ring(self, text: str, line: bytes | None) -> bool:
+        """Calls, and whether they were reached: known as soon as they have been, though they may talk on."""
+        ring = Ring(text, line)
+        with self._lock:
+            self._now = ring
+        try:
+            self._dialer()
+            if not ring.answered.wait(ANSWER_S):
+                print("(phone: nobody answered)", flush=True)
+                return False
+            ring.over.wait(TELL_S)
+            return ring.reached
+        finally:
+            with self._lock:
+                self._now = None
+
+    def picked_up(self, to: str) -> Ring | None:
+        """The call being made to `to`, once: None if there's none, or it was answered already."""
+        with self._lock:
+            ring = self._now
+            if ring is None or to != self._dialer.to or ring.answered.is_set():
+                return None
+            ring.answered.set()
+            return ring
+
+
+class Caller:
+    """Calls with each reminder due on a call. `voice(text)`: it said in TARS's voice, as a WAV file. `chat`: whether
+    its person has a Telegram chat, for what a call couldn't tell them. `kept`: when it called, for MAX_A_DAY."""
+
+    def __init__(
+        self,
+        reminders: Reminders,
+        ringing: Ringing,
+        person: str,
+        voice: Callable[[str], bytes],
+        chat: bool,
+        kept: Path,
+        clock: Callable[[], float] = time.time,
+    ):
+        self._reminders, self._ringing, self._person, self._voice = reminders, ringing, person, voice
+        self._chat, self._kept, self._clock = chat, kept, clock
+
+    def start(self) -> None:
+        def loop() -> None:
+            while True:
+                rest = EVERY_S
+                try:
+                    self.step()
+                except Exception as e:  # noqa: BLE001 - the table, or the disk: tried again after a rest
+                    print(f"(phone: couldn't see to the calls to make: {e!r})", flush=True)
+                    rest = REST_S
+                time.sleep(rest)
+
+        threading.Thread(target=loop, daemon=True, name="caller").start()
+
+    def step(self) -> None:
+        """Makes the first call that's due, if any, and sees it through."""
+        now = self._clock()
+        due = [r for r in self._reminders.active(CALL) if r["next_at"] is not None and r["next_at"] <= now]
+        for r in due:
+            if r["tries"] >= r["max_tries"]:
+                self._give_up(r, "they weren't reached")
+            elif now - r["next_at"] > TOO_LATE_S:
+                self._give_up(r, "it was due too long ago")
+            elif person_key(r["for_name"]) != person_key(self._person):
+                self._give_up(r, "it isn't for whom TARS can call")
+            elif self._ringing.busy:
+                return
+            elif len(calls := self._calls(now)) >= MAX_A_DAY:
+                self._give_up(r, f"that's {MAX_A_DAY} calls in a day")
+            else:
+                self._call(r, calls, now)
+                return
+
+    def _call(self, r: dict, calls: list[float], now: float) -> None:
+        text = f"Hi, it's TARS. {line(r)} {HOW}"
+        try:
+            said = self._voice(text)
+        except Exception as e:  # noqa: BLE001 - Twilio's voice says it
+            print(f"(phone: couldn't say why it's calling in TARS's voice: {e!r})", flush=True)
+            said = None
+        # Counted before it rings: stopped halfway, it doesn't ring over and over.
+        self._kept.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(self._kept, json.dumps([*calls, now]))
+        self._reminders.said(r["id"], now)
+        print(f"(phone: calling {self._person} with reminder {r['id']})", flush=True)
+        try:
+            reached = self._ringing.ring(text, said)
+        except RuntimeError as e:
+            print(f"(phone: {e})", flush=True)
+            reached = False
+        if reached:
+            self._reminders.ack(r["id"], self._person, CALL)
+            print(f"(phone: reminder {r['id']} said on the call)", flush=True)
+        elif r["tries"] + 1 >= r["max_tries"]:
+            self._give_up(r, "they weren't reached")
+
+    def _give_up(self, r: dict, why: str) -> None:
+        if self._reminders.not_reached(r["id"], self._chat, self._clock()):
+            where = "goes to their Telegram chat" if self._chat else "is said aloud at home"
+            print(f"(phone: reminder {r['id']} {where}: {why})", flush=True)
+
+    def _calls(self, now: float) -> list[float]:
+        """When TARS called in the last day."""
+        if not self._kept.exists():
+            return []
+        try:
+            return [t for t in json.loads(self._kept.read_text()) if now - DAY_S < t]
+        except (OSError, ValueError, TypeError) as e:
+            print(f"(phone: couldn't read {self._kept}: {e!r})", flush=True)
+            return []

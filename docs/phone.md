@@ -66,6 +66,32 @@ for someone else, any new tool) is posted to the caller's Telegram chat with App
 when they tap, for 10 minutes, on the call or after it. With no chat, it's refused. The browser's own approval before
 an order is the same as ever.
 
+## TARS calling you
+
+"Call me at seven to wake me up", "call me when the washing's done", or "call me" in a chat: TARS rings the PIN
+holder's phone. A call is a reminder said on the phone rather than aloud or in a chat (`channel` in
+[the reminders' table](reminders.md#design)), so it's listed, put off and cancelled like any other.
+[`ringing.py`](../src/voice_assistant/ringing.py), in the same service, makes the call when it's due.
+
+- **Picking up:** TARS says who it is and why it's calling, once more if nothing comes back. "Got it" (or `#`) ends
+  the call; the PIN, said or keyed, lets them talk, as on a call of theirs. Hanging up after hearing it counts as got it.
+- **Not reached** (no answer, busy, a voicemail, or somebody who said neither): it's called once more two minutes
+  later, then what it was for goes to their Telegram chat, or, with no chat, is said aloud at home.
+- **Limits:** only `TARS_PHONE_PERSON`, on the first number in `TARS_PHONE_ALLOWED`; one call at a time, none while a
+  call is going on, 10 in 24 hours, and none for something due over 15 minutes ago. What a call can't do goes to
+  the chat.
+- **Whoever picks up hears why it's calling**, before any PIN, so it's not the place for a secret. A voicemail may
+  record it. A voicemail that cuts the call off itself after the whole line was said is taken for someone hanging up.
+
+Anyone who can set a reminder can have TARS call that person: someone at home, or in another chat. On a phone call,
+someone other than the PIN's holder can't be called at all.
+
+To turn it on, add to `.env`: `TWILIO_ACCOUNT_SID`, `TARS_PHONE_NUMBER` (TARS's own, with `+` and the country code) and, if
+the number is in a Twilio region other than the US, that region's API host, as `TWILIO_API_HOST`
+(`api.dublin.ie1.twilio.com` for Ireland; `TWILIO_AUTH_TOKEN` must be that region's too). The country called has to be allowed in
+the Twilio console's voice geographic permissions. Then restart `voice-assistant`, `voice-assistant-telegram` and
+`voice-assistant-phone`. Without them TARS isn't told it can call, and never offers to.
+
 ## Setting it up
 
 1. A Twilio number with voice, and a tunnel from a public `https://` name to `http://127.0.0.1:8790` on the brain's

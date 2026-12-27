@@ -73,6 +73,11 @@ page is reachable over Tailscale, so that's how they're set remotely. A message 
 session says who's signed in, but the page is the household's), and an acknowledgement made there shows as "on this
 page". A reminder that was said, and what was said back, show on Home like any conversation.
 
+### On the phone
+
+With [calls set up](phone.md#tars-calling-you), "call me at seven" rings your phone with it instead; a call nobody takes
+is tried once more, then goes to your chat.
+
 ### On Telegram
 
 With [Telegram](telegram.md) on, a reminder or timer set in a chat comes to the chat of the person it's for (or of
@@ -93,7 +98,7 @@ one in a chat is usually away, so saying it to the house wouldn't reach them. `-
 
 **One table, several users.** A `reminders` table in the event database: what, for and from whom, when (`due`;
 empty for "when they're back"), whether it waits for an acknowledgement, the repeat settings, where it's said
-(`channel`: aloud, or to a Telegram chat), and its state: `status` (scheduled, waiting, acknowledged, said, missed,
+(`channel`: aloud, to a Telegram chat, or on a phone call), and its state: `status` (scheduled, waiting, acknowledged, said, missed,
 cancelled), `tries`, `next_at` (when it's next said), `last_said`, and `acked_at` / `acked_by` / `acked_via`.
 `Reminders` in `reminders.py` owns it: creating, what's due, what to say, acknowledging, snoozing, stopping. The
 assistant says them, the brain's tools set them, the web UI does both, and the Telegram service posts the ones due on

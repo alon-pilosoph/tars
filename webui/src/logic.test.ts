@@ -116,6 +116,10 @@ describe("reminders", () => {
     expect(reminderFor(r({ ...telegramTimer, channel: "voice" }))).toBe("Timer for whoever's there, from Alon");
     expect(reminderWhere(r({ channel: "telegram" }))).toBe(" It's sent on Telegram, not said aloud.");
     expect(reminderWhere(r({ channel: "telegram", status: "said" }))).toBe("");
+    expect(reminderWhere(r({ channel: "phone" }))).toBe(" TARS calls their phone with it.");
+    expect(reminderEnded(r({ status: "acknowledged", acked_via: "phone", acked_by: "robin", acked_at: at(9) }))).toBe(
+      "Robin was told on a call today at 9:00 AM.",
+    );
     expect(reminderWhere(r({}))).toBe("");
     expect(reminderEnded(r({ status: "missed", tries: 1 }))).toBe("Missed. Said 1 time and nobody said “got it”.");
     expect(reminderEnded(r({ status: "cancelled", due: at(9) }))).toBe("Stopped. It was due today at 9:00 AM.");
