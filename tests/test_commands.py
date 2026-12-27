@@ -1,6 +1,7 @@
 """House commands handled on the Pi (commands.py): phrases from the house's devices, answered without the model,
 and heard by Vosk when the cloud's speech to text is out of reach."""
 
+import threading
 import types
 
 import pytest
@@ -341,6 +342,37 @@ def test_a_thrown_away_draft_says_and_remembers_nothing():
     assistant.commands = HouseCommands(COMMANDS, replies, call)
     answer = _prepared(assistant, "turn on the boiler", may_act=lambda timeout_s: False)
     assert answer.spoken == [] and brain.remembered == [] and replies._last is None
+
+
+@pytest.mark.parametrize("slow", [True, False])
+def test_on_it_is_said_while_the_house_is_at_it_and_never_after(monkeypatch, slow):
+    assistant, brain = make_assistant([], [])
+    said_on_it = threading.Event()
+    monkeypatch.setattr("voice_assistant.assistant.ON_IT_AFTER_S", 0.01 if slow else 5.0)
+    on_sentence = assistant._on_sentence
+
+    def watched(answer):
+        tell = on_sentence(answer)
+
+        def told(sentence):
+            tell(sentence)
+            if sentence.strip() == "On it.":
+                said_on_it.set()
+
+        return told
+
+    assistant._on_sentence = watched
+
+    def call(args, request):
+        assert not slow or said_on_it.wait(5)  # the house is done only after it was said
+        return "done: boiler reports on"
+
+    assistant.commands = HouseCommands(COMMANDS, Replies({"boiler": "Boiler"}, choose=lambda o: o[0]), call)
+    answer = _prepared(assistant, "turn on the boiler", may_act=lambda timeout_s: True)
+    assert "".join(answer.spoken).strip() == ("On it. Boiler's on." if slow else "Boiler's on.")
+    assert brain.remembered == [("turn on the boiler", "Boiler's on.")]
+    assert all("On it" not in line for line in assistant.commands.replies.lines(Command("boiler", ON)))
+    assert "On it." in assistant.commands.lines()  # made ahead
 
 
 def test_a_call_that_raises_is_said_as_couldnt():

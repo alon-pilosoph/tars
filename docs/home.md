@@ -433,7 +433,8 @@ on, it asks for another mode, and the model can tell. A request that's exactly o
   running when there's another ("Front door's locked.", "Locked. Fort Knox has nothing on us."; one plain line below
   50% humor). Each outcome is said as it is: done ("Front door's locked."), on its way ("Front door's locking."), sent
   to a device that can't report back ("Sent it to the AC."), not confirmed ("The boiler didn't confirm it.") and an
-  error or a refusal ("Couldn't do that with the AC.").
+  error or a refusal ("Couldn't do that with the AC."). When the house takes more than 0.3 s to answer, TARS says "On
+  it." meanwhile, and the outcome after; a quick one gets the outcome alone.
 - **The exchange joins the conversation**, so "and the boiler too" can follow; the web UI marks the turn as done on
   the Pi. A follow-up (said without the wake word) goes to the model, which can tell it wasn't meant for TARS.
 - **It's over once it's said.** While Flux still waits for more, words that are already a whole command let TARS's own

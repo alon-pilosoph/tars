@@ -26,6 +26,9 @@ if TYPE_CHECKING:
     from .stt import Session, Transcriber
 
 WITTY_FROM_HUMOR = 50  # [llm] humor, percent: the replies with a joke in them, from here on
+# Said before the outcome, only while the house is still at it (assistant.py): after the thing is done, it says nothing.
+ON_IT = "On it."
+ON_IT_AFTER_S = 0.3  # how long the house has to answer, once the turn is over, before ON_IT is said
 ON_PI = "pi"  # answered_by for a turn handled here, as the turns table keeps it
 # A fixed range, not each device's own: anything else goes to the model, and a device that can't take one of these
 # answers with an error, said as "couldn't".
@@ -71,7 +74,7 @@ OUTCOMES = {"done": DONE, "started": STARTED, "sent": SENT, "not confirmed": NOT
             "refused": COULDNT, "already": ALREADY, "nothing sent": NOT_AGAIN}  # fmt: skip
 WITTY = {
     DONE: {
-        ON: ["{label}'s on.", "{label} on.", "On it. {label}'s on."],
+        ON: ["{label}'s on.", "{label} on."],
         OFF: ["{label}'s off.", "{label} off.", "Done. {label}'s off."],
         LOCK: ["{label}'s locked.", "Locked.", "Locked. Fort Knox has nothing on us."],
         SET: ["{label} to {t} degrees.", "{t} degrees it is.", "Set. {label} to {t}."],
@@ -276,7 +279,7 @@ class HouseCommands:
     def lines(self) -> list[str]:
         """Every sentence a reply may have, to make ahead."""
         commands = {c for c in self.commands.phrases.values() if c is not None}
-        return sorted({s for c in commands for line in self.replies.lines(c) for s in sentences(line)})
+        return sorted({ON_IT} | {s for c in commands for line in self.replies.lines(c) for s in sentences(line)})
 
 
 def vosk_hearing(grammar: list[str], models_dir) -> Callable[[bytes], str]:
