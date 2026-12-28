@@ -118,7 +118,7 @@ class FireTv(TvDevice):
     ):
         """`screen`: the TV and soundbar with it, if TARS is to turn them on for what needs the picture. `youtube`:
         the app that plays YouTube, "youtube" or "smarttube" (the YouTube app is used if it isn't installed)."""
-        super().__init__(name, box, agent, sleep=sleep)
+        super().__init__(name, box, agent, sleep=sleep, announce=announce)
         self.catalog = catalog or Catalog()
         self.screen = screen
         self.youtube = youtube

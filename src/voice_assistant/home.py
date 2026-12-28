@@ -39,6 +39,7 @@ TOKEN_KEY = "HOME_ASSISTANT_TOKEN"
 STATUS, ON, OFF, SET, PRESS = "status", "on", "off", "set", "press"
 LOCK, UNLOCK, OPEN, CLOSE = "lock", "unlock", "open", "close"
 PLAY, DO = "play", "do"
+PAIR = "pair"  # a TV box: have it ask whoever's in front of it to let TARS in (androidtv.py)
 HISTORY = "history"
 SHOW, WATCH = "show", "watch"
 DRAW, SAVE, DELETE = "draw", "save", "delete"  # a display: paint something, keep it, drop one kept (display.py)
@@ -46,7 +47,7 @@ WRITE = "write"  # a display: a few words on its panel (display.py)
 FISH_TANK, FEED_FISH = "fish_tank", "feed_fish"  # a display: a live fish tank on its panel, and food (display.py)
 # The actions every device kind together can take, in the order the tool lists them; a plugin may add its own.
 ACTIONS = (
-    *(STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, SHOW, WATCH),
+    *(STATUS, HISTORY, ON, OFF, SET, PRESS, LOCK, UNLOCK, OPEN, CLOSE, PLAY, DO, PAIR, SHOW, WATCH),
     *(DRAW, SAVE, DELETE, WRITE, FISH_TANK, FEED_FISH),
 )
 # The actions that only read: they go through at once, change nothing, and are fine after a web search.

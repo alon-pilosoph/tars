@@ -843,7 +843,8 @@ About half an hour, on the Pi (or the Mac while you try it).
    `kind = "androidtv"` and its `address` today; it needn't be fixed in the router. TARS keeps where it last found
    the box and its hardware (MAC) address in `voice_data/found.json`, and if the router gives it another address,
    finds it again by knocking on the ADB port across the home network and matching that address. Then run
-   `uv run python -m voice_assistant.androidtv pair` and tick "Always allow" on the TV. `... androidtv look` shows
+   `uv run python -m voice_assistant.androidtv pair` and tick "Always allow" on the TV (with other devices that have an
+   address, name it: `--device "fire tv"`), or restart TARS and tell it "pair the TV". `... androidtv look` shows
    what TARS sees; `... androidtv do "play Toy Story on Stremio"` tries the agent (the core one, without a plugin's
    rules).
 5. **Check it.** `uv run voice-assistant --check` has a line for Home Assistant and one for each device: what it
@@ -938,8 +939,10 @@ and only a request that isn't one is sent, whole, once it's over
   someone can say "the AC is actually off" when it didn't take.
 - **ADB is a key to the TV.** Anyone on the home network whose key the TV accepted can work it; TARS's key is in
   `voice_data/androidtv/`. The TV's "Allow USB debugging?" is what lets a new one in, and only
-  `androidtv pair` makes it ask. If the TV stops accepting TARS's key (a reset, sometimes a restart), TARS doesn't ask
-  again by itself: it says so when asked for the TV, and tells the maintainers once, in their chats, to pair it again.
+  pairing makes it ask: "pair the TV", aloud or in a chat, or `androidtv pair`. It asks once, someone in front of it has
+  a minute to tick "Always allow" and choose OK, and TARS says whether it was let in. If the TV stops accepting TARS's key (a reset, sometimes a restart), TARS doesn't ask
+  again by itself: it says so when asked for the TV, and tells the maintainers once, in their chats, to pair it again. `--check` warns
+  of it but doesn't fail, so an update isn't undone for it.
 - **A device that doesn't answer costs a sentence, not the reply.** Home Assistant down, a box off the Wi-Fi: TARS
   says what didn't work, and everything else goes on. What a device announces on its own is said without network
   addresses or errors' names; those are in the log.
