@@ -7,7 +7,8 @@ person would, looking after every step and checking the result, in the backgroun
 says how it went when it's done, so the conversation never waits on a search screen.
 
 ADB has to be on (on a Fire TV: Settings > My Fire TV > Developer Options > ADB debugging), and TARS's key allowed once
-on the TV ("Allow USB debugging?", with "Always allow" ticked): python -m voice_assistant.androidtv pair."""
+on the TV ("Allow USB debugging?", with "Always allow" ticked): ask TARS to pair the TV, or run
+python -m voice_assistant.androidtv pair."""
 
 import base64
 import contextlib
@@ -24,7 +25,24 @@ from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 from .found import FOUND_FILE, Seen, find_by_mac, mac_of, reachable
-from .home import DO, OFF, ON, OPEN, PLAY, PRESS, STATUS, Check, Context, Device, HomeError, Request, button, presses
+from .home import (
+    DO,
+    OFF,
+    ON,
+    OPEN,
+    PAIR,
+    PLAY,
+    PRESS,
+    STATUS,
+    Check,
+    Context,
+    Device,
+    HomeError,
+    Request,
+    button,
+    cause,
+    presses,
+)
 
 # The remote's buttons, as Android's key codes.
 KEYS = {
@@ -110,9 +128,13 @@ IDLE_S = 30.0
 
 PAIR_AGAIN = (
     "The TV no longer accepts my key, so I can't work it: it may have been reset, or restarted and forgotten me. To "
-    "let me in again, run `uv run python -m voice_assistant.androidtv pair` in TARS's folder on its machine, with the "
-    'TV on, and tick "Always allow" when the TV asks.'
+    'let me in again, stand in front of it with it on, tell me "pair the TV", here or aloud, and when it asks, tick '
+    '"Always allow" and choose OK.'
 )
+PAIR_WAIT_S = 60.0  # how long the box's question waits for someone to answer it
+
+
+NOT_PAIRED = "the TV no longer accepts TARS's key: it has to be paired again"
 
 
 class NotPaired(HomeError):
@@ -122,7 +144,7 @@ class NotPaired(HomeError):
 def _dont_ask(_adb) -> None:
     """Called by the ADB library just before it has the box ask "Allow USB debugging?". Only pairing asks: the box
     keeps every question it's sent and shows them one after another, so asking at each look would bury the TV."""
-    raise NotPaired("the TV no longer accepts TARS's key: it has to be paired again")
+    raise NotPaired(NOT_PAIRED)
 
 
 class AndroidTV:
@@ -148,6 +170,7 @@ class AndroidTV:
         self._host, self._port = (seen.get(self._key).get("address") if seen else None) or host, int(port or 5555)
         self._key_path, self._auth_timeout_s = key_path, auth_timeout_s
         self._pairing, self._tell, self._told = pairing, tell, False
+        self._address, self._asked = address, False  # `_asked`: pairing, the box put its question on the screen
         self._adb = None
         self._lock = threading.RLock()
         self._clock, self._used = clock, 0.0
@@ -200,17 +223,34 @@ class AndroidTV:
         # Short: a box that's unplugged or off the Wi-Fi is said to be, rather than leaving a voice turn waiting.
         adb = AdbDeviceTcp(self._host, self._port, default_transport_timeout_s=CONNECT_TIMEOUT_S)
         try:
-            asking = None if self._pairing else _dont_ask
+            asking = self._asks if self._pairing else _dont_ask
             adb.connect(rsa_keys=[signer], auth_timeout_s=self._auth_timeout_s, auth_callback=asking)
         except NotPaired:
             adb.close()
             self._refused()
             raise
         except Exception as e:
+            adb.close()
+            if self._asked:
+                raise NotPaired("nobody accepted it on the TV in time") from e
             raise HomeError("the TV isn't answering") from e  # may be said aloud: the details are for the log (cause)
         self._adb = adb
         self._remember()
         return adb
+
+    def _asks(self, _adb) -> None:
+        self._asked = True
+
+    def pair(self) -> bool:
+        """Has the box ask, once, whoever's in front of it to accept TARS's key, and waits PAIR_WAIT_S for them: True
+        once they have, False if it accepted the key already. A HomeError if nobody did, or it doesn't answer. Over a
+        connection of its own, so nothing else asked of the box waits meanwhile."""
+        box = AndroidTV(self._address, self._key_path, PAIR_WAIT_S, self._seen, pairing=True)
+        try:
+            box._device()
+            return box._asked
+        finally:
+            box.close()
 
     def _run(
         self,
@@ -702,8 +742,12 @@ TV_RULES = (
     "their words. Both work it out on screen in the background, checking each step, and TARS says when it's done: "
     "say only that you're on it, in a few words. If its status says something is still being worked on, that's what "
     "they're waiting for (\"it's still not playing\"): say it's still coming, and start nothing unless they ask for "
-    "something else. For one button (pause, back) use press; to open an app, open."
+    "something else. For one button (pause, back) use press; to open an app, open. If it no longer accepts TARS's key, "
+    'say so, and that they can say "pair the TV" once they\'re in front of it; use pair only when they ask for it.'
 )
+
+
+ACCEPT_IT = 'Tell them to tick "Always allow" and choose OK on the TV, within a minute.'
 
 
 def _goal(action: str, args: dict) -> str:
@@ -718,7 +762,7 @@ class TvDevice(Device):
     """The home tool's Android TV: one button, an app, on and off, each checked on the box itself; and play and do,
     for the agent, which works the screen in the background."""
 
-    actions = (STATUS, ON, OFF, PRESS, OPEN, PLAY, DO)
+    actions = (STATUS, ON, OFF, PRESS, OPEN, PLAY, DO, PAIR)
     labels = LABELS  # what each app's package is called; a plugin adds its own
 
     def __init__(
@@ -728,15 +772,19 @@ class TvDevice(Device):
         agent: TvAgent | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        announce: Callable[[str], None] | None = None,
     ):
+        """`announce`: how TARS says later whether the box let it in; None: pair waits, and answers with it."""
         super().__init__(name)
-        self.box, self.agent = box, agent
+        self.box, self.agent, self._announce = box, agent, announce
+        self._pairing: threading.Thread | None = None
         self._clock, self._sleep = clock, sleep
         self._hushed: set[tuple[str, str]] = set()  # what hush paused: (package, title)
 
     def what(self) -> str:
         how = "play a film or episode, do (anything that takes several steps on screen)" if self.agent else ""
-        return f"an Android TV box, and the TV through it: status, on, off, press ({', '.join(KEYS)}), open an app" + (
+        can = f"status, on, off, press ({', '.join(KEYS)}), open an app, pair (it asks on its screen to let TARS in)"
+        return f"an Android TV box, and the TV through it: {can}" + (
             f", {how}" if how else "; no several-step tasks (they need OPENAI_API_KEY)"
         )
 
@@ -800,6 +848,8 @@ class TvDevice(Device):
     def check(self) -> list[Check]:
         try:
             state = "awake" if self.box.awake() else "asleep"
+        except NotPaired as e:  # someone at the TV mends it, and nothing else is wrong: no reason to undo an update
+            return [Check("warn", str(e), 'in front of the TV, with it on, tell TARS "pair the TV"')]
         except HomeError as e:
             return [Check("fail", str(e), "is ADB debugging on, and the address right? Then pair it again")]
         finally:
@@ -826,6 +876,8 @@ class TvDevice(Device):
     def call(self, action: str, args: dict, request: Request) -> str:
         if still := self.still(action, args):
             return still
+        if action == PAIR:
+            return self._pair()
         self.stop()  # a person asking for something else takes over from the agent
         if action in (ON, OFF):
             want = action == ON
@@ -854,6 +906,41 @@ class TvDevice(Device):
         if action == PLAY:
             return self.play(str(args.get("title") or "").strip(), str(args.get("app") or "").strip())
         return self._start(_goal(action, args))
+
+    def _pair(self) -> str:
+        """Has the box ask to let TARS in. Whoever's in front of it has a minute to answer, so it's waited for in the
+        background, and never asked twice at once: the box would show every question, one after another."""
+        if self._pairing is not None and self._pairing.is_alive():
+            return f"already: the question is on the {self.name}'s screen, waiting for them. {ACCEPT_IT}"
+        if self._announce is None:
+            return self._paired()[0]
+
+        def wait() -> None:
+            self._announce(self._paired()[1])
+
+        self._pairing = threading.Thread(target=wait, daemon=True, name="tv-pair")
+        self._pairing.start()
+        return f"started: the {self.name} is asking on its screen now. {ACCEPT_IT} TARS says when it's let in"
+
+    def _paired(self) -> tuple[str, str]:
+        """How pairing went: for the model, and to say."""
+        name = self.display
+        try:
+            asked = self.box.pair()
+        except NotPaired as e:
+            said = f'{name} didn\'t let me in: {e}. Say "pair the TV" to try again.'
+            result = f"not confirmed: {e}"
+        except HomeError as e:
+            said = f"I couldn't pair with {name}: {e}. Is it on?"
+            result = f"error: {e}"
+            print(f"(tv: pairing with the {self.name} failed{cause(e)})")
+        except Exception as e:  # noqa: BLE001 - said, never raised: nobody is waiting on this thread
+            said, result = f"I couldn't pair with {name}.", f"error: {e!r}"
+        else:
+            said = f"{name} let me in." if asked else f"{name} already lets me in."
+            result = f"done: {said}"
+        print(f"(tv: pairing with the {self.name}: {result})")
+        return result, said
 
     def play(self, title: str, app: str) -> str:
         """A film or episode, by the agent; a plugin may go straight to it instead (examples/my_house)."""
@@ -906,7 +993,7 @@ def make(name: str, spec: dict, context: Context) -> TvDevice:
     tell = context.tell if context.background else None  # one process tells, or it would be told twice
     box = AndroidTV(spec["address"], context.root / KEY_FILE, seen=Seen(context.root / FOUND_FILE), tell=tell)
     agent = context.tv_agent(box) if context.tv_agent else None
-    return TvDevice(name, box, agent)
+    return TvDevice(name, box, agent, announce=context.announce)
 
 
 def main() -> None:
@@ -929,11 +1016,13 @@ def main() -> None:
     if len(boxes) != 1:
         found = ", ".join(d["name"] for d in boxes) or "none"
         raise SystemExit(f"TARS needs one TV box with an address (found: {found}); pick one with --device")
-    print('Connecting; if the TV asks "Allow USB debugging?", tick Always allow and choose OK.', flush=True)
+    if args.command == "pair":
+        print('Connecting; if the TV asks "Allow USB debugging?", tick Always allow and choose OK.', flush=True)
     seen = Seen(root / FOUND_FILE)
-    box = AndroidTV(boxes[0]["address"], root / KEY_FILE, auth_timeout_s=60.0, seen=seen, pairing=True)
+    box = AndroidTV(boxes[0]["address"], root / KEY_FILE, seen=seen)
     try:
         if args.command == "pair":
+            box.pair()
             print(f"Connected: the box is {'awake' if box.awake() else 'asleep'}; in front: {box.app() or '-'}")
         elif args.command == "look":
             print(screen(box))

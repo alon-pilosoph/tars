@@ -734,7 +734,7 @@ def test_a_box_that_turns_the_key_down_is_never_made_to_ask_and_the_maintainers_
     assert keyed.asked == 0 and keyed.tried == 3  # not tried twice each time
     with pytest.raises(HomeError):
         box().awake()  # after a restart
-    assert len(told) == 1 and "androidtv pair" in told[0]
+    assert len(told) == 1 and "pair the TV" in told[0]
     keyed.trusts = True
     assert first.awake()
     first.close()
@@ -745,9 +745,61 @@ def test_a_box_that_turns_the_key_down_is_never_made_to_ask_and_the_maintainers_
 
 
 def test_only_pairing_makes_the_box_ask(keyed, tmp_path):
-    with pytest.raises(HomeError, match="isn't answering"):
-        AndroidTV("10.0.0.8", tmp_path / "key", pairing=True).awake()
-    assert keyed.asked > 0
+    with pytest.raises(HomeError, match="has to be paired again"):
+        AndroidTV("10.0.0.8", tmp_path / "key").awake()
+    assert keyed.asked == 0
+    with pytest.raises(HomeError, match="nobody accepted it"):
+        AndroidTV("10.0.0.8", tmp_path / "key").pair()
+    assert keyed.asked == 1  # once: a box shows every question it's sent
+
+
+def paired_tv(tmp_path, **kwargs) -> TvDevice:
+    return TvDevice("fire tv", AndroidTV("10.0.0.8", tmp_path / "key"), **kwargs)
+
+
+def test_asked_to_pair_the_box_asks_once_and_tars_says_when_its_let_in(keyed, tmp_path, monkeypatch):
+    accept, said, heard = threading.Event(), [], threading.Event()
+
+    def connect(self, rsa_keys, auth_timeout_s, auth_callback=None):
+        auth_callback(self)
+        Keyed.asked += 1
+        assert accept.wait(5) and auth_timeout_s == 60.0
+
+    monkeypatch.setattr(Keyed, "connect", connect)
+    device = paired_tv(tmp_path, announce=lambda line: (said.append(line), heard.set()))
+    assert device.call("pair", {}, Request()).startswith("started: the fire tv is asking on its screen")
+    assert device.call("pair", {}, Request()).startswith("already: the question is on")
+    assert said == []
+    accept.set()
+    assert heard.wait(5) and said == ["Fire tv let me in."] and keyed.asked == 1
+
+
+def test_with_nowhere_to_say_it_later_pair_waits_and_answers(keyed, tmp_path, monkeypatch):
+    def nobody(self, rsa_keys, auth_timeout_s, auth_callback=None):
+        auth_callback(self)
+        raise TimeoutError("nobody accepted it")
+
+    keyed.trusts = True
+    assert paired_tv(tmp_path).call("pair", {}, Request()) == "done: Fire tv already lets me in."
+    monkeypatch.setattr(Keyed, "connect", nobody)
+    assert paired_tv(tmp_path).call("pair", {}, Request()).startswith("not confirmed: nobody accepted it on the TV")
+
+    def off(self, **kwargs):
+        raise TimeoutError("no route")
+
+    monkeypatch.setattr(Keyed, "connect", off)
+    assert paired_tv(tmp_path).call("pair", {}, Request()).startswith("error: the TV isn't answering")
+
+
+def test_a_lost_pairing_warns_and_a_box_that_doesnt_answer_fails(keyed, tmp_path, monkeypatch):
+    (check,) = paired_tv(tmp_path).check()
+    assert check[0] == "warn" and "pair the TV" in check[2] and keyed.asked == 0
+
+    def off(self, **kwargs):
+        raise TimeoutError("no route")
+
+    monkeypatch.setattr(Keyed, "connect", off)
+    assert paired_tv(tmp_path).check()[0][0] == "fail"
 
 
 def test_not_being_able_to_tell_still_answers_what_was_asked(keyed, tmp_path):
