@@ -73,7 +73,8 @@ holder's phone. A call is a reminder said on the phone rather than aloud or in a
 [the reminders' table](reminders.md#design)), so it's listed, put off and cancelled like any other.
 [`ringing.py`](../src/voice_assistant/ringing.py), in the same service, makes the call when it's due.
 
-- **Picking up:** TARS says who it is and why it's calling, once more if nothing comes back. "Got it" (or `#`) ends
+- **Picking up:** TARS says who it is and why it's calling ("Hi Robin, it's TARS. It's time to wake
+  up.", or that they asked it to call), once more if nothing comes back. "Got it" (or `#`) ends
   the call; the PIN, said or keyed, lets them talk, as on a call of theirs. Hanging up after hearing it counts as got it.
 - **Not reached** (no answer, busy, a voicemail, or somebody who said neither): it's called once more two minutes
   later, then what it was for goes to their Telegram chat, or, with no chat, is said aloud at home.
