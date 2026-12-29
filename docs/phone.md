@@ -122,6 +122,20 @@ The one asked for sees TARS's number. Both calls are Twilio's to charge, for as 
 towards the 20 a day. Someone who had TARS call them with a reminder, and is put through on that call, has the half
 hour that call may last.
 
+### On the speaker
+
+"Call Sam", said to TARS's own microphone at home, is held right there, hands-free
+([`speakercall.py`](../src/voice_assistant/speakercall.py)): the room hears Sam's phone ring, Sam hears "I have Robin
+for you, on the speaker" and says okay, and they talk. "Connect me to Sam" or "on my phone" rings Robin's phone instead,
+and so does asking in another room, whose body can't hold a call.
+
+- **Hanging up:** Sam hangs up, or "hey TARS", or the stop button. A chime says it's over.
+- **The audio** goes from the voice process to `phone.py`, on the same machine, and through Twilio. TARS listens only
+  for its name in it, on this machine, and keeps no audio of it. The mute button mutes the call too.
+- **The speakerphone** has to take its own sound out of what it hears, as a conference one does. With another, Sam
+  hears themselves back.
+- **Meanwhile** this room's TARS does nothing else: a timer or a reminder due here is said once the call is over.
+
 ## Setting it up
 
 1. A Twilio number with voice, and a tunnel from a public `https://` name to `http://127.0.0.1:8790` on the brain's

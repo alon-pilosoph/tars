@@ -1508,9 +1508,9 @@ def make_pages(cfg: Config, events, browse=None):
     return make(events, browse, configured(cfg.web.allowed_hosts, cfg.home.url))
 
 
-def make_connect(cfg: Config, root: Path, folder: Path | None):
+def make_connect(cfg: Config, root: Path, folder: Path | None, desk=None):
     """The connect tool (connecting.py): two people put through to each other, by the phone's service. None unless
-    there are two TARS can call. `folder`: the event log's."""
+    there are two TARS can call. `folder`: the event log's. `desk`: speakercall.Desk, for calls on the speaker here."""
     from functools import partial
 
     from . import control
@@ -1519,7 +1519,7 @@ def make_connect(cfg: Config, root: Path, folder: Path | None):
     people = callable_people(cfg, root)
     if folder is None or not cfg.reminders.enabled or len(people) < 2:
         return None
-    return Connect(people, partial(control.ask, folder, socket_name=SOCKET))
+    return Connect(people, partial(control.ask, folder, socket_name=SOCKET), desk)
 
 
 def make_brain(client, llm: LLMConfig, env: Path, reminders=None, **channel):

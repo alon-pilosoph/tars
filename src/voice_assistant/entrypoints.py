@@ -819,9 +819,13 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
 
         offer_welcome(skills)
     myself = household.myself
+    from .speakercall import Desk
+
+    here = cfg.bodies.room if cfg.bodies.enabled else MAIN  # this machine's microphone's room
+    speaker_calls = Desk(here) if cfg.audio.enabled and not push_to_talk else None
     tools = {"reminders": reminders, "home": home, "browser": browser, "feeds": household.feeds, "skills": skills,
              "myself": myself, "pages": make_pages(cfg, events, browser), "memory": household.memory,
-             "connect": make_connect(cfg, root, events.store.folder if events else None)}  # fmt: skip
+             "connect": make_connect(cfg, root, events.store.folder, speaker_calls)}  # fmt: skip
     transcriber, brain, voice = make_pipeline(cfg, root, **tools)
     commands = house_commands(cfg, root, home)
     from .display import lights_out
@@ -840,7 +844,6 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     if transcriber is not None:
         transcriber = HouseholdWords(transcriber, household_words)
     rooms_on = cfg.bodies.enabled
-    here = cfg.bodies.room if rooms_on else MAIN  # this machine's microphone's room
     journal = Journal(events, room=here if rooms_on else None)
     journal.keep_pruning(cfg.learning.keep_audio_days)  # once: every room's journal writes to the same log
     # Shared by every room (rooms.py): the desk says which room says what's due, each said once.
@@ -852,7 +855,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     elsewhere = make_chat_when_out(cfg, presence, reminders)
     new_brain = brains(cfg, root, **tools)
 
-    def assistant_on(body, room: str, room_journal: Journal, room_brain, page=None, tv=None) -> Assistant:
+    def assistant_on(body, room: str, room_journal: Journal, room_brain, page=None, tv=None, calls=None) -> Assistant:
         return Assistant(
             body,
             transcriber,
@@ -875,6 +878,8 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
             person=page.person if page is not None else None,
             focus=request_focus(cfg, root),
             tv=tv,
+            speaker_calls=calls,
+            calls_folder=events.store.folder,
         )
 
     def in_room(body, room: str, page) -> Assistant:
@@ -903,7 +908,7 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
     if network:  # no microphone of its own: the rooms are all there is
         threading.Event().wait()
     with local_body(cfg, root, voice.sample_rate, push_to_talk, journal) as (body, idle_message):
-        assistant = assistant_on(body, here, journal, brain, tv=tv_watch(cfg, home))
+        assistant = assistant_on(body, here, journal, brain, tv=tv_watch(cfg, home), calls=speaker_calls)
         set_muted = body.set_muted = start_buttons(cfg, volume, assistant, root)
         if not push_to_talk:
             from .control import Server

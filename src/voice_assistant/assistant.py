@@ -25,6 +25,7 @@ from .audio import AudioDeviceError, chime
 from .body import NO_WAKE, Body, BodyGone, Wake
 from .commands import ON_IT, ON_IT_AFTER_S, ON_PI, Command, HouseCommands, sentences
 from .config import GREETS, LLMConfig, RemindersConfig
+from .connecting import unreached
 from .control import Op, Refused
 from .conversations import LLM, STT, SentItem
 from .draft import Draft
@@ -52,6 +53,7 @@ from .rooms import MAIN, Rooms
 from .skills import ALOUD, Answers, happened, on_its_own
 from .skills import Clock as SkillClock
 from .speaker import SpeakerID
+from .speakercall import FAILED, OVER, Asked, Desk, hold
 from .speech import StreamedReply, failed_at, mark_failed_at
 from .stt import BufferedSession, Session, Transcriber
 from .takes import MUTED, Take, TakeDesk, level
@@ -299,6 +301,8 @@ class Assistant:
         person: str | None = None,
         focus: RequestFocus | None = None,
         tv: TvWatch | None = None,
+        speaker_calls: Desk | None = None,
+        calls_folder: Path | None = None,
     ):
         """`phrase_folder`: where the short lines' audio is kept for this voice, so they survive an offline restart.
         `clock`: seconds, for when a line that failed to make is tried again. `elsewhere(reminder)`: True if a
@@ -308,9 +312,12 @@ class Assistant:
         (the Talk page), so what's said there never counts as said at home (home.Request.by_web); `person`: who's
         signed in on it, taken as who spoke in place of speaker ID (None: told by voice, as anywhere). `focus`: hearing
         only the person who woke it, over a TV ([extract], extract.RequestFocus). `tv`: the TVs in earshot of this
-        body's mic ([home] tvs): while one is on, a wake is greeted at once, and what it plays is paused meanwhile."""
+        body's mic ([home] tvs): while one is on, a wake is greeted at once, and what it plays is paused meanwhile.
+        `speaker_calls`: phone calls asked for, to be held on this body once the reply is said (speakercall.py), through
+        the phone service's socket in `calls_folder`."""
         self._focus_maker = focus
         self._tv = tv
+        self._speaker_calls, self._calls_folder = speaker_calls, calls_folder
         self.body = body
         self.room = room
         self.web, self.person = web, person
@@ -1168,6 +1175,13 @@ class Assistant:
                 continue
             if answered:
                 pardoned = False
+            if answered and self._speaker_calls and (call := self._speaker_calls.take()):
+                if self._on_speaker(call) or follow_up_s <= 0:
+                    return
+                heard = self.listen(start_timeout_s=follow_up_s, follow_up=True, expect=offered(self._last_reply))
+                if heard is None:
+                    return
+                continue
             if answered and self._closed:  # "thanks", "that's all": said goodbye, nothing more to listen for
                 print("(conversation ended)")
                 return
@@ -1185,6 +1199,30 @@ class Assistant:
                 heard = called_again()
             if heard is None:
                 return
+
+    def _on_speaker(self, asked: Asked) -> bool:
+        """A phone call on this room's own speaker, start to finish. False if there was none, and TARS said why."""
+        try:
+            how = hold(self.body, self.voice.sample_rate, asked, self._calls_folder, self._stop.is_set, self._is_muted)
+        except AudioDeviceError, BodyGone:
+            raise
+        except Exception as e:  # noqa: BLE001 - said: the call didn't happen
+            print(f"(speaker call: {e!r})")
+            how = FAILED
+        print(f"(speaker call: {how})")
+        if self._stop.is_set():
+            return True
+        if how == OVER:
+            self._chime()
+            return True
+        self._last_reply = unreached(asked.to)
+        if self.say(self._last_reply, keep=False):
+            self.brain.remember_said(self._last_reply)
+            self.journal.tars_said(self._last_reply)
+        return False
+
+    def _is_muted(self) -> bool:
+        return self.muted
 
     def _say_held(self, who: str | None) -> bool:
         """Says the messages waiting until `who` was heard, if any; True if one waits for an acknowledgement."""

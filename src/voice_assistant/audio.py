@@ -340,6 +340,7 @@ class Speaker:
         self.sample_rate = sample_rate
         self._rate = device_rate(device, "output", sample_rate)  # the device's: what the buffer holds
         self._echo = echo
+        self._prebuffer_s = prebuffer_s
         self._prebuffer_bytes = int(prebuffer_s * self._rate) * 2
         self._lock = threading.Lock()
         self._buffer = bytearray()
@@ -416,12 +417,14 @@ class Speaker:
         chunks: Iterable[bytes],
         sample_rate: int,
         on_first_audio: Callable[[], None] | None = None,
+        prebuffer_s: float | None = None,
     ) -> bool:
         """Play 16-bit mono PCM as it arrives, from its first sound, and return once its last sound has played: True
-        if stop() cut it short."""
+        if stop() cut it short. `prebuffer_s`: how much to have in hand before starting, for this play only."""
         if sample_rate != self.sample_rate:
             raise ValueError(f"Speaker runs at {self.sample_rate} Hz, got {sample_rate} Hz audio")
         with self._lock:
+            self._prebuffer_bytes = int((self._prebuffer_s if prebuffer_s is None else prebuffer_s) * self._rate) * 2
             self._buffer.clear()
             self._buffering = True
             self._input_done = False

@@ -118,10 +118,11 @@ class LocalBody:
         how = self.trigger.wait(self.mic, due=due)
         return Wake(how, self.trigger.last_audio, self.trigger.after_name)
 
-    def watch_name(self):
-        """Something to feed a recording to that tells when TARS's name is said in it (verify.NameWatch), or None."""
+    def watch_name(self, journal=None):
+        """Something to feed a recording to that tells when TARS's name is said in it (verify.NameWatch), or None.
+        `journal`: where what sounded like it is kept, if not where wakes are."""
         watch = getattr(self.trigger, "watch", None)
-        return watch() if watch else None
+        return watch(journal) if watch else None
 
     def record(self, **kw) -> Recorded | None:
         pcm = self.recorder.record(self.mic, **kw)

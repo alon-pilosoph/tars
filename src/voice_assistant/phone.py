@@ -44,9 +44,10 @@ import numpy as np
 
 from .audio import BLOCK_SAMPLES, Resampler
 from .bodylink import PHONE, PROTOCOL
-from .connecting import JOINED, Connector, Live, agreed, unreached
+from .connecting import JOINED, MAX_TALK_S, Connector, Live, agreed, unreached
 from .files import atomic_write
 from .ringing import Dialer, Ring, Ringing, got_it, others
+from .speakercall import ROOM_RATE, TALKING, Wire
 
 PHONE_RATE = 8000
 UNHEARD_BLOCKS = 125  # 10 s of the caller, kept until TARS is there
@@ -714,11 +715,42 @@ def make_app(
         while (await heard.get())[0] != "gone":
             pass
 
+    async def with_room(ws: WebSocket, stream: str, room: Wire) -> None:
+        """The call, with the speaker at home, until either hangs up."""
+        down = Resampler(ROOM_RATE, PHONE_RATE)
+        room.state(TALKING)
+
+        async def to_room() -> None:
+            while True:
+                said = json.loads(await ws.receive_text())
+                if said.get("event") == "media":
+                    room.audio(mulaw_decode(base64.b64decode(said["media"]["payload"], validate=True)).tobytes())
+                elif said.get("event") == "stop":
+                    return
+
+        async def to_phone() -> None:
+            while not room.gone.is_set():
+                try:
+                    pcm = await asyncio.to_thread(room.heard.get, True, 0.5)
+                except queue.Empty:
+                    continue
+                payload = base64.b64encode(mulaw_encode(down(np.frombuffer(pcm, np.int16)))).decode()
+                await ws.send_text(json.dumps({"event": "media", "streamSid": stream, "media": {"payload": payload}}))
+
+        tasks = [asyncio.create_task(t()) for t in (to_room, to_phone)]
+        await asyncio.wait(tasks, timeout=MAX_TALK_S, return_when=asyncio.FIRST_COMPLETED)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def put_through(ws: WebSocket, stream: str, sid: str, number: str, ring: Ring) -> bool:
         """A call TARS made to put someone through. True if it comes to them talking to TARS instead: the other one
         wasn't reached, and they gave the PIN to leave a message."""
         try:
             if not await ask_to_talk(ws, stream, ring):
+                return False
+            if ring.room:
+                await with_room(ws, stream, ring.room)
                 return False
             if ring.then is None:  # the other one: Twilio takes the call once `finished`, or it's hung up
                 await asyncio.to_thread(ring.finished.wait, JOIN_S)
@@ -951,7 +983,7 @@ def main() -> None:
                 reminders.add(news, VOICE)
 
         Caller(reminders, ringing, settings.called, in_voice, chats, how_it_went, kept).start()
-        if len(settings.called) > 1:
+        if settings.others:
             connector = Connector(settings.dialer, ringing, settings.called, in_voice, kept)
             Server(events.store.folder, connector.ops(), SOCKET)
         print(f"(phone: TARS can call {', '.join(settings.called)})", flush=True)
