@@ -6,7 +6,8 @@ In config.toml (or config.local.toml):
 
     [home.plugins.my_house]
     module = "examples.my_house"
-    grant = ["TUYA_LOCAL_KEY", "PURIFIER_ATOM_KEY", "home_assistant", "tv_agent", "devices", "announce", "tell"]
+    grant = ["TUYA_LOCAL_KEY", "PURIFIER_ATOM_KEY", "STREMIO_AUTH_KEY", "home_assistant", "tv_agent", "devices",
+             "announce", "tell"]
     blaster = { id = "bf0123456789abcdef", address = "192.168.1.50", version = "3.5", control_type = 2 }
 
     [[home.devices]]
@@ -55,13 +56,14 @@ from .direct_play import STREMIO_RULES, Catalog, FireTv
 from .ir import CODE_SETS, TESTED, Remote, tested_path
 from .purifier import ATOM_KEY, LOOPBACK, WATCH_FILE, Atom, Bluetooth, Purifier, Watch, restart_bridge
 from .screen import Screen
+from .stremio import AUTH_KEY, Stremio
 
 # What it needs, to be granted under [home.plugins.my_house] grant: the blaster's key, the Atom's key (a purifier out
 # of range), Home Assistant (the AC's light sensor), the Android TV agent, the other devices (a remote asks the Fire TV
 # whether the TV is on), saying aloud what the Fire TV did, and telling the maintainers when the purifier stops
-# answering. Never unlock.
+# answering; and the Stremio account's key, for its library. Never unlock.
 PLUGIN = Manifest(
-    version="1.1.0", needs=(TUYA_KEY, ATOM_KEY, "home_assistant", "tv_agent", "devices", "announce", "tell")
+    version="1.2.0", needs=(TUYA_KEY, ATOM_KEY, AUTH_KEY, "home_assistant", "tv_agent", "devices", "announce", "tell")
 )
 
 # What this house has learned, kept in the backup's snapshot: the AC's profile, its presses and what it was last sent,
@@ -156,6 +158,10 @@ def setup(settings: dict, context: Context) -> dict[str, Callable[[dict], Device
             raise ValueError('youtube is "youtube" or "smarttube", the app that plays YouTube')
         device = FireTv(spec["name"], box, agent, Catalog(), announce=context.announce or print, screen=screen)
         device.youtube = youtube
+        if key := context.secret(AUTH_KEY):  # without it, titles are found on IMDb
+            device.stremio = Stremio(key)
+            if context.background:
+                device.stremio.names()  # read now, for the first request spoken
         return device
 
     def purifier(spec: dict) -> Purifier:

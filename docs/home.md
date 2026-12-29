@@ -651,8 +651,9 @@ second doesn't load.
 - **`takes_temperature`**: true for a device whose `set` takes a temperature (an AC), so "AC to 23" is one of the
   [house commands on the Pi](#house-commands-on-the-pi).
 - **`actions`** may include the plugin's own ("boil"); the tool offers them. **`rules()`** adds anything the model
-  needs to use the kind well, once however many there are. **`slow()`** says "One moment." first. **`check()`** says
-  what `--check` should, as `Check(status, detail, fix)` lines.
+  needs to use the kind well, once however many there are. **`words()`** gives speech to text what people say to it
+  besides its name, like a library's titles. **`slow()`** says "One moment." first. **`check()`** says what `--check`
+  should, as `Check(status, detail, fix)` lines.
 - **`context`** has the project's folder (`root`, for files under `voice_data/`), `secret(name)` for a key in `.env`,
   Home Assistant (`hass`), `announce(line)` to say something later on its own, `tv_agent(box)`, and `devices`, every
   device made so far (Home Assistant's and the Android TVs first). `tell(text)` tells TARS's maintainers something in

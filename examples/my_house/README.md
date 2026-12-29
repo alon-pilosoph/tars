@@ -28,7 +28,7 @@ unlock_voices = ["alon"]
 
 [home.plugins.my_house]
 module = "examples.my_house"
-grant = ["TUYA_LOCAL_KEY", "PURIFIER_ATOM_KEY", "home_assistant", "tv_agent", "devices", "announce", "tell"]
+grant = ["TUYA_LOCAL_KEY", "PURIFIER_ATOM_KEY", "STREMIO_AUTH_KEY", "home_assistant", "tv_agent", "devices", "announce", "tell"]
 blaster = { id = "bf0123456789abcdef", address = "192.168.1.50", version = "3.5", control_type = 2 }
 
 [[home.devices]]
@@ -114,6 +114,27 @@ search suggestions (Stremio's add-ons go by IMDb's ids), its page opened by link
 stream chosen, and it's said to be playing only once the stick's media session says so. A series without an episode
 opens its page, and TARS asks which. Another app, or a title IMDb doesn't find, goes to the agent as usual, told how
 Stremio lists streams (the plugin's own rule for it). The title asked for is all that goes to IMDb.
+
+### The Stremio library
+
+With `STREMIO_AUTH_KEY` in `.env`, "play The Iron Giant" looks in the household's own Stremio library first
+(`stremio.py`), by all or part of the name, so it's the film they added and not another of that name. If several fit, TARS asks which. It
+then asks the account's stream add-ons for copies and picks one that starts soon: 1080p, up to 8 GB for a film or 3 GB
+for an episode, ready on a debrid service or well shared, and no cinema recordings or other languages' dubs. That very
+copy is opened from the beginning; if it doesn't start, the title's page is opened and its first stream chosen, as
+without the account. It never goes on from where it was left off: that place is cleared in the account before it plays,
+and if the stick says it's playing from further in all the same, it's cleared and started once more, and TARS says so if
+that didn't help. A title that isn't in the library is found on IMDb, and its copy chosen the same way.
+
+The key is a signed-in session's: sign in at [web.stremio.com](https://web.stremio.com) and take `auth.key` from
+`profile` in the page's local storage. It opens the whole account, so keep it in `.env` only; signing out there ends
+it. All TARS changes in the account is the place where a title it's about to play was left off. A plugin with a `grant`
+needs `STREMIO_AUTH_KEY` in it.
+
+It's put on in the background, Stremio opened and the copy chosen while the TV comes on (a link to a copy crashes
+Stremio if it's what starts it), and TARS speaks up only if something goes wrong; asking for something else, or pressing a button, stops it. Names get misheard, so the library's titles are given to
+speech to text to lean towards, and one that still isn't clear comes back to the model with the library's list, for it
+to choose from. "Streamio" is Stremio too.
 
 ### Live channels
 

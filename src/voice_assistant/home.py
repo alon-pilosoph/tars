@@ -282,6 +282,11 @@ class Device:
         Quick and never off the device itself: it's read before each reply."""
         return ""
 
+    def words(self) -> list[str]:
+        """Words people say to it besides its name (a library's titles), for speech to text to lean towards. At once
+        and never off the device: it's read as each request begins."""
+        return []
+
     def glance(self) -> str | None:
         """How it is, in a few words for a person reading the whole house at once (a chat's /home), without its
         name: "locked · battery 80%". None leaves it out (nothing can tell). By default, its status."""

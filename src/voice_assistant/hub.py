@@ -95,8 +95,8 @@ class LocalHub:
 
 # And the TV watch's (tvwatch.py): whether it's on, and pausing what it plays while someone talks to TARS.
 READS = (
-    "status", "what", "history", "past", "rules", "note", "glance", "power", "power_button", "modes", "mode", "slow",
-    "check", "stop", "sounding", "hush", "unhush",
+    "status", "what", "history", "past", "rules", "note", "words", "glance", "power", "power_button", "modes", "mode",
+    "slow", "check", "stop", "sounding", "hush", "unhush",
 )  # fmt: skip
 # What the home_assistant tool asks of Home Assistant (ha_tool.HAAccess, its door check, ha_setup.HASetup): reading it,
 # a service call, and its setup's own.
@@ -151,6 +151,9 @@ class HubDevice(Device):
 
     def note(self) -> str:
         return self._hub.ask(self._key, "note")
+
+    def words(self) -> list[str]:
+        return self._hub.ask(self._key, "words")
 
     def glance(self) -> str | None:
         return self._hub.ask(self._key, "glance")
