@@ -18,7 +18,7 @@ import httpx
 
 from .events import person_key
 from .files import atomic_write
-from .reminders import CALL, Reminders, line
+from .reminders import CALL, Reminders, call_line
 
 RING_S = 25  # how long the phone rings: past it, many go to voicemail
 ANSWER_S = 45.0  # from asking Twilio to its telling us it was answered
@@ -105,6 +105,8 @@ class Ringing:
                 print("(phone: nobody answered)", flush=True)
                 return False
             ring.over.wait(TELL_S)
+            if not ring.reached:
+                print("(phone: answered, but nobody said they got it, gave the PIN or heard it all)", flush=True)
             return ring.reached
         finally:
             with self._lock:
@@ -170,7 +172,7 @@ class Caller:
                 return
 
     def _call(self, r: dict, calls: list[float], now: float) -> None:
-        text = f"Hi, it's TARS. {line(r)} {HOW}"
+        text = f"{call_line(r)} {HOW}"
         try:
             said = self._voice(text)
         except Exception as e:  # noqa: BLE001 - Twilio's voice says it

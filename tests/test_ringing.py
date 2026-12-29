@@ -23,6 +23,7 @@ from voice_assistant.reminders import (
     NewReminder,
     Reminders,
     ReminderTools,
+    call_line,
 )
 from voice_assistant.ringing import Caller, Ringing, got_it
 
@@ -103,6 +104,42 @@ def test_the_model_is_offered_a_call_only_when_tars_can_make_one(reminders):
     assert "call" not in remind(None)["properties"] and "call" not in REMIND_TOOLS[0]["parameters"]["properties"]
 
 
+def test_a_call_with_no_reason_given_says_they_asked(reminders):
+    args = {"kind": "reminder", "text": None, "for": "Robin", "in_minutes": 0, "call": True}
+    tools = ReminderTools(reminders, calls="Robin")
+    change, _ = tools.call("remind", args, now=NOW)
+    tools.apply(change, "Robin")
+    assert call_line(reminders.active()[0]) == "Hi Robin, it's TARS. You asked me to call."
+    assert "needs something to say" in tools.call("remind", {**args, "call": False}, now=NOW)[1]
+
+
+@pytest.mark.parametrize(
+    "kw, said",
+    [
+        ({"text": "The oven is on.", "from_name": "robin"}, "The oven is on."),
+        (
+            {"kind": "message", "text": "dinner's ready", "from_name": "sam"},
+            "Sam asked me to tell you: dinner's ready.",
+        ),
+        ({"kind": "timer", "text": "pasta", "from_name": "robin"}, "Your pasta timer is done."),
+    ],
+)
+def test_what_is_said_as_they_pick_up(kw, said):
+    r = {"kind": "reminder", "for_name": "robin", **kw}
+    assert call_line(r) == f"Hi Robin, it's TARS. {said}"
+
+
+def test_cancelled_and_set_again_in_one_reply_it_is_set(reminders):
+    args = {"kind": "reminder", "text": "The oven is on.", "for": "Robin", "in_minutes": 0, "call": True}
+    tools = ReminderTools(reminders, calls="Robin")
+    change, _ = tools.call("remind", args, now=NOW)
+    tools.apply(change, "Robin")
+    cancel, _ = tools.call("cancel_reminder", {"id": reminders.active()[0]["id"]}, now=NOW + 20)
+    again, said = tools.call("remind", args, now=NOW + 20, pending=[cancel])
+    assert again is not None and said.startswith("set for")
+    assert tools.call("remind", args, now=NOW + 20, pending=[cancel, again])[0] is None  # but not twice
+
+
 # Making them
 
 
@@ -111,9 +148,7 @@ def test_one_they_took_is_acknowledged_and_can_be_put_off(reminders, tmp_path):
     caller(reminders, rings, tmp_path, [NOW]).step()
     r = reminders.get(i)
     assert (r["status"], r["acked_by"], r["acked_via"]) == (ACKNOWLEDGED, "Robin", CALL)
-    assert rings.said == [
-        ("Hi, it's TARS. Robin, a reminder: time to wake up. Say got it, or your PIN to talk.", b"wav")
-    ]
+    assert rings.said == [("Hi Robin, it's TARS. Time to wake up. Say got it, or your PIN to talk.", b"wav")]
     assert "you called Robin on the phone" in ReminderTools(reminders).note(NOW)
     assert reminders.snooze(i, 10, now=NOW) and reminders.get(i)["status"] == SCHEDULED
 

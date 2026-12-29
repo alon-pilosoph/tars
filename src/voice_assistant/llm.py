@@ -602,7 +602,9 @@ def _with_call(tool: dict, person: str) -> dict:
         "type": "boolean",
         "description": f"Call {person}'s phone and say it there, only when a call is asked for ('call me at seven', "
         f"'call me when the wash is done'). Only for {person}: give their name in for. Kind is reminder, and text is "
-        "why TARS is calling ('time to wake up'). For a call right now, in_minutes is 0.",
+        "what TARS tells them when they pick up, a whole sentence said to them ('It's time to wake up.', 'The wash is "
+        "done.'), never their own words back ('I want to talk'): null if they gave no reason. For a call right now, "
+        "in_minutes is 0.",
     }
     return {
         **tool,

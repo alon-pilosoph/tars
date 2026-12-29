@@ -60,6 +60,7 @@ MAX_TEXT = 300
 # One said on a call rings this many times, this far apart, and then goes to its person's chat.
 CALL_TRIES = 2
 CALL_AGAIN_S = 120.0
+ASKED_TO_CALL = "you asked me to call"  # why TARS calls, when they gave no reason
 # What line() says around a reminder's text ("Alon, a reminder from Stacey: "). A model setting one like a reminder in
 # the list it's shown copies it now and then, and TARS would then say it twice.
 SPOKEN_FRAME = re.compile(
@@ -504,6 +505,18 @@ def line(r: dict) -> str:
     return f"{head}: {_sentence(r['text'])}"
 
 
+def call_line(r: dict) -> str:
+    """What TARS says for it on a call, as soon as they pick up: who it is, and why it's calling."""
+    who = name(r["for_name"])
+    if r["kind"] == TIMER:
+        said = line({**r, "for_name": None})
+    else:
+        sender = r["from_name"] if person_key(r["from_name"]) != person_key(r["for_name"]) else None
+        text = _sentence(r["text"])
+        said = f"{name(sender)} asked me to tell you: {text}" if sender else text[:1].upper() + text[1:]
+    return f"Hi {who}, it's TARS. {said}"
+
+
 def says_line(r: dict) -> bool:
     """Whether this time it's said, or (a timer still ringing) only chimes."""
     return r["kind"] != TIMER or r["tries"] % SAY_TIMER_EVERY == 0
@@ -665,7 +678,7 @@ class ReminderTools:
         rows = []
         for r in posted:
             if r["channel"] == CALL:
-                rows.append(f'[{r["id"]}] you called {name(r["for_name"])} on the phone and said it: "{line(r)}"')
+                rows.append(f'[{r["id"]}] you called {name(r["for_name"])} on the phone and said: "{call_line(r)}"')
                 continue
             rows.append(f'[{r["id"]}] posted to {name(r["for_name"] or r["from_name"])}\'s Telegram chat: "{line(r)}"')
         for r in active:
@@ -742,7 +755,8 @@ class ReminderTools:
                 raise ValueError(f"TARS can only call {name(self.calls)}: give their name in for, if it's for them")
             if new.due is None:
                 raise ValueError("a call needs a time")
-            new = dataclasses.replace(new, for_name=self.calls)
+            text = new.text or (ASKED_TO_CALL if new.kind != TIMER else None)
+            new = dataclasses.replace(new, for_name=self.calls, text=text)
         new = self.reminders.check(new, self._voices(), now, self._phones())
         aloud = bool(args.get("aloud"))
         # They're home already: it's said in a minute, rather than once they've gone out and come back.
@@ -755,7 +769,7 @@ class ReminderTools:
         where = " aloud at home" if aloud else ""
         later = f'now, only confirm it in a few words; later, when it\'s due, TARS will say{where}: "{said}"'
         if call:
-            later = f'now, only confirm it in a few words; when it\'s due, TARS calls their phone and says: "{said}"'
+            later = "now, only confirm it in a few words; when it's due, TARS calls their phone and says why"
         if self._already_set(new, pending, call):
             return None, f"already set for {at}, nothing new set; {later}"
         return Change(ADD, reminder=new, asked_at=now, aloud=aloud, call=call), f"set for {at}; {later}"
@@ -765,7 +779,8 @@ class ReminderTools:
         about the same thing (any case or punctuation), due within SAME_TIME_S of it (or both when they're back), and
         both on a call or neither."""
         others = [(r.kind, r.text, r.for_name, r.due) for c in pending if (r := c.reminder) and c.call == call]
-        active = [r for r in self.reminders.active() if (r["channel"] == CALL) == call]
+        gone = {c.id for c in pending if c.action == CANCEL}  # "do it again": cancelled, and set again, in one reply
+        active = [r for r in self.reminders.active() if (r["channel"] == CALL) == call and r["id"] not in gone]
         others += [(r["kind"], r["text"], r["for_name"], r["due"]) for r in active]
         return any(
             kind == new.kind
