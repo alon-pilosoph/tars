@@ -11,7 +11,7 @@ import re
 import threading
 import time
 import types
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime
@@ -116,6 +116,7 @@ def _or_else(pieces: Iterable[str], default: str) -> Iterator[str]:
 # now." and nothing ever goes off.
 # What TARS can't do at all, unless what's set up says otherwise (OpenAIChat._cant).
 CANT_CALL = "make phone calls"
+CANT_CALL_OTHERS = "call anyone on the phone but {people}"
 CANT_MUSIC = "play music or sounds"
 CANT_HOUSE = "control anything in the house"
 CANT_UNLISTED = "work anything in the house the home tool doesn't list"
@@ -593,18 +594,30 @@ def quick_sending(links: str) -> Toolset:
     return Toolset([Tool(QUICK_SEND_TOOL, COLLECTS, _send)], rules, [CAN_SEND_NO_LINKS], [NEEDS_SENDING])
 
 
-def _with_call(tool: dict, person: str) -> dict:
-    """The remind tool, able to say it on a phone call TARS makes to `person`, the one it can call."""
+# With more than one person to call, one can have another called.
+OTHERS_CALL = (
+    " To call someone else for whoever is speaking ('call Sam and say I'm running late'), kind is message, for is "
+    "who's called, and text is what to tell them, as a whole sentence that makes sense after 'Robin asked me to tell "
+    "you' ('They're running late.'). If they didn't say what to tell them, ask."
+)
+
+
+def _either(people: Collection[str]) -> str:
+    return " or ".join(people)
+
+
+def _with_call(tool: dict, people: Collection[str]) -> dict:
+    """The remind tool, able to say it on a phone call TARS makes to one of `people`, whom it can call."""
     if tool["name"] != "remind":
         return tool
     parameters = tool["parameters"]
     call = {
         "type": "boolean",
-        "description": f"Call {person}'s phone and say it there, only when a call is asked for ('call me at seven', "
-        f"'call me when the wash is done'). Only for {person}: give their name in for. Kind is reminder, and text is "
-        "what TARS tells them when they pick up, a whole sentence said to them ('It's time to wake up.', 'The wash is "
-        "done.'), never their own words back ('I want to talk'): null if they gave no reason. For a call right now, "
-        "in_minutes is 0.",
+        "description": "Call their phone and say it there, only when a call is asked for ('call me at seven', "
+        f"'call me when the wash is done'). Only for {_either(people)}: give their name in for. Kind is reminder, and "
+        "text is what TARS tells them when they pick up, a whole sentence said to them ('It's time to wake up.', 'The "
+        "wash is done.'), never their own words back ('I want to talk'): null if they gave no reason. For a call right "
+        "now, in_minutes is 0." + OTHERS_CALL * (len(people) > 1),
     }
     return {
         **tool,
@@ -1129,6 +1142,7 @@ class OpenAIChat:
         """What TARS can't do at all, whichever model answers: worked out from what's set up, so it's never told it
         can't do what it can (play music with a Spotify device, work anything with all of Home Assistant)."""
         cfg, home = self._cfg, self._home
+        calls = self._reminders.calls if self._reminders else ()
         devices = home.devices.values() if home else []
         everything = bool(getattr(home, "ha", None))  # all of Home Assistant, not only the devices listed
         plays = everything or any(getattr(d, "kind", type(d).__name__) == "Spotify" for d in devices)
@@ -1137,7 +1151,7 @@ class OpenAIChat:
             [CANT_REMIND] * (not self._reminders)
             + [CANT_WEB] * (not cfg.web_search)
             + [CANT_SEND] * (not cfg.send)
-            + [CANT_CALL]
+            + [CANT_CALL_OTHERS.format(people=_either(calls)) if calls else CANT_CALL]
             + [CANT_MUSIC] * (not plays)
             + house
         )

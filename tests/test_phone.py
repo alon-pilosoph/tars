@@ -27,7 +27,7 @@ def until(check, wait_s=5.0):
         time.sleep(0.01)
 
 
-def client(ticket=lambda: "t", url="ws://127.0.0.1:1", gate=None):
+def client(ticket=lambda who: "t", url="ws://127.0.0.1:1", gate=None):
     return TestClient(make_app(SETTINGS, url, ticket, gate))
 
 
@@ -97,7 +97,9 @@ def pin_line(monkeypatch):
     monkeypatch.setattr(phone, "link_to_brain", lambda call, url, ticket, over: joined.set() or over.wait(5))
     ears, gate = Heard(), Gate("2468102")
     asking = {"pin": phone.wav(b"\0\0" * 8000, 8000)}
-    app = make_app(SETTINGS, "ws://127.0.0.1:1", lambda: "t", gate, asking, told.append, lambda: asks.append(1), ears)
+    app = make_app(
+        SETTINGS, "ws://127.0.0.1:1", lambda who: "t", gate, asking, told.append, lambda: asks.append(1), ears
+    )
     return TestClient(app), ears, gate, joined, told, asks
 
 
@@ -309,7 +311,7 @@ def test_a_call_through_to_the_brain(log):
     listener = BodyListener(
         BodyKeys(log.store).public_key, lambda h: welcome("r", 24000), host="127.0.0.1", redeem=tickets.redeem
     ).start()
-    web = client(lambda: tickets.issue("Robin"), f"ws://127.0.0.1:{listener.port}")
+    web = client(lambda who: tickets.issue("Robin"), f"ws://127.0.0.1:{listener.port}")
     token = re.search(r'value="([^"]+)"', post(web, "/voice"))[1]
     done = threading.Event()
     frame = base64.b64encode(b"\xff" * 160).decode()

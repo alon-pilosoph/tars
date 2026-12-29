@@ -599,22 +599,29 @@ def make_reminders(cfg: Config, household: Household, push_to_talk: bool):
     if push_to_talk or cfg.wake.mode == "push-to-talk" or household.reminders is None:
         return None
     voices = household.speaker_id.names if household.speaker_id else list
-    return reminder_tools(household.reminders, voices, household.presence, callable_person(cfg, household.root))
+    return reminder_tools(household.reminders, voices, household.presence, callable_people(cfg, household.root))
 
 
-def callable_person(cfg: Config, root: Path) -> str | None:
-    """Who TARS can call on the phone (docs/phone.md#tars-calling-you): TARS_PHONE_PERSON, once .env has what placing a
-    call needs. None: nobody."""
+def callable_people(cfg: Config, root: Path) -> list[str]:
+    """Whom TARS can call on the phone (docs/phone.md#tars-calling-you): TARS_PHONE_PERSON, then TARS_PHONE_OTHERS,
+    once .env has what placing a call needs."""
+    from .ringing import others
+
     env = dotenv_values(root / ".env")
     needed = ("TARS_PHONE_URL", "TWILIO_ACCOUNT_SID", "TARS_PHONE_NUMBER", "TARS_PHONE_PERSON")
     if not cfg.bodies.enabled or not all((env.get(n) or "").strip() for n in needed):
-        return None
-    return env["TARS_PHONE_PERSON"].strip()
+        return []
+    try:
+        more = others(env)
+    except ValueError as e:  # and voice-assistant-phone doesn't start with it
+        print(f"(phone: {e})", flush=True)
+        return []
+    return [env["TARS_PHONE_PERSON"].strip(), *more]
 
 
-def reminder_tools(reminders, voices, presence=None, calls=None):
+def reminder_tools(reminders, voices, presence=None, calls=()):
     """The brain's reminder tools, knowing people by `voices` (a callable) and, with `presence`, by their phone.
-    `calls`: who TARS can call (callable_person)."""
+    `calls`: whom TARS can call (callable_people)."""
     from .reminders import ReminderTools
 
     if presence is None:
