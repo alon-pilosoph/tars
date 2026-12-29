@@ -218,7 +218,8 @@ def test_only_what_takes_time_says_one_moment_first():
     device, _ = tv(Box())
     assert not device.slow("play", {"title": "channel 12"})
     assert not device.slow("play", {"title": "the news"})
-    assert device.slow("play", {"title": "Ratatouille (2007)"})
+    assert not device.slow("play", {"title": "Ratatouille (2007)"})  # in the background too
+    assert device.slow("play", {"title": "Ratatouille (2007)", "app": "netflix"})
 
 
 def test_the_model_is_told_how_to_ask_for_them():

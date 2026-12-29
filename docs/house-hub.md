@@ -63,7 +63,7 @@ share a process but not a connection. Text frames are JSON; there's no audio on 
 |---|---|---|
 | `call` | `id`, `device`, `action`, `args`, `request` (who asked, how, which room), `evidence` (for an unlock) | Do this; answer with what happened |
 | `stop` | `device` | Stop what the device is doing (the TV agent) |
-| `ask` | `id`, `what`: `status`, `history`, `past`, `glance`, `check` | A read |
+| `ask` | `id`, `what`: `status`, `history`, `past`, `glance`, `words`, `check` | A read |
 | `verify` | `id`, `evidence` | [The second check](#unlocking-checked-twice) for an unlock, before the call |
 
 | From the hub | Fields | Means |

@@ -47,13 +47,16 @@ class Screen:
         except httpx.HTTPError, ValueError, KeyError, TypeError:
             return ""
 
-    def on(self, stopped: threading.Event | None = None) -> bool:
+    def on(self, stopped: threading.Event | None = None, meanwhile: Callable[[], None] = lambda: None) -> bool:
         """The TV on, showing the Fire TV, with the soundbar on if the TV was off. Whether it turned the TV on. A TV
-        that doesn't answer with the Fire TV awake may be on and only unreachable, so the soundbar is left alone."""
+        that doesn't answer with the Fire TV awake may be on and only unreachable, so the soundbar is left alone.
+        `meanwhile`: called once it's known what was on, before the wait for the TV; it may wake the Fire TV."""
         tv, was = self._need_tv(), self.state()
         came_on = was != ON
         if came_on:
             certainly_off = was == STANDBY or not self.box.awake()
+        meanwhile()
+        if came_on:
             self._turn_on(tv, stopped)
             if certainly_off and (soundbar := self._soundbar()):
                 soundbar.send(POWER)

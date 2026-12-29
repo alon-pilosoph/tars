@@ -829,7 +829,8 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
 
     def household_words() -> list[str]:
         devices = [spoken_name(d) for d in home.devices.values()] if home else []
-        return ["TARS", *(speaker_id.names() if speaker_id else []), *devices]
+        said_to_them = [w for d in home.devices.values() for w in d.words()] if home else []
+        return ["TARS", *(speaker_id.names() if speaker_id else []), *devices, *said_to_them]
 
     if transcriber is not None:
         transcriber = HouseholdWords(transcriber, household_words)

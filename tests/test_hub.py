@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from voice_assistant.home import HomeError, HomeTools, Request
-from voice_assistant.hub import HubDevice, LocalHub, behind_hub
+from voice_assistant.home import Device, HomeError, HomeTools, Request
+from voice_assistant.hub import READS, HubDevice, LocalHub, behind_hub
 
 from .test_home import ALON, args, house
 
@@ -144,3 +144,10 @@ def test_what_happens_at_home_reaches_every_handler_and_one_that_fails_stops_non
     assert told == [(["alon"], "front door")] and "wasn't handled" in capsys.readouterr().out
     assert not events.wanted("home") and events.wanted("came_in")
     assert set(EVENTS) == {"home", "came_in", "said", "posted", "maintainers"}
+
+
+def test_everything_a_device_can_say_goes_through_the_hub():
+    """One left out would answer as a device that has nothing to say, and nobody would notice."""
+    methods = {name for name, it in vars(Device).items() if callable(it) and not name.startswith("_")}
+    assert methods <= vars(HubDevice).keys()
+    assert methods - {"call"} == set(READS)
