@@ -190,10 +190,10 @@ def test_what_fails_is_said_and_what_waited_is_forgotten_at_a_restart(desk, tmp_
 
 def test_every_tool_tars_has_is_named_as_it_is():
     """SAFE goes by names: one that's renamed would quietly start waiting, and these are the ones meant to."""
-    from voice_assistant import feeds, ha_tool, llm, memory, myself, skills
+    from voice_assistant import connecting, feeds, ha_tool, llm, memory, myself, skills
 
     specs = [feeds.FEEDS_TOOL, ha_tool.TOOL, memory.MEMORY_TOOL, myself.TOOL, skills.SKILLS_TOOL, llm.SEND_TOOL,
-             *llm.REMIND_TOOLS]  # fmt: skip
+             *llm.REMIND_TOOLS, connecting.Connect(["Robin", "Sam"], None).tool]  # fmt: skip
     named = {s["name"]: s for s in specs}
     for name, actions in approvals.SAFE.items():
         if name in named and actions:

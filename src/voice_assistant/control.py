@@ -33,10 +33,11 @@ class Refused(RuntimeError):
 
 
 class Server:
-    """Serves `ops` on the folder's socket from a thread of its own, until close()."""
+    """Serves `ops` on the folder's socket (`name`: the phone's service has one of its own) from a thread of its own,
+    until close()."""
 
-    def __init__(self, folder: Path, ops: dict[str, Op]):
-        self.path = folder / SOCKET
+    def __init__(self, folder: Path, ops: dict[str, Op], name: str = SOCKET):
+        self.path = folder / name
         self.path.unlink(missing_ok=True)  # left by an assistant that didn't close it
         ops_ = ops
 
@@ -67,12 +68,12 @@ class Server:
         self.path.unlink(missing_ok=True)
 
 
-def ask(folder: Path, op: str, timeout_s: float = TIMEOUT_S, **args) -> dict:
+def ask(folder: Path, op: str, timeout_s: float = TIMEOUT_S, socket_name: str = SOCKET, **args) -> dict:
     """The assistant's answer to `op`. Raises Unavailable if nothing answers, Refused if it says no."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout_s)
-            s.connect(str(folder / SOCKET))
+            s.connect(str(folder / socket_name))
             s.sendall(json.dumps({"op": op, **args}).encode() + b"\n")
             data = b""
             while not data.endswith(b"\n") and len(data) < MOST_BYTES:

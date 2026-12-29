@@ -598,7 +598,7 @@ def quick_sending(links: str) -> Toolset:
 OTHERS_CALL = (
     " To call someone else for whoever is speaking ('call Sam and say I'm running late'), kind is message, for is "
     "who's called, and text is what to tell them, as a whole sentence that makes sense after 'Robin asked me to tell "
-    "you' ('They're running late.'). If they didn't say what to tell them, ask."
+    "you' ('They're running late.'). If they didn't say what to tell them, they want to talk to them: that's connect."
 )
 
 

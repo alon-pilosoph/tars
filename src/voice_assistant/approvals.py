@@ -37,6 +37,7 @@ SAFE: Mapping[str, frozenset[str] | None] = {
     "read_page": ANY,
     "browse": ANY,
     "send": ANY,
+    "connect": ANY,  # only rings people of the household, who are asked before they're put through
     "cancel_reminder": ANY,
     "snooze_reminder": ANY,
     "memory": frozenset({"remember", "recall", "list"}),

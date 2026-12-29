@@ -61,7 +61,7 @@ recorded: their words are kept in the conversations, not their audio. The audio 
 
 A call's caller is known by a PIN, so it does less than a voice at home. What a call may do straight away is listed
 ([`approvals.py`](../src/voice_assistant/approvals.py)): work the house's devices, feeds, look things up, send
-things to the TARS page, the caller's own timers and reminders, remember something, read about TARS. Anything else
+things to the TARS page, put them through to someone, the caller's own timers and reminders, remember something, read about TARS. Anything else
 (TARS's settings and wishes, automations, changes through Home Assistant, forgetting something, a message or reminder
 for someone else, any new tool) is posted to the caller's Telegram chat with Approve and Cancel, shown whole, and done
 when they tap, for 10 minutes, on the call or after it. With no chat, it's refused. The browser's own approval before
@@ -89,7 +89,7 @@ holder's phone. A call is a reminder said on the phone rather than aloud or in a
   late." Robin is told how it went, in their Telegram chat or, without one, aloud at home: Sam got it, or wasn't reached
   and where it went instead.
 - **Limits:** only `TARS_PHONE_PERSON`, on the first number in `TARS_PHONE_ALLOWED`, and `TARS_PHONE_OTHERS`; one call
-  at a time, none while a call is going on, 10 in 24 hours, and none for something due over 15 minutes ago. What a call
+  at a time, none while a call is going on, 20 in 24 hours, and none for something due over 15 minutes ago. What a call
   can't do goes to the chat.
 - **Whoever picks up hears why it's calling**, before any PIN, so it's not the place for a secret. A voicemail may
   record it. A voicemail that cuts the call off itself after the whole line was said is taken for someone hanging up.
@@ -102,6 +102,25 @@ the number is in a Twilio region other than the US, that region's API host, as `
 (`api.dublin.ie1.twilio.com` for Ireland; `TWILIO_AUTH_TOKEN` must be that region's too). The country called has to be allowed in
 the Twilio console's voice geographic permissions. Then restart `voice-assistant`, `voice-assistant-telegram` and
 `voice-assistant-phone`. Without them TARS isn't told it can call, and never offers to.
+
+## Putting two people through
+
+"Connect me to Sam", or "call Sam", from home, a chat or a call with TARS: TARS rings both and joins the calls
+([`connecting.py`](../src/voice_assistant/connecting.py)). It needs two people TARS can call.
+
+1. At home or in a chat, whoever asked is rung first: "Hi Robin, it's TARS. Say okay, and I'll get Sam on the line."
+   They wait with a ringing tone. On a call with TARS already, they stay on it, and can go on talking to TARS.
+2. The other one is rung: "Hi Sam, it's TARS. I have Robin for you. Say okay, and I'll put them through." Okay, yes, or
+   any key; anything else, a voicemail included, is no. If whoever asked hangs up, the ringing stops.
+3. Twilio joins the two calls (a conference of two), and TARS is on neither: what they say doesn't come here. It ends
+   when either hangs up, or after four hours.
+
+Not reached, whoever asked is told so, and can leave a message: on a call with TARS by just saying it, otherwise once
+they've given the PIN.
+
+The one asked for sees TARS's number. Both calls are Twilio's to charge, for as long as they last, and both count
+towards the 20 a day. Someone who had TARS call them with a reminder, and is put through on that call, has the half
+hour that call may last.
 
 ## Setting it up
 
