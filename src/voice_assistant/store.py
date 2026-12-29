@@ -196,7 +196,7 @@ TABLES = {
     acked_at REAL,
     acked_by TEXT,                   -- the recognized voice; NULL = unknown voice, or the web UI
     acked_via TEXT,                  -- voice | web | telegram
-    channel TEXT NOT NULL DEFAULT 'voice', -- where it's said: voice (aloud at home) | telegram (to their chat)
+    channel TEXT NOT NULL DEFAULT 'voice', -- where it's said: voice (aloud) | telegram (their chat) | phone (a call)
     reported TEXT,                   -- set in a chat, said aloud: the last status told back to that chat
     kept_aloud INTEGER NOT NULL DEFAULT 0  -- 1: Telegram couldn't post it, so it stays aloud whoever's out
 )""",

@@ -800,7 +800,7 @@ def test_without_reminders_tars_says_it_cant_set_timers(tmp_path):
 
 
 def test_a_reminder_list_that_cant_be_read_never_costs_a_reply():
-    tools = types.SimpleNamespace(note=raising(OSError("disk")))
+    tools = types.SimpleNamespace(note=raising(OSError("disk")), calls=None)
     brain = OpenAIChat(fake_openai_chat(lambda m: "Hi."), LLMConfig(), reminders=tools)
     assert "".join(brain.stream_reply("hi")) == "Hi."
 

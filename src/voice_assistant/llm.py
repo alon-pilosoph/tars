@@ -593,6 +593,27 @@ def quick_sending(links: str) -> Toolset:
     return Toolset([Tool(QUICK_SEND_TOOL, COLLECTS, _send)], rules, [CAN_SEND_NO_LINKS], [NEEDS_SENDING])
 
 
+def _with_call(tool: dict, person: str) -> dict:
+    """The remind tool, able to say it on a phone call TARS makes to `person`, the one it can call."""
+    if tool["name"] != "remind":
+        return tool
+    parameters = tool["parameters"]
+    call = {
+        "type": "boolean",
+        "description": f"Call {person}'s phone and say it there, only when a call is asked for ('call me at seven', "
+        f"'call me when the wash is done'). Only for {person}: give their name in for. Kind is reminder, and text is "
+        "why TARS is calling ('time to wake up'). For a call right now, in_minutes is 0.",
+    }
+    return {
+        **tool,
+        "parameters": {
+            **parameters,
+            "required": [*parameters["required"], "call"],
+            "properties": {**parameters["properties"], "call": call},
+        },
+    }
+
+
 def reminding(reminders: ReminderTools, specs: Sequence[dict]) -> Toolset:
     """The reminder tools (`specs`: REMIND_TOOLS, or a chat's), over `reminders`, which checks each call: what it asks
     to change goes on the turn, and is made once the reply is kept. Their rules come with the acks'
@@ -607,6 +628,8 @@ def reminding(reminders: ReminderTools, specs: Sequence[dict]) -> Toolset:
 
         return call
 
+    if reminders.calls:
+        specs = [_with_call(spec, reminders.calls) for spec in specs]
     failed = "error: couldn't reach the reminders ({e!r})"
     tools = [Tool(spec, COLLECTS, calling(spec["name"]), failed) for spec in specs]
     return Toolset(tools, can=[CAN_REMIND], needs=[NEEDS_REMINDING])
@@ -1991,7 +2014,7 @@ def _not_a_reminder(call, request: Request) -> bool:
     except json.JSONDecodeError:
         return False
     heard = request.heard.strip()
-    if not isinstance(args, dict) or not heard:
+    if not isinstance(args, dict) or not heard or args.get("call"):  # "call me at seven"
         return False
     if args.get("kind") == "timer":
         return bool(args.get("text")) and not ASKED_FOR_A_TIMER.search(heard)

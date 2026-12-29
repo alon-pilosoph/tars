@@ -22,6 +22,7 @@ from .wiring import (
     ask_to_say,
     brains,
     browse_tool,
+    callable_person,
     chat_brain_config,
     chat_home,
     device_keeper,
@@ -441,7 +442,7 @@ def telegram(cfg: Config, root: Path) -> None:
     if household.reminders is not None:
         voiceprints = root / cfg.speaker.voiceprints
         names = (lambda: voiceprint_names(voiceprints)) if cfg.speaker.enabled else list
-        tools = reminder_tools(household.reminders, names, presence)
+        tools = reminder_tools(household.reminders, names, presence, callable_person(cfg, root))
     told: list = []  # the TelegramTars, once made: how a task on the TV went is posted through it
 
     def announce(line: str) -> None:

@@ -599,16 +599,28 @@ def make_reminders(cfg: Config, household: Household, push_to_talk: bool):
     if push_to_talk or cfg.wake.mode == "push-to-talk" or household.reminders is None:
         return None
     voices = household.speaker_id.names if household.speaker_id else list
-    return reminder_tools(household.reminders, voices, household.presence)
+    return reminder_tools(household.reminders, voices, household.presence, callable_person(cfg, household.root))
 
 
-def reminder_tools(reminders, voices, presence=None):
-    """The brain's reminder tools, knowing people by `voices` (a callable) and, with `presence`, by their phone."""
+def callable_person(cfg: Config, root: Path) -> str | None:
+    """Who TARS can call on the phone (docs/phone.md#tars-calling-you): TARS_PHONE_PERSON, once .env has what placing a
+    call needs. None: nobody."""
+    env = dotenv_values(root / ".env")
+    needed = ("TARS_PHONE_URL", "TWILIO_ACCOUNT_SID", "TARS_PHONE_NUMBER", "TARS_PHONE_PERSON")
+    if not cfg.bodies.enabled or not all((env.get(n) or "").strip() for n in needed):
+        return None
+    return env["TARS_PHONE_PERSON"].strip()
+
+
+def reminder_tools(reminders, voices, presence=None, calls=None):
+    """The brain's reminder tools, knowing people by `voices` (a callable) and, with `presence`, by their phone.
+    `calls`: who TARS can call (callable_person)."""
     from .reminders import ReminderTools
 
     if presence is None:
-        return ReminderTools(reminders, voices=voices)
-    return ReminderTools(reminders, voices=voices, phones=lambda: presence.phones, is_home=presence.board.is_home)
+        return ReminderTools(reminders, voices=voices, calls=calls)
+    phones, is_home = (lambda: presence.phones), presence.board.is_home
+    return ReminderTools(reminders, voices=voices, phones=phones, is_home=is_home, calls=calls)
 
 
 def house_commands(cfg: Config, root: Path, home):

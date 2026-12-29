@@ -313,8 +313,8 @@ export interface Reminder {
   last_said: number | null;
   acked_at: number | null;
   acked_by: string | null; // the recognized voice; null: an unknown voice, or the page
-  acked_via: "voice" | "web" | "telegram" | null;
-  channel: "voice" | "telegram"; // where it's said: aloud at home, or in its person's Telegram chat
+  acked_via: "voice" | "web" | "telegram" | "phone" | null;
+  channel: "voice" | "telegram" | "phone"; // where it's said: aloud at home, in its person's Telegram chat, or on a call
   says: string; // what TARS says
 }
 

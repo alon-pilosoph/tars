@@ -102,8 +102,13 @@ them on a port of its own; off (the default), nothing listens.
   a one-time ticket, so it never unlocks (`Request.by_web`), and what's not on a short list of what a call may do waits
   for Approve in the caller's Telegram chat, shown whole (`approvals.py`); a tool added later waits too until it's
   listed. Calls aren't recorded; their audio passes through Twilio and Deepgram.
+  TARS's own calls ([ringing.py](phone.md#tars-calling-you)) go to one number, from `.env`, never one a model gives, at
+  most 10 in 24 hours. `/answered` answers only a request Twilio signed, for the call being made, once. Whoever picks
+  up hears the reminder's text and nothing else without the PIN, whose wrong tries count towards the same lock.
 - **Tests:** `tests/test_phone.py::test_only_twilio_and_only_an_allowed_caller`,
   `::test_wrong_pins_lock_it_and_a_token_is_good_once_for_its_own_call`, `::test_audio_without_a_token_is_closed`;
+  `tests/test_ringing.py::test_only_the_call_being_made_is_answered_for_and_once`,
+  `::test_a_wrong_pin_is_counted_and_told`;
   `tests/test_approvals.py::test_anything_else_waits_for_a_tap_and_is_then_done_once`,
   `::test_only_the_chat_that_was_asked_may_answer`, `::test_a_made_up_tap_reaches_nothing`.
 - **A stolen key** (copied off the body): at home, its holder can be that room's body. They can talk to TARS as

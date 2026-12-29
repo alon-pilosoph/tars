@@ -35,6 +35,7 @@ CANCELLABLE = ACTIVE
 SNOOZABLE = (*ACTIVE, MISSED)  # a missed one can be put off and tried again
 VOICE, WEB, TELEGRAM = "voice", "web", "telegram"  # how one was set or acknowledged; VOICE and TELEGRAM are also
 # where it's said: aloud at home, or in its person's Telegram chat
+CALL = "phone"  # where one is said too: on a call TARS makes to its person (ringing.py), who can say "got it" there
 ADD, CANCEL, SNOOZE = "add", "cancel", "snooze"  # a Change
 
 # Reminders and messages are said again every 5 minutes, 4 times at most. A timer rings like a kitchen timer until
@@ -56,6 +57,9 @@ POSTED_WITHIN_S = 60 * 60.0
 # Said later than this after its time (TARS was off, or busy in a long conversation), a reminder says when it was due.
 LATE_S = 90.0
 MAX_TEXT = 300
+# One said on a call rings this many times, this far apart, and then goes to its person's chat.
+CALL_TRIES = 2
+CALL_AGAIN_S = 120.0
 # What line() says around a reminder's text ("Alon, a reminder from Stacey: "). A model setting one like a reminder in
 # the list it's shown copies it now and then, and TARS would then say it twice.
 SPOKEN_FRAME = re.compile(
@@ -112,13 +116,15 @@ class Reminders:
     ) -> int:
         """Raises ValueError, saying what's wrong, for anything that can't be done. `voices` and `phones`: the names
         TARS knows by voice and by phone, one of which waiting until someone's back needs. `channel`: where it's said,
-        VOICE or TELEGRAM."""
+        VOICE, TELEGRAM or CALL."""
         now = time.time() if now is None else now
         r = self.check(new, voices, now, phones)
-        if channel not in (VOICE, TELEGRAM):
-            raise ValueError(f"it can be said aloud or on Telegram, not {channel!r}")
-        if channel == TELEGRAM and r.due is None:
+        if channel not in (VOICE, TELEGRAM, CALL):
+            raise ValueError(f"it can be said aloud, on Telegram or on a call, not {channel!r}")
+        if channel != VOICE and r.due is None:
             raise ValueError("waiting until someone's back needs their voice, so it's said aloud")
+        if channel == CALL:  # a timer doesn't ring a phone every 10 s, and a call nobody took is tried again
+            r = dataclasses.replace(r, needs_ack=True, repeat_every_s=CALL_AGAIN_S, max_tries=CALL_TRIES)
         return self.store.write(
             "INSERT INTO reminders (created, kind, text, for_name, from_name, set_via, conversation_id, due, "
             "needs_ack, repeat_every_s, max_tries, status, next_at, channel) "
@@ -200,7 +206,7 @@ class Reminders:
         )
 
     def active(self, channel: str | None = None) -> list[dict]:
-        """`channel`: only those said there (VOICE or TELEGRAM); None for all."""
+        """`channel`: only those said there (VOICE, TELEGRAM or CALL); None for all."""
         only = " AND channel=?" if channel else ""
         return self.store.rows(
             f"SELECT * FROM reminders WHERE status IN ({_marks(ACTIVE)}){only} ORDER BY coalesce(next_at, 1e18), id",
@@ -208,10 +214,12 @@ class Reminders:
         )
 
     def posted(self, since: float) -> list[dict]:
-        """Posted to their Telegram chat since `since`, and not changed since: the most recently posted last."""
+        """Posted to their Telegram chat, or said on a call they took, since `since`, and not changed since: the most
+        recent last."""
         return self.store.rows(
-            "SELECT * FROM reminders WHERE status=? AND channel=? AND last_said > ? ORDER BY last_said, id",
-            (SAID, TELEGRAM, since),
+            "SELECT * FROM reminders WHERE ((status=? AND channel=?) OR (status=? AND channel=?)) AND last_said > ? "
+            "ORDER BY last_said, id",
+            (SAID, TELEGRAM, ACKNOWLEDGED, CALL, since),
         )
 
     def waiting(self) -> list[dict]:
@@ -312,6 +320,16 @@ class Reminders:
             (TELEGRAM, reminder_id, VOICE, *ACTIVE),
         )
 
+    def not_reached(self, reminder_id: int, chat: bool, now: float | None = None) -> bool:
+        """One to be said on a call that couldn't be: due now in its person's Telegram chat (`chat`), or aloud at home,
+        with its tries to come."""
+        now = time.time() if now is None else now
+        return self._change(
+            "UPDATE reminders SET channel=?, kept_aloud=?, status=?, tries=0, next_at=? WHERE id=? AND channel=? "
+            f"AND status IN ({_marks(ACTIVE)})",
+            (TELEGRAM if chat else VOICE, int(not chat), SCHEDULED, now, reminder_id, CALL, *ACTIVE),
+        )
+
     def arrived(self, name: str, at: float, sooner: bool = False) -> list[int]:
         """`name` just came home ([presence]): their messages waiting until they're back are due at `at`, said aloud
         like any reminder, unless they're heard first. `sooner`: ones already due later (their phone came home a
@@ -347,14 +365,14 @@ class Reminders:
 
     def snooze(self, reminder_id: int, minutes: float, now: float | None = None) -> bool:
         """Said again in `minutes`, as if new: it gets its full number of tries again. One posted to a chat can be
-        too: posted again then."""
+        too, posted again then, and one said on a call: they're called again."""
         now = time.time() if now is None else now
         if not (math.isfinite(minutes) and 0 < minutes <= MAX_AHEAD_S / 60):
             raise ValueError("snooze for a positive number of minutes")
         return self._change(
             "UPDATE reminders SET status=?, tries=0, next_at=? WHERE id=? "
-            f"AND (status IN ({_marks(SNOOZABLE)}) OR (status=? AND channel=?))",
-            (SCHEDULED, now + minutes * 60, reminder_id, *SNOOZABLE, SAID, TELEGRAM),
+            f"AND (status IN ({_marks(SNOOZABLE)}) OR (status=? AND channel=?) OR (status=? AND channel=?))",
+            (SCHEDULED, now + minutes * 60, reminder_id, *SNOOZABLE, SAID, TELEGRAM, ACKNOWLEDGED, CALL),
         )
 
     def cancel(self, reminder_id: int) -> bool:
@@ -451,7 +469,7 @@ class Clock:
 
 
 def snoozable(r: dict) -> bool:
-    return r["status"] in SNOOZABLE or (r["status"] == SAID and r["channel"] == TELEGRAM)
+    return r["status"] in SNOOZABLE or (r["status"], r["channel"]) in ((SAID, TELEGRAM), (ACKNOWLEDGED, CALL))
 
 
 def _marks(values: tuple) -> str:
@@ -535,6 +553,7 @@ class Change:
     minutes: float | None = None
     asked_at: float = 0.0  # when the model asked: an ADD due "now" mustn't count as passed by the time it's kept
     aloud: bool = False  # asked for in a chat, to be said aloud at home rather than posted there
+    call: bool = False  # to be said on a call TARS makes to its person
 
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -621,11 +640,14 @@ class ReminderTools:
         voices: Callable[[], Collection[str]] = lambda: (),
         phones: Callable[[], Collection[str]] = lambda: (),
         is_home: Callable[[str], bool] = lambda who: False,
+        calls: str | None = None,
     ):
         """`voices`: the names TARS knows by voice; `phones`: those it knows by their phone ([presence] people, when
         the routers can be asked). A message can wait until either one is back. `is_home(name)`: whether their phone
-        says they're home now, when a message for when they're back is left: then it's said in a minute."""
+        says they're home now, when a message for when they're back is left: then it's said in a minute. `calls`: who
+        TARS can call on the phone (TARS_PHONE_PERSON); None: nobody."""
         self.reminders, self._voices, self._phones, self._is_home = reminders, voices, phones, is_home
+        self.calls = calls
 
     def _back(self, who: str) -> str:
         """When a message waiting for `who` is said."""
@@ -633,8 +655,8 @@ class ReminderTools:
         return f"when {name(who)} is next heard{' or comes home' * phone}"
 
     def note(self, now: float | None = None) -> str:
-        """The active reminders, and those just posted to a chat, by number, for the instructions; "" if there are
-        none."""
+        """The active reminders, and those just posted to a chat or said on a call, by number, for the instructions;
+        "" if there are none."""
         now = time.time() if now is None else now
         active = self.reminders.active()
         posted = self.reminders.posted(now - POSTED_WITHIN_S)
@@ -642,6 +664,9 @@ class ReminderTools:
             return ""
         rows = []
         for r in posted:
+            if r["channel"] == CALL:
+                rows.append(f'[{r["id"]}] you called {name(r["for_name"])} on the phone and said it: "{line(r)}"')
+                continue
             rows.append(f'[{r["id"]}] posted to {name(r["for_name"] or r["from_name"])}\'s Telegram chat: "{line(r)}"')
         for r in active:
             at = when(r["next_at"], now) if r["next_at"] is not None else self._back(r["for_name"])
@@ -650,6 +675,8 @@ class ReminderTools:
                 if r["status"] == WAITING
                 else "not said yet"
             )
+            if r["channel"] == CALL:
+                state = "you'll call them on the phone with it"
             rows.append(f'[{r["id"]}] {at}: "{line(r)}" ({state})')
         note = "Timers, reminders and messages set now (answer questions about them from this list):\n" + "\n".join(
             rows
@@ -707,6 +734,15 @@ class ReminderTools:
             due=due,
             needs_ack=bool(args.get("wait_for_ack", True)),
         )
+        call = bool(args.get("call"))
+        if call:
+            if not self.calls:
+                raise ValueError("TARS can't call anyone on the phone here")
+            if not new.for_name or person_key(known_as(new.for_name, [self.calls])) != person_key(self.calls):
+                raise ValueError(f"TARS can only call {name(self.calls)}: give their name in for, if it's for them")
+            if new.due is None:
+                raise ValueError("a call needs a time")
+            new = dataclasses.replace(new, for_name=self.calls)
         new = self.reminders.check(new, self._voices(), now, self._phones())
         aloud = bool(args.get("aloud"))
         # They're home already: it's said in a minute, rather than once they've gone out and come back.
@@ -718,15 +754,19 @@ class ReminderTools:
         at = when(due, now) if due is not None else self._back(new.for_name)
         where = " aloud at home" if aloud else ""
         later = f'now, only confirm it in a few words; later, when it\'s due, TARS will say{where}: "{said}"'
-        if self._already_set(new, pending):
+        if call:
+            later = f'now, only confirm it in a few words; when it\'s due, TARS calls their phone and says: "{said}"'
+        if self._already_set(new, pending, call):
             return None, f"already set for {at}, nothing new set; {later}"
-        return Change(ADD, reminder=new, asked_at=now, aloud=aloud), f"set for {at}; {later}"
+        return Change(ADD, reminder=new, asked_at=now, aloud=aloud, call=call), f"set for {at}; {later}"
 
-    def _already_set(self, new: NewReminder, pending: Collection[Change]) -> bool:
+    def _already_set(self, new: NewReminder, pending: Collection[Change], call: bool = False) -> bool:
         """Whether `new` is one that's active, or asked for earlier in the reply: the same kind, for the same person,
-        about the same thing (any case or punctuation), due within SAME_TIME_S of it (or both when they're back)."""
-        others = [(r.kind, r.text, r.for_name, r.due) for c in pending if (r := c.reminder)]
-        others += [(r["kind"], r["text"], r["for_name"], r["due"]) for r in self.reminders.active()]
+        about the same thing (any case or punctuation), due within SAME_TIME_S of it (or both when they're back), and
+        both on a call or neither."""
+        others = [(r.kind, r.text, r.for_name, r.due) for c in pending if (r := c.reminder) and c.call == call]
+        active = [r for r in self.reminders.active() if (r["channel"] == CALL) == call]
+        others += [(r["kind"], r["text"], r["for_name"], r["due"]) for r in active]
         return any(
             kind == new.kind
             and _words(text) == _words(new.text)
@@ -745,7 +785,7 @@ class ReminderTools:
         channel: str = VOICE,
     ) -> None:
         """Makes a change once its turn is kept. A reminder set by voice (or `via` Telegram) is from whoever set it;
-        `channel`: where a new one is said."""
+        `channel`: where a new one is said, if not on a call."""
         if change.action == ADD:
             new = dataclasses.replace(change.reminder, from_name=from_name)
             self.reminders.add(
@@ -755,7 +795,7 @@ class ReminderTools:
                 phones=self._phones(),
                 conversation_id=conversation_id,
                 now=change.asked_at or None,
-                channel=channel,
+                channel=CALL if change.call else channel,
             )
         elif change.action == CANCEL:
             self.reminders.cancel(change.id)

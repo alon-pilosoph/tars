@@ -178,6 +178,7 @@ export function reminderEnded(r: Reminder) {
       const at = r.acked_at != null ? ` ${when(r.acked_at)}` : "";
       if (r.acked_via === "web") return `Got it on this page${at}.`;
       if (r.acked_via === "telegram") return `${personName(r.acked_by ?? "Someone")} said “got it” on Telegram${at}.`;
+      if (r.acked_via === "phone") return `${personName(r.acked_by ?? "Someone")} was told on a call${at}.`;
       return `${r.acked_by ? personName(r.acked_by) : "An unknown voice"} said “got it”${at}.`;
     }
     case "said":
@@ -200,7 +201,9 @@ export function reminderSetVia(r: Reminder) {
 
 /** Where one still to come is said, when that isn't aloud at home (once said, reminderEnded says where). */
 export function reminderWhere(r: Reminder) {
-  return r.channel === "telegram" && r.status === "scheduled" ? " It's sent on Telegram, not said aloud." : "";
+  if (r.status !== "scheduled") return "";
+  if (r.channel === "phone") return " TARS calls their phone with it.";
+  return r.channel === "telegram" ? " It's sent on Telegram, not said aloud." : "";
 }
 
 export function reminderFor(r: Reminder) {
