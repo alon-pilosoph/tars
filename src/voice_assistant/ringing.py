@@ -24,7 +24,7 @@ RING_S = 25  # how long the phone rings: past it, many go to voicemail
 ANSWER_S = 45.0  # from asking Twilio to its telling us it was answered
 TELL_S = 90.0  # from its being answered to knowing whether they heard it
 MAX_CALL_S = 1900  # a little past phone.MAX_CALL_S
-MAX_A_DAY = 10
+MAX_A_DAY = 20
 TOO_LATE_S = 15 * 60.0  # due longer ago than this (the service was off), nobody expects the phone to ring
 EVERY_S = 2.0
 REST_S = 30.0  # after the table fails
@@ -43,6 +43,7 @@ def got_it(text: str) -> bool:
     return bool(SURELY.intersection(said)) and all(w in SURELY or w in ALSO for w in said)
 
 
+CALL_ID = re.compile(r"CA\w+")
 NUMBER = re.compile(r"\+[1-9]\d{6,14}")
 
 
@@ -75,18 +76,34 @@ class Dialer:
     answered: str
     host: str = "api.twilio.com"
 
-    def __call__(self, to: str) -> None:
-        """Raises RuntimeError, with Twilio's own reason, when it isn't placed."""
-        fields = {"From": self.number, "To": to, "Url": self.answered, "Timeout": RING_S, "TimeLimit": MAX_CALL_S}
-        url = f"https://{self.host}/2010-04-01/Accounts/{self.account}/Calls.json"
+    def __call__(self, to: str, lasts_s: int = MAX_CALL_S) -> str:
+        """The call's id. Raises RuntimeError, with Twilio's own reason, when it isn't placed."""
+        fields = {"From": self.number, "To": to, "Url": self.answered, "Timeout": RING_S, "TimeLimit": lasts_s}
+        return str(self._post("Calls.json", fields).get("sid", ""))
+
+    def change(self, call: str, **fields) -> None:
+        """Changes a call going on: what it does next (Twiml), or that it's over. Raises RuntimeError as well."""
+        if not CALL_ID.fullmatch(call):
+            raise RuntimeError("Twilio gave no id for the call")
+        self._post(f"Calls/{call}.json", fields)
+
+    def hang_up(self, call: str) -> None:
+        """Ends it, ringing or answered; one that's over already is fine."""
+        try:
+            self.change(call, Status="completed")
+        except RuntimeError as e:
+            print(f"(phone: couldn't hang up: {e})", flush=True)
+
+    def _post(self, what: str, fields: dict) -> dict:
+        url = f"https://{self.host}/2010-04-01/Accounts/{self.account}/{what}"
         try:
             r = httpx.post(url, data=fields, auth=(self.account, self.token), timeout=15)
         except httpx.HTTPError as e:
             raise RuntimeError(f"Twilio couldn't be reached ({type(e).__name__})") from None
-        if r.is_success:
-            return
         try:
             said = r.json()
+            if r.is_success:
+                return said
             why = f"{said.get('code')}: {said.get('message')}"
         except ValueError, AttributeError:
             why = "no reason given"
@@ -95,33 +112,48 @@ class Dialer:
 
 class Ring:
     """One call being made, to the number `to`: what it says, in TARS's voice (`line`, a WAV file) or, without it, in
-    Twilio's."""
+    Twilio's. `asks`: whether they'll be put through to someone (connecting.py), not told something; `then(call)`: what
+    to do once they will, on a call held meanwhile, for `other`; `second`: it's the other one, rung while the first
+    waits."""
 
-    def __init__(self, to: str, text: str, line: bytes | None):
-        self.to, self.text, self.line = to, text, line
+    def __init__(self, to: str, text: str, line: bytes | None, asks: bool = False, lasts_s: int = MAX_CALL_S):
+        self.to, self.text, self.line, self.asks, self.lasts_s = to, text, line, asks, lasts_s
+        self.sid = ""  # the call's id, once it's placed
+        self.then: Callable[[str], str] | None = None
+        self.other, self.second = "", False
+        self.finished = threading.Event()  # nothing more to wait for: a call held may end
         self.answered, self.over = threading.Event(), threading.Event()
         self.reached = False
 
     def done(self, reached: bool) -> None:
+        """What came of it. Said before it's answered (nobody waits for it any more), it isn't answered."""
         self.reached = reached
         self.over.set()
+        self.answered.set()
 
 
 class Ringing:
     """The call being made, between the thread making it and the server, which is told when it's answered."""
 
     def __init__(self, dialer: Dialer):
-        self._dialer, self._lock = dialer, threading.Lock()
+        self._dialer, self._lock, self._one = dialer, threading.Lock(), threading.Lock()
         self._now: Ring | None = None
         self.busy = False  # a call is going on, either way (phone.py says)
 
     def ring(self, to: str, text: str, line: bytes | None) -> bool:
         """Calls `to`, and whether they were reached: known as soon as they have been, though they may talk on."""
-        ring = Ring(to, text, line)
+        return self.make(Ring(to, text, line))
+
+    def make(self, ring: Ring) -> bool:
+        """`ring`, one at a time: a second waits for the first to be over."""
+        with self._one:
+            return self._make(ring)
+
+    def _make(self, ring: Ring) -> bool:
         with self._lock:
             self._now = ring
         try:
-            self._dialer(to)
+            ring.sid = self._dialer(ring.to, ring.lasts_s) or ""
             if not ring.answered.wait(ANSWER_S):
                 print("(phone: nobody answered)", flush=True)
                 return False
@@ -133,14 +165,31 @@ class Ringing:
             with self._lock:
                 self._now = None
 
-    def picked_up(self, to: str) -> Ring | None:
-        """The call being made to `to`, once: None if there's none, or it was answered already."""
+    def picked_up(self, to: str, beside: bool = False) -> Ring | None:
+        """The call being made to `to`, once: None if there's none, or it was answered already. `beside`: a call is
+        going on, so only the second of two being put through is."""
         with self._lock:
             ring = self._now
-            if ring is None or to != ring.to or ring.answered.is_set():
+            if ring is None or to != ring.to or ring.answered.is_set() or (beside and not ring.second):
                 return None
             ring.answered.set()
             return ring
+
+
+def calls_today(kept: Path, now: float) -> list[float]:
+    """When TARS called in the last day, as kept in the file `kept`."""
+    if not kept.exists():
+        return []
+    try:
+        return [t for t in json.loads(kept.read_text()) if now - DAY_S < t]
+    except (OSError, ValueError, TypeError) as e:
+        print(f"(phone: couldn't read {kept}: {e!r})", flush=True)
+        return []
+
+
+def count_call(kept: Path, calls: list[float], now: float) -> None:
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(kept, json.dumps([*calls, now]))
 
 
 class Caller:
@@ -190,7 +239,7 @@ class Caller:
                 self._give_up(r, "it's for nobody TARS can call")
             elif self._ringing.busy:
                 return
-            elif len(calls := self._calls(now)) >= MAX_A_DAY:
+            elif len(calls := calls_today(self._kept, now)) >= MAX_A_DAY:
                 self._give_up(r, f"that's {MAX_A_DAY} calls in a day")
             else:
                 self._call(r, calls, now)
@@ -203,9 +252,7 @@ class Caller:
         except Exception as e:  # noqa: BLE001 - Twilio's voice says it
             print(f"(phone: couldn't say why it's calling in TARS's voice: {e!r})", flush=True)
             said = None
-        # Counted before it rings: stopped halfway, it doesn't ring over and over.
-        self._kept.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(self._kept, json.dumps([*calls, now]))
+        count_call(self._kept, calls, now)  # before it rings: stopped halfway, it doesn't ring over and over
         self._reminders.said(r["id"], now)
         who = r["for_name"]
         print(f"(phone: calling {who} with reminder {r['id']})", flush=True)
@@ -237,13 +284,3 @@ class Caller:
             self._tell(r["from_name"], f'{how}: "{r["text"]}"')
         except Exception as e:  # noqa: BLE001 - only the news of it
             print(f"(phone: couldn't say how the call went: {e!r})", flush=True)
-
-    def _calls(self, now: float) -> list[float]:
-        """When TARS called in the last day."""
-        if not self._kept.exists():
-            return []
-        try:
-            return [t for t in json.loads(self._kept.read_text()) if now - DAY_S < t]
-        except (OSError, ValueError, TypeError) as e:
-            print(f"(phone: couldn't read {self._kept}: {e!r})", flush=True)
-            return []

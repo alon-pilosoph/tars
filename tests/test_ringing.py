@@ -276,7 +276,7 @@ class Line:
         monkeypatch.setattr(phone, "REPLY_S", 0.4)
         self.settings = Settings.read(env)
         self.ears, self.gate, self.placed = Heard(), Gate("2468"), threading.Event()
-        dialer = type("D", (), {"__call__": lambda _, to: self.placed.set()})()
+        dialer = type("D", (), {"__call__": lambda _, to, lasts_s: self.placed.set()})()
         self.ringing = Ringing(dialer)
 
         def ticket(who):

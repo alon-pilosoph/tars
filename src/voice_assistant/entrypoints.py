@@ -39,6 +39,7 @@ from .wiring import (
     make_brain,
     make_browser_client,
     make_chat_when_out,
+    make_connect,
     make_continuity,
     make_errands,
     make_event_log,
@@ -462,6 +463,8 @@ def telegram(cfg: Config, root: Path) -> None:
     wishes = household.wishes  # one, with one GitHub client, for the offers, the taps and following
     myself = household.myself
 
+    connect = make_connect(cfg, root, events.store.folder)
+
     def chat_brain():
         browse = browse_tool(cfg, queue, "telegram")
         return make_brain(
@@ -476,7 +479,7 @@ def telegram(cfg: Config, root: Path) -> None:
             feeds=feeds,
             skills=skills,
             myself=myself,
-            tools=[p] if (p := make_pages(cfg, events, browse)) else [],
+            tools=[t for t in (make_pages(cfg, events, browse), connect) if t],
             memory=household.memory,
         )
 
@@ -817,7 +820,8 @@ def run(cfg: Config, push_to_talk: bool, root: Path) -> None:
         offer_welcome(skills)
     myself = household.myself
     tools = {"reminders": reminders, "home": home, "browser": browser, "feeds": household.feeds, "skills": skills,
-             "myself": myself, "pages": make_pages(cfg, events, browser), "memory": household.memory}  # fmt: skip
+             "myself": myself, "pages": make_pages(cfg, events, browser), "memory": household.memory,
+             "connect": make_connect(cfg, root, events.store.folder if events else None)}  # fmt: skip
     transcriber, brain, voice = make_pipeline(cfg, root, **tools)
     commands = house_commands(cfg, root, home)
     from .display import lights_out

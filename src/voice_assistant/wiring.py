@@ -1104,7 +1104,7 @@ def ask_to_say(folder: Path, text: str) -> None:
 
 
 def brains(cfg: Config, root: Path, typed: bool = False, reminders=None, home=None, browser=None, feeds=None,
-           skills=None, myself=None, pages=None, memory=None) -> Callable[[], Brain]:  # fmt: skip
+           skills=None, myself=None, pages=None, memory=None, connect=None) -> Callable[[], Brain]:  # fmt: skip
     """What makes the brain make_pipeline makes, with the same tools: one for each room (rooms.py), whose
     conversations are their own."""
     env = root / ".env"
@@ -1126,7 +1126,7 @@ def brains(cfg: Config, root: Path, typed: bool = False, reminders=None, home=No
         feeds=feeds,
         skills=skills,
         myself=myself,
-        tools=[pages] if pages else [],
+        tools=[t for t in (pages, connect) if t],
         memory=memory,
     )
 
@@ -1216,13 +1216,15 @@ def make_pipeline(
     myself=None,
     pages=None,
     memory=None,
+    connect=None,
 ):
     """The cloud stages, as config.toml picks them: (transcriber, brain, voice); no transcriber for typed questions.
     With `reminders` (a ReminderTools), the brain can set them and knows what's set; with `home` (a HomeTools), it
     can work the devices in the house; with `browser` (browser/errands.py's BrowseTool), it can send TARS on errands;
     with `feeds` (feeds.py), it reads and manages the RSS feeds people follow; with `skills` (skills.py), it's taught
     skills and preferences, and knows them; with `myself` (myself.py), it knows itself; with `pages` (pages.py), it
-    reads the page a link goes to; with `memory` (memory.py), it knows each person and the household."""
+    reads the page a link goes to; with `memory` (memory.py), it knows each person and the household;
+    with `connect` (connecting.py), it puts people through to each other on the phone."""
     from .stt import (
         PARAKEET_FOLDER,
         DeepgramTranscriber,
@@ -1236,7 +1238,7 @@ def make_pipeline(
     keys = env_keys(env)
     cfg, _ = with_keys(cfg, keys)
     client = make_openai_client(env) if OPENAI_KEY in keys else None
-    brain = brains(cfg, root, typed, reminders, home, browser, feeds, skills, myself, pages, memory)()
+    brain = brains(cfg, root, typed, reminders, home, browser, feeds, skills, myself, pages, memory, connect)()
     voice = make_voice(cfg, env, client, root)
     if typed:
         return None, brain, voice
@@ -1504,6 +1506,20 @@ def make_pages(cfg: Config, events, browse=None):
     from .pages import make
 
     return make(events, browse, configured(cfg.web.allowed_hosts, cfg.home.url))
+
+
+def make_connect(cfg: Config, root: Path, folder: Path | None):
+    """The connect tool (connecting.py): two people put through to each other, by the phone's service. None unless
+    there are two TARS can call. `folder`: the event log's."""
+    from functools import partial
+
+    from . import control
+    from .connecting import SOCKET, Connect
+
+    people = callable_people(cfg, root)
+    if folder is None or not cfg.reminders.enabled or len(people) < 2:
+        return None
+    return Connect(people, partial(control.ask, folder, socket_name=SOCKET))
 
 
 def make_brain(client, llm: LLMConfig, env: Path, reminders=None, **channel):
