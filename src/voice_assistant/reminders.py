@@ -513,7 +513,10 @@ def call_line(r: dict) -> str:
     else:
         sender = r["from_name"] if person_key(r["from_name"]) != person_key(r["for_name"]) else None
         text = _sentence(r["text"])
-        said = f"{name(sender)} asked me to tell you: {text}" if sender else text[:1].upper() + text[1:]
+        if sender and r["text"] == ASKED_TO_CALL:
+            said = f"{name(sender)} asked me to call you."
+        else:
+            said = f"{name(sender)} asked me to tell you: {text}" if sender else text[:1].upper() + text[1:]
     return f"Hi {who}, it's TARS. {said}"
 
 
@@ -653,12 +656,12 @@ class ReminderTools:
         voices: Callable[[], Collection[str]] = lambda: (),
         phones: Callable[[], Collection[str]] = lambda: (),
         is_home: Callable[[str], bool] = lambda who: False,
-        calls: str | None = None,
+        calls: Collection[str] = (),
     ):
         """`voices`: the names TARS knows by voice; `phones`: those it knows by their phone ([presence] people, when
         the routers can be asked). A message can wait until either one is back. `is_home(name)`: whether their phone
-        says they're home now, when a message for when they're back is left: then it's said in a minute. `calls`: who
-        TARS can call on the phone (TARS_PHONE_PERSON); None: nobody."""
+        says they're home now, when a message for when they're back is left: then it's said in a minute. `calls`: whom
+        TARS can call on the phone (wiring.callable_people)."""
         self.reminders, self._voices, self._phones, self._is_home = reminders, voices, phones, is_home
         self.calls = calls
 
@@ -751,12 +754,16 @@ class ReminderTools:
         if call:
             if not self.calls:
                 raise ValueError("TARS can't call anyone on the phone here")
-            if not new.for_name or person_key(known_as(new.for_name, [self.calls])) != person_key(self.calls):
-                raise ValueError(f"TARS can only call {name(self.calls)}: give their name in for, if it's for them")
+            whom = person_key(known_as(new.for_name, self.calls))
+            who = next((c for c in self.calls if person_key(c) == whom), None)
+            if who is None:
+                can = " or ".join(name(c) for c in self.calls)
+                raise ValueError(f"TARS can only call {can}: give their name in for, if it's for them")
             if new.due is None:
                 raise ValueError("a call needs a time")
-            text = new.text or (ASKED_TO_CALL if new.kind != TIMER else None)
-            new = dataclasses.replace(new, for_name=self.calls, text=text)
+            # A message with nothing in it is still refused: they asked to have someone else told something.
+            text = new.text or (ASKED_TO_CALL if new.kind == REMINDER else None)
+            new = dataclasses.replace(new, for_name=who, text=text)
         new = self.reminders.check(new, self._voices(), now, self._phones())
         aloud = bool(args.get("aloud"))
         # They're home already: it's said in a minute, rather than once they've gone out and come back.

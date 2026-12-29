@@ -38,7 +38,8 @@ how many answers were interrupted, resumed, ignored, started early, or finished 
 
 ## Who may call
 
-1. Twilio's signature on every request, and only numbers in `TARS_PHONE_ALLOWED`. A caller's number can be faked, so:
+1. Twilio's signature on every request, and only numbers in `TARS_PHONE_ALLOWED` and `TARS_PHONE_OTHERS`. A caller's
+   number can be faked, so:
 2. a PIN of at least 4 digits, said aloud or keyed (keys need no `#`), so it works from a car. The call's audio
    comes to `phone.py` at once, and TARS's voice asks for the PIN on it; Flux hears it there, digit by digit or as a
    time is said ("eleven oh four" is 1104), in a turn or two, and TARS joins the call only once it's right, about a
@@ -66,6 +67,12 @@ for someone else, any new tool) is posted to the caller's Telegram chat with App
 when they tap, for 10 minutes, on the call or after it. With no chat, it's refused. The browser's own approval before
 an order is the same as ever.
 
+### More than one person
+
+`TARS_PHONE_OTHERS` ("Sam=+15550122, Kim=+15550133", each by their sign-in name) lets others call TARS and be called by
+it. The PIN is the same for everyone; the number says who it is, so a call from Sam's phone is Sam's, whoever holds it.
+Wrong PINs, from any number, are told to `TARS_PHONE_PERSON`, who alone can unlock calls.
+
 ## TARS calling you
 
 "Call me at seven to wake me up", "call me when the washing's done", or "call me" in a chat: TARS rings the PIN
@@ -78,14 +85,17 @@ holder's phone. A call is a reminder said on the phone rather than aloud or in a
   the call; the PIN, said or keyed, lets them talk, as on a call of theirs. Hanging up after hearing it counts as got it.
 - **Not reached** (no answer, busy, a voicemail, or somebody who said neither): it's called once more two minutes
   later, then what it was for goes to their Telegram chat, or, with no chat, is said aloud at home.
-- **Limits:** only `TARS_PHONE_PERSON`, on the first number in `TARS_PHONE_ALLOWED`; one call at a time, none while a
-  call is going on, 10 in 24 hours, and none for something due over 15 minutes ago. What a call can't do goes to
-  the chat.
+- **Someone else:** "call Sam and say I'm running late" rings Sam, with "Robin asked me to tell you: They're running
+  late." Robin is told how it went, in their Telegram chat or, without one, aloud at home: Sam got it, or wasn't reached
+  and where it went instead.
+- **Limits:** only `TARS_PHONE_PERSON`, on the first number in `TARS_PHONE_ALLOWED`, and `TARS_PHONE_OTHERS`; one call
+  at a time, none while a call is going on, 10 in 24 hours, and none for something due over 15 minutes ago. What a call
+  can't do goes to the chat.
 - **Whoever picks up hears why it's calling**, before any PIN, so it's not the place for a secret. A voicemail may
   record it. A voicemail that cuts the call off itself after the whole line was said is taken for someone hanging up.
 
 Anyone who can set a reminder can have TARS call that person: someone at home, or in another chat. On a phone call,
-someone other than the PIN's holder can't be called at all.
+having someone else called [waits for a tap](#what-waits-for-a-tap).
 
 To turn it on, add to `.env`: `TWILIO_ACCOUNT_SID`, `TARS_PHONE_NUMBER` (TARS's own, with `+` and the country code) and, if
 the number is in a Twilio region other than the US, that region's API host, as `TWILIO_API_HOST`

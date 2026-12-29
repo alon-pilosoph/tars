@@ -1,16 +1,16 @@
 """The calls TARS makes (docs/phone.md#tars-calling-you): a reminder asked for as a call ("call me at seven") rings its
 person's phone when it's due. Part of the phone's service: phone.py answers for the call once it's picked up.
 
-Only the PIN's holder is called, on one number from .env, one call at a time and MAX_A_DAY a day. A call that doesn't
-reach them is tried once more (reminders.CALL_TRIES), and then what it was for goes to their Telegram chat, or, with
-none, is said aloud at home.
+Only the PIN's holder and the people in TARS_PHONE_OTHERS are called, each on one number from .env, one call at a time
+and MAX_A_DAY a day. A call that doesn't reach them is tried once more (reminders.CALL_TRIES), and then what it was for
+goes to their Telegram chat, or, with none, is said aloud at home. Whoever has someone else called is told how it went.
 """
 
 import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,7 +18,7 @@ import httpx
 
 from .events import person_key
 from .files import atomic_write
-from .reminders import CALL, Reminders, call_line
+from .reminders import CALL, Reminders, call_line, name
 
 RING_S = 25  # how long the phone rings: past it, many go to voicemail
 ANSWER_S = 45.0  # from asking Twilio to its telling us it was answered
@@ -43,21 +43,41 @@ def got_it(text: str) -> bool:
     return bool(SURELY.intersection(said)) and all(w in SURELY or w in ALSO for w in said)
 
 
+NUMBER = re.compile(r"\+[1-9]\d{6,14}")
+
+
+def others(env: Mapping[str, str | None]) -> dict[str, str]:
+    """TARS_PHONE_OTHERS ("Sam=+15550122, Kim=+15550133"): who else may call and be called, and their number.
+    ValueError for anything else, and for a name or a number that's there twice, or is the PIN holder's."""
+    people: dict[str, str] = {}
+    names = {person_key(env.get("TARS_PHONE_PERSON"))}
+    numbers = {n.strip() for n in (env.get("TARS_PHONE_ALLOWED") or "").split(",")}
+    for entry in filter(None, (e.strip() for e in (env.get("TARS_PHONE_OTHERS") or "").split(","))):
+        who, _, number = (part.strip() for part in entry.partition("="))
+        if not who or not NUMBER.fullmatch(number):
+            raise ValueError("TARS_PHONE_OTHERS must be like Sam=+15550122, Kim=+15550133")
+        if person_key(who) in names or number in numbers:
+            raise ValueError(f"TARS_PHONE_OTHERS: {who}'s name or number is there already")
+        names.add(person_key(who))
+        numbers.add(number)
+        people[who] = number
+    return people
+
+
 @dataclass(frozen=True)
 class Dialer:
-    """Places a call with Twilio, from TARS's number to its person's; `answered` is asked what to do once it's
-    answered. `host`: the API of the region the number's calls and the token are in."""
+    """Places a call with Twilio, from TARS's number; `answered` is asked what to do once it's answered. `host`: the
+    API of the region the number's calls and the token are in."""
 
     account: str
     token: str = field(repr=False)
     number: str
-    to: str
     answered: str
     host: str = "api.twilio.com"
 
-    def __call__(self) -> None:
+    def __call__(self, to: str) -> None:
         """Raises RuntimeError, with Twilio's own reason, when it isn't placed."""
-        fields = {"From": self.number, "To": self.to, "Url": self.answered, "Timeout": RING_S, "TimeLimit": MAX_CALL_S}
+        fields = {"From": self.number, "To": to, "Url": self.answered, "Timeout": RING_S, "TimeLimit": MAX_CALL_S}
         url = f"https://{self.host}/2010-04-01/Accounts/{self.account}/Calls.json"
         try:
             r = httpx.post(url, data=fields, auth=(self.account, self.token), timeout=15)
@@ -74,10 +94,11 @@ class Dialer:
 
 
 class Ring:
-    """One call being made: what it says, in TARS's voice (`line`, a WAV file) or, without it, in Twilio's."""
+    """One call being made, to the number `to`: what it says, in TARS's voice (`line`, a WAV file) or, without it, in
+    Twilio's."""
 
-    def __init__(self, text: str, line: bytes | None):
-        self.text, self.line = text, line
+    def __init__(self, to: str, text: str, line: bytes | None):
+        self.to, self.text, self.line = to, text, line
         self.answered, self.over = threading.Event(), threading.Event()
         self.reached = False
 
@@ -94,13 +115,13 @@ class Ringing:
         self._now: Ring | None = None
         self.busy = False  # a call is going on, either way (phone.py says)
 
-    def ring(self, text: str, line: bytes | None) -> bool:
-        """Calls, and whether they were reached: known as soon as they have been, though they may talk on."""
-        ring = Ring(text, line)
+    def ring(self, to: str, text: str, line: bytes | None) -> bool:
+        """Calls `to`, and whether they were reached: known as soon as they have been, though they may talk on."""
+        ring = Ring(to, text, line)
         with self._lock:
             self._now = ring
         try:
-            self._dialer()
+            self._dialer(to)
             if not ring.answered.wait(ANSWER_S):
                 print("(phone: nobody answered)", flush=True)
                 return False
@@ -116,28 +137,32 @@ class Ringing:
         """The call being made to `to`, once: None if there's none, or it was answered already."""
         with self._lock:
             ring = self._now
-            if ring is None or to != self._dialer.to or ring.answered.is_set():
+            if ring is None or to != ring.to or ring.answered.is_set():
                 return None
             ring.answered.set()
             return ring
 
 
 class Caller:
-    """Calls with each reminder due on a call. `voice(text)`: it said in TARS's voice, as a WAV file. `chat`: whether
-    its person has a Telegram chat, for what a call couldn't tell them. `kept`: when it called, for MAX_A_DAY."""
+    """Calls with each reminder due on a call. `people`: whom it can call, and their numbers. `voice(text)`: it said in
+    TARS's voice, as a WAV file. `chats`: who has a Telegram chat, for what a call couldn't tell them. `tell(person,
+    text)`: tells whoever had someone else called how it went. `kept`: when it called, for MAX_A_DAY."""
 
     def __init__(
         self,
         reminders: Reminders,
         ringing: Ringing,
-        person: str,
+        people: Mapping[str, str],
         voice: Callable[[str], bytes],
-        chat: bool,
+        chats: Collection[str],
+        tell: Callable[[str, str], None],
         kept: Path,
         clock: Callable[[], float] = time.time,
     ):
-        self._reminders, self._ringing, self._person, self._voice = reminders, ringing, person, voice
-        self._chat, self._kept, self._clock = chat, kept, clock
+        self._reminders, self._ringing, self._voice, self._tell = reminders, ringing, voice, tell
+        self._numbers = {person_key(who): number for who, number in people.items()}
+        self._chats = {person_key(who) for who in chats}
+        self._kept, self._clock = kept, clock
 
     def start(self) -> None:
         def loop() -> None:
@@ -161,8 +186,8 @@ class Caller:
                 self._give_up(r, "they weren't reached")
             elif now - r["next_at"] > TOO_LATE_S:
                 self._give_up(r, "it was due too long ago")
-            elif person_key(r["for_name"]) != person_key(self._person):
-                self._give_up(r, "it isn't for whom TARS can call")
+            elif person_key(r["for_name"]) not in self._numbers:
+                self._give_up(r, "it's for nobody TARS can call")
             elif self._ringing.busy:
                 return
             elif len(calls := self._calls(now)) >= MAX_A_DAY:
@@ -182,22 +207,36 @@ class Caller:
         self._kept.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(self._kept, json.dumps([*calls, now]))
         self._reminders.said(r["id"], now)
-        print(f"(phone: calling {self._person} with reminder {r['id']})", flush=True)
+        who = r["for_name"]
+        print(f"(phone: calling {who} with reminder {r['id']})", flush=True)
         try:
-            reached = self._ringing.ring(text, said)
+            reached = self._ringing.ring(self._numbers[person_key(who)], text, said)
         except RuntimeError as e:
             print(f"(phone: {e})", flush=True)
             reached = False
         if reached:
-            self._reminders.ack(r["id"], self._person, CALL)
+            self._reminders.ack(r["id"], who, CALL)
             print(f"(phone: reminder {r['id']} said on the call)", flush=True)
+            self._told(r, f"{name(who)} got your message on the phone")
         elif r["tries"] + 1 >= r["max_tries"]:
             self._give_up(r, "they weren't reached")
 
     def _give_up(self, r: dict, why: str) -> None:
-        if self._reminders.not_reached(r["id"], self._chat, self._clock()):
-            where = "goes to their Telegram chat" if self._chat else "is said aloud at home"
+        chat = person_key(r["for_name"]) in self._chats
+        if self._reminders.not_reached(r["id"], chat, self._clock()):
+            where = "goes to their Telegram chat" if chat else "is said aloud at home"
             print(f"(phone: reminder {r['id']} {where}: {why})", flush=True)
+            instead = "I'm sending it to their Telegram chat" if chat else "I'm saying it aloud at home"
+            self._told(r, f"I couldn't reach {name(r['for_name'] or 'them')} on the phone, so {instead}")
+
+    def _told(self, r: dict, how: str) -> None:
+        """Tells whoever had someone else called how it went, if it's known who that was."""
+        if person_key(r["from_name"]) in (None, person_key(r["for_name"])):
+            return
+        try:
+            self._tell(r["from_name"], f'{how}: "{r["text"]}"')
+        except Exception as e:  # noqa: BLE001 - only the news of it
+            print(f"(phone: couldn't say how the call went: {e!r})", flush=True)
 
     def _calls(self, now: float) -> list[float]:
         """When TARS called in the last day."""

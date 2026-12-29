@@ -7,14 +7,15 @@ voice and heard here, by Deepgram's Flux, or keyed, and only then does the audio
 by a one-time ticket as the Talk page is. So a call is
 never "at home": nothing said on it unlocks a door, and nothing TARS says by itself goes to it.
 
-TARS makes calls too, to the PIN's holder alone (ringing.py): why it's calling is said as soon as they pick up, "got it"
-ends it, and the PIN lets them talk to TARS, as on a call of theirs.
+TARS makes calls too, to the PIN's holder and TARS_PHONE_OTHERS (ringing.py): why it's calling is said as soon as they
+pick up, "got it" ends it, and the PIN lets them talk to TARS, as on a call of theirs.
 
 Settings are in .env: TWILIO_AUTH_TOKEN, TARS_PHONE_URL (this server's public https:// address), TARS_PHONE_ALLOWED
 (the caller's number, +E.164; commas between several), TARS_PHONE_PIN (4 digits or more), TARS_PHONE_PERSON (who the
 PIN's holder is; empty: told by voice). To make calls: TWILIO_ACCOUNT_SID and TARS_PHONE_NUMBER (TARS's own), and
-TWILIO_API_HOST if the number isn't in Twilio's US region; the first of TARS_PHONE_ALLOWED is called. Only /voice,
-/answered and /audio are served, on 127.0.0.1: a tunnel reaches it.
+TWILIO_API_HOST if the number isn't in Twilio's US region; the first of TARS_PHONE_ALLOWED is called.
+TARS_PHONE_OTHERS ("Sam=+15550122"): others who may call, with the same PIN, and be called; the number says who it is.
+Only /voice, /answered and /audio are served, on 127.0.0.1: a tunnel reaches it.
 """
 
 import asyncio
@@ -32,7 +33,8 @@ import time
 import wave
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import parse_qsl, urlsplit
@@ -43,7 +45,7 @@ import numpy as np
 from .audio import BLOCK_SAMPLES, Resampler
 from .bodylink import PHONE, PROTOCOL
 from .files import atomic_write
-from .ringing import Dialer, Ring, Ringing, got_it
+from .ringing import Dialer, Ring, Ringing, got_it, others
 
 PHONE_RATE = 8000
 UNHEARD_BLOCKS = 125  # 10 s of the caller, kept until TARS is there
@@ -183,6 +185,12 @@ class Settings:
     pin: str
     person: str | None = None
     dialer: Dialer | None = None  # to make calls
+    others: dict[str, str] = field(default_factory=dict)  # who else may call, and their number
+    called: dict[str, str] = field(default_factory=dict)  # whom TARS can call, and the number it calls
+
+    def who(self, number: str) -> str | None:
+        """Whose number it is, once the PIN is right; None: told by voice."""
+        return next((who for who, theirs in self.others.items() if theirs == number), self.person)
 
     @classmethod
     def read(cls, env: dict) -> Settings:
@@ -202,12 +210,19 @@ class Settings:
         token = need("TWILIO_AUTH_TOKEN")
         account, number = ((env.get(n) or "").strip() for n in ("TWILIO_ACCOUNT_SID", "TARS_PHONE_NUMBER"))
         host = (env.get("TWILIO_API_HOST") or "").strip() or "api.twilio.com"
-        dialer = None
+        try:
+            more = others(env)
+        except ValueError as e:
+            raise wrong(str(e)) from None
+        if more and not person:
+            raise wrong("TARS_PHONE_OTHERS needs TARS_PHONE_PERSON, to tell them apart")
+        dialer, called = None, {}
         if account and number and person:
             if not re.fullmatch(r"api(\.[a-z0-9-]+)*\.twilio\.com", host):  # it's sent the token
                 raise wrong("TWILIO_API_HOST must be one of Twilio's, like api.dublin.ie1.twilio.com")
-            dialer = Dialer(account, token, number, allowed[0], f"{url}/answered", host)
-        return cls(token, url, frozenset(allowed), pin, person, dialer)
+            dialer = Dialer(account, token, number, f"{url}/answered", host)
+            called = {person: allowed[0], **more}
+        return cls(token, url, frozenset([*allowed, *more.values()]), pin, person, dialer, more, called)
 
 
 # One call
@@ -418,7 +433,7 @@ class Ears(Protocol):
 def make_app(
     settings: Settings,
     brain_url: str,
-    ticket: Callable[[], str],
+    ticket: Callable[[str | None], str],
     gate: Gate | None = None,
     asking: dict[str, bytes] | None = None,
     tell: Callable[[str], None] | None = None,
@@ -426,10 +441,11 @@ def make_app(
     listen: Callable[[Callable[[str, str, float], None]], Ears] | None = None,
     ringing: Ringing | None = None,
 ):
-    """`asking`: ASKING's lines in TARS's voice, as WAV files, by name. `tell(text)`: tells the PIN's holder of each
-    wrong PIN; `ask_to_unlock()`: asks them to unlock calls, once they're locked. `listen(event)`: hears the caller
-    (16 kHz 16-bit audio fed to it) and tells each turn as `event(kind, transcript, sure)`, as stt.FluxCall does;
-    without it, the PIN is keyed. `ringing`: the calls TARS makes; None: it makes none."""
+    """`ticket(person)`: lets their call in to TARS, as theirs. `asking`: ASKING's lines in TARS's voice, as WAV files,
+    by name. `tell(text)`: tells the PIN's holder of each wrong PIN; `ask_to_unlock()`: asks them to unlock calls, once
+    they're locked. `listen(event)`: hears the caller (16 kHz 16-bit audio fed to it) and tells each turn as
+    `event(kind, transcript, sure)`, as stt.FluxCall does; without it, the PIN is keyed. `ringing`: the calls TARS
+    makes; None: it makes none."""
     from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -652,7 +668,8 @@ def make_app(
         async with busy, on_a_call():
             if await (tell_why(ws, stream, number, ring) if ring else ask_pin(ws, stream, number)):
                 call, over = Call(stream), threading.Event()
-                threading.Thread(target=link_to_brain, args=(call, brain_url, ticket, over), daemon=True,
+                theirs = partial(ticket, settings.who(number))
+                threading.Thread(target=link_to_brain, args=(call, brain_url, theirs, over), daemon=True,
                                  name="call").start()  # fmt: skip
                 await carry(ws, stream, call, over)
             else:
@@ -799,12 +816,10 @@ def main() -> None:
     def listen(event):
         return FluxCall(deepgram, cfg.stt, event)
 
-    def issue() -> str:
-        return tickets.issue(settings.person)
-
     ringing = None
     if settings.dialer and cfg.reminders.enabled:
-        from .reminders import Reminders
+        from .events import person_key
+        from .reminders import MESSAGE, VOICE, NewReminder, Reminders
         from .ringing import Caller
 
         ringing = Ringing(settings.dialer)
@@ -815,10 +830,19 @@ def main() -> None:
 
         reminders = Reminders.from_config(events.store, cfg.reminders)
         kept = root / "voice_data" / "phone" / "calls.json"
-        Caller(reminders, ringing, settings.person, in_voice, chat=tell is not None, kept=kept).start()
-        print(f"(phone: TARS can call {settings.person})", flush=True)
+        chats = {who: t for who in settings.called if (t := phone_telegram(cfg, root, events.store.folder, who)[0])}
+
+        def how_it_went(person: str, text: str) -> None:
+            if post := next((t for who, t in chats.items() if person_key(who) == person_key(person)), None):
+                post(text)
+            else:  # no chat of theirs: said once at home
+                news = NewReminder(MESSAGE, text, person, due=time.time(), needs_ack=False)
+                reminders.add(news, VOICE)
+
+        Caller(reminders, ringing, settings.called, in_voice, chats, how_it_went, kept).start()
+        print(f"(phone: TARS can call {', '.join(settings.called)})", flush=True)
     ears = listen if deepgram else None
-    app = make_app(settings, brain, issue, gate, asking, tell, ask_to_unlock, ears, ringing)
+    app = make_app(settings, brain, tickets.issue, gate, asking, tell, ask_to_unlock, ears, ringing)
     uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=64 * 1024, access_log=False)
 
 
