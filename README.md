@@ -154,7 +154,7 @@ Every option tried, with its numbers and the setup steps: [running everything at
 | [Who's home](docs/presence.md) | phones on the Wi-Fi, asking the routers, the front door's lock |
 | [Bodies: TARS in another room](docs/bodies.md) | network bodies, pairing, rooms, the protocol |
 | [The Atom](docs/atom.md) | TARS's firmware for an ESP32 body (M5Stack Atom VoiceS3R) |
-| [Calling TARS](docs/phone.md) | a phone number, one conversation per call |
+| [Calling TARS](docs/phone.md) | a phone number, one conversation per call; TARS calling you, and putting people through to each other |
 | [The web UI](docs/web-ui.md) | pages, the Talk page, sign-in with a passkey, the API |
 | [TARS on Telegram](docs/telegram.md) | setting it up, voice messages, where reminders go |
 | [TARS's browser](docs/browser.md) | errands on any site, the vault, never committing without the person |

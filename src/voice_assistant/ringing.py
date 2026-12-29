@@ -121,6 +121,7 @@ class Ring:
         self.sid = ""  # the call's id, once it's placed
         self.then: Callable[[str], str] | None = None
         self.other, self.second = "", False
+        self.room = None  # who they're put through to is on the speaker at home (speakercall.Wire)
         self.finished = threading.Event()  # nothing more to wait for: a call held may end
         self.answered, self.over = threading.Event(), threading.Event()
         self.reached = False

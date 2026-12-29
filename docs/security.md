@@ -102,13 +102,18 @@ them on a port of its own; off (the default), nothing listens.
   a one-time ticket, so it never unlocks (`Request.by_web`), and what's not on a short list of what a call may do waits
   for Approve in the caller's Telegram chat, shown whole (`approvals.py`); a tool added later waits too until it's
   listed. Calls aren't recorded; their audio passes through Twilio and Deepgram.
-  TARS's own calls ([ringing.py](phone.md#tars-calling-you)) go to one number, from `.env`, never one a model gives, at
-  most 10 in 24 hours. `/answered` answers only a request Twilio signed, for the call being made, once. Whoever picks
+  TARS's own calls ([ringing.py](phone.md#tars-calling-you)) go only to numbers in `.env` (`TARS_PHONE_ALLOWED`'s first
+  and `TARS_PHONE_OTHERS`), never one a model gives, at most 20 in 24 hours. Everyone's PIN is the same, and the number
+  only says whose call it is: someone who knows the PIN and fakes a number is taken for its owner. `/answered` answers only a request Twilio signed, for the call being made, once. Whoever picks
   up hears the reminder's text and nothing else without the PIN, whose wrong tries count towards the same lock.
+  [Two people put through](phone.md#putting-two-people-through) are each asked first, and TARS is on neither call after.
+  One [on the speaker](phone.md#on-the-speaker) crosses from the voice process to `phone.py` over a socket in the event
+  log's folder, readable only by TARS's user (`control.py`); no audio of it is kept.
 - **Tests:** `tests/test_phone.py::test_only_twilio_and_only_an_allowed_caller`,
   `::test_wrong_pins_lock_it_and_a_token_is_good_once_for_its_own_call`, `::test_audio_without_a_token_is_closed`;
   `tests/test_ringing.py::test_only_the_call_being_made_is_answered_for_and_once`,
   `::test_a_wrong_pin_is_counted_and_told`;
+  `tests/test_connecting.py::test_both_are_asked_then_joined`;
   `tests/test_approvals.py::test_anything_else_waits_for_a_tap_and_is_then_done_once`,
   `::test_only_the_chat_that_was_asked_may_answer`, `::test_a_made_up_tap_reaches_nothing`.
 - **A stolen key** (copied off the body): at home, its holder can be that room's body. They can talk to TARS as
@@ -627,6 +632,7 @@ and holds each change at least as `held_back` does. Reading is never held back, 
 | `home_assistant` | any entity, through a service; and Home Assistant's setup (add, rename, room, remove, undo) | yes | yes; nor is the house's past read (history, statistics, logbook) | yes | a call that could open a door, as unlocking; no administering Home Assistant; the setup only for maintainers, never a secret through a chat, removing or undoing on a second message |
 | `devices` | the list of devices TARS works by name (add, rename, take out, undo), then a restart | yes | yes | yes | only for maintainers, each on a second message; nothing that could open a door is added, and a lock isn't changed; every change logged |
 | a plugin's tool | what the plugin's code does, when it declares `changes=True`; one that doesn't is called as a read | yes | yes | yes | its grants; one change at a time with the house's |
+| `connect` | nothing kept: it rings two people of the household and joins them, or one on the speaker | yes | yes | yes | only numbers in `.env`, 20 calls in 24 hours; both are asked before they're put through |
 | `browse` | an errand queued, run in the person's own accounts | yes | yes | yes | only for someone known with a chat; nothing ordered, booked, paid or sent without their tap on Order, at the amounts shown |
 | `feeds` | a feed followed or dropped (reading marks what was told, by the reply's `<told>` marker) | yes | yes | yes | each person's own; reading marks the reply as having read the web |
 | `skills` | a skill saved, changed, paused, resumed or deleted | yes | yes | yes | only someone TARS knows; a skill does each step through the tools above, under their rules |

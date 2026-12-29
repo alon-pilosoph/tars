@@ -17,7 +17,7 @@ SOCKET = "assistant.sock"  # in the event log's folder
 MOST_BYTES = 2_000_000  # an answer can carry a take: 15 s of 16 kHz audio is under a megabyte in base64
 TIMEOUT_S = 10.0
 
-Op = Callable[[dict], dict]
+Op = Callable[[dict], dict]  # one with "keep", a function, in its answer has the connection from then on
 
 
 class Unavailable(ConnectionError):
@@ -52,7 +52,10 @@ class Server:
                 except Exception as e:  # noqa: BLE001 - one bad request mustn't stop the server
                     print(f"(control: {e!r})")
                     answer = {"ok": False, "why": "error"}
+                keep = answer.pop("keep", None)
                 self.wfile.write(json.dumps(answer).encode() + b"\n")
+                if keep:
+                    keep(self.connection)  # until it's done with it
 
         old = os.umask(0o177)  # the socket is made readable and writable by this user only
         try:

@@ -330,8 +330,9 @@ class NameWatch:
     recorded (people talking, the TV) is no longer what matters. On its own thread, so the recording never waits on
     the models. `called` is set once the double-check confirms it, with `audio` and `after_name` as a wake's."""
 
-    def __init__(self, trigger: VerifiedTrigger):
-        self._trigger, self._blocks = trigger, queue.SimpleQueue()
+    def __init__(self, trigger: VerifiedTrigger, journal: Journal | None = None):
+        """`journal`: where the calls it checks are kept, if not the trigger's."""
+        self._trigger, self._blocks, self._journal = trigger, queue.SimpleQueue(), journal
         self._closed, self._thread = threading.Event(), None
         self.called = threading.Event()
         self.audio: np.ndarray | None = None
@@ -368,7 +369,7 @@ class NameWatch:
                 score = t._trigger.score(block)
                 if score < t._trigger.threshold:
                     continue
-                if t.confirm(audio := recent.audio(), score, again=False) == ANSWER:
+                if t.confirm(audio := recent.audio(), score, self._journal, again=False) == ANSWER:
                     self.audio, self.after_name = audio, t.after_name
                     self.called.set()
                     return
@@ -413,9 +414,9 @@ class VerifiedTrigger:
         with self._busy:
             return self._wait(mic, due)
 
-    def watch(self) -> NameWatch:
-        """Listens for the name in audio someone else reads: a follow-up, being recorded."""
-        return NameWatch(self)
+    def watch(self, journal: Journal | None = None) -> NameWatch:
+        """Listens for the name in audio someone else reads: a follow-up being recorded, or a phone call."""
+        return NameWatch(self, journal)
 
     def _wait(self, mic: Microphone, due: Due | None) -> str:
         self.after_name = None

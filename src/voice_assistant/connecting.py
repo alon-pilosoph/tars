@@ -14,6 +14,7 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import control
 from .events import known_as, person_key
@@ -21,8 +22,11 @@ from .reminders import name
 from .ringing import MAX_A_DAY, Dialer, Ring, Ringing, calls_today, count_call
 from .toolbox import CHANGES, Toolset, one_tool
 
+if TYPE_CHECKING:
+    from .speakercall import Desk
+
 SOCKET = "phone.sock"  # in the event log's folder
-OP = "connect"
+OP, ROOM = "connect", "room"  # its ops: two phones, or one and the speaker at home (speakercall.py)
 MAX_TALK_S = 4 * 3600  # how long two people may talk: the most Twilio lets a call last by default
 JOINED, UNREACHED, FAILED = "joined", "unreached", "failed"
 
@@ -69,7 +73,7 @@ class Connector:
         self.live: Live | None = None  # phone.py says
 
     def ops(self) -> dict[str, control.Op]:
-        return {OP: self.connect}
+        return {OP: self.connect, ROOM: self.from_room}
 
     def connect(self, asked: dict) -> dict:
         """Starts it, and answers at once: {"ok": True, "on_this_call": ...}, or control.Refused."""
@@ -87,6 +91,50 @@ class Connector:
         work = (lambda: self._from_call(live, other[0])) if here else (lambda: self._ring_first(one[0], other[0]))
         threading.Thread(target=self._do, args=(work,), daemon=True, name="connect").start()
         return {"ok": True, "on_this_call": here}
+
+    def from_room(self, asked: dict) -> dict:
+        """Rings someone for the speaker at home. The connection carries the call from then on."""
+        other = self._numbers.get(person_key(str(asked.get("to") or "")))
+        if other is None:
+            raise control.Refused("unknown")
+        if len(calls_today(self._kept, self._clock())) + 1 > MAX_A_DAY:
+            raise control.Refused("too many")
+        if self._going or self._ringing.busy:
+            raise control.Refused("busy")
+
+        def keep(sock) -> None:  # only once the answer has gone, so one who's left holds nothing up
+            with self._lock:
+                if self._going:
+                    return
+                self._going = True
+            self._do(lambda: self._room_call(sock, asked.get("caller"), other[0]))
+
+        return {"ok": True, "keep": keep}
+
+    def _room_call(self, sock, caller: str | None, other: str) -> None:
+        from .speakercall import OVER, Wire
+
+        wire = Wire(sock)
+        try:
+            who = f"I have {name(caller)} for you, on the speaker" if caller else "I have someone at home for you"
+            ring = self._ring(other, f"Hi {name(other)}, it's TARS. {who}. Say okay, and I'll put them through.")
+            ring.room = wire
+            wire.start(lambda: ring.done(False))  # hung up at home as it rang
+            if wire.gone.is_set() or not self._ringing.make(ring):
+                if ring.sid:
+                    self._dialer.hang_up(ring.sid)
+                wire.state(UNREACHED)
+                return
+            print("(phone: on the speaker at home)", flush=True)
+            ring.finished.wait(MAX_TALK_S)
+            self._dialer.hang_up(ring.sid)  # over already, if they were the one to hang up
+            wire.state(OVER)
+        except Exception:
+            wire.state(FAILED)
+            raise
+        finally:
+            wire.close()
+            wire.gone.wait(5)  # the socket is this connection's until what was said has gone
 
     def _do(self, work: Callable[[], None]) -> None:
         try:
@@ -175,6 +223,8 @@ def unreached(other: str) -> str:
 
 # The brain's side
 
+SPEAKER, PHONE = "speaker", "phone"  # where whoever asked talks
+
 RULES = (
     "Phone calls between people: connect puts whoever is speaking through to someone else on the phone, to talk to "
     'them themselves ("connect me to Sam", "get Sam on the phone", "call Sam"). To have someone told something '
@@ -195,8 +245,9 @@ class Connect:
     can = "put people through to each other on the phone, with the connect tool"
     needs = "talking to someone on the phone"
 
-    def __init__(self, people: Sequence[str], ask: Callable[..., dict]):
-        self._people, self._ask = list(people), ask
+    def __init__(self, people: Sequence[str], ask: Callable[..., dict], desk: Desk | None = None):
+        """`desk`: where a call for the speaker at home is left (speakercall.py); None: there's no speaker here."""
+        self._people, self._ask, self._desk = list(people), ask, desk
         self.tool = {
             "type": "function",
             "name": "connect",
@@ -218,6 +269,16 @@ class Connect:
             },
         }
 
+        if desk:
+            parameters = self.tool["parameters"]
+            parameters["required"].append("on")
+            parameters["properties"]["on"] = {
+                "type": "string",
+                "enum": [SPEAKER, PHONE],
+                "description": "speaker: hands-free, on TARS's own speaker at home, as when someone at home says 'call "
+                "Sam'. phone: on their own phone, when they say so ('connect me', 'put me through', 'on my phone').",
+            }
+
     def toolset(self) -> Toolset:
         return one_tool(self, CHANGES, "error: couldn't start the call ({e!r}); nobody was rung")
 
@@ -226,6 +287,11 @@ class Connect:
         to, caller = self._who(args.get("to")), self._who(args.get("caller") or getattr(request, "speaker", None))
         if to is None:
             return f"error: TARS can only call {' or '.join(self._people)}"
+        if args.get("on") == SPEAKER and self._at_speaker(request) and to != caller:
+            from .speakercall import Asked
+
+            self._desk.ask(Asked(to, caller))
+            return f"started: {to}'s phone rings once you've said so, and they talk on the speaker here. Say only that"
         if caller is None:
             return "error: it isn't known who's speaking; ask whose phone to ring"
         if caller == to:
@@ -242,6 +308,11 @@ class Connect:
                 "they don't, they're told. Say only that you're ringing them"
             )
         return f"started: {caller}'s own phone rings first, and once they've picked up, {to}'s. Say that in a few words"
+
+    def _at_speaker(self, request) -> bool:
+        """Whether it was said aloud to the microphone whose speaker can hold a call."""
+        room = getattr(request, "room", "")
+        return bool(self._desk and getattr(request, "by_voice", False) and room in ("", self._desk.room))
 
     def _who(self, given: str | None) -> str | None:
         whom = person_key(known_as(given, self._people))
