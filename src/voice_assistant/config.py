@@ -486,7 +486,7 @@ class WishesConfig:
     # machine ([repair] fix), with no issue posted.
     builder: str = "github"
     # TARS's own ideas (ideas.py): once a night it reads back its day and offers the maintainers what it could do
-    # better, as a wish of its own: with a Build it button when the rest of [wishes] is on, a plain suggestion when
+    # better, as a wish of its own: with buttons to build or leave it when the rest of [wishes] is on, a plain one when
     # it isn't. Needs [household] maintainers on Telegram and an OpenAI key; one request a night to [llm] model.
     ideas: bool = False
     ideas_a_night: int = 1

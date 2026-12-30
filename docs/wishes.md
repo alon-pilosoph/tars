@@ -131,18 +131,27 @@ A wish doesn't have to wait for someone to ask. With `[wishes] ideas` on, once a
 reads back its day and looks for what it could do better: something it couldn't do or did badly, someone repeating
 themselves or correcting it, the same request coming up again and again, an error or slowness that keeps coming back.
 Each turn it reads is marked with what went wrong in it: rated bad in the web UI, failed (and why), or slow (over 4 s
-to first sound). It also reads what its docs cover (the README's table of docs) and every wish and idea so far.
+to first sound). It also reads what its docs cover (the README's table of docs), every wish and idea so far, and what
+was merged into its code since the last look, so it doesn't offer what's already fixed.
 
 Most nights it finds nothing. When it does, at most `ideas_a_night` (1) is kept as a wish of TARS's own (`via` is
-`idea`, with nobody who asked) and sent to the maintainers: what it noticed, with names, and what it would build. With
-the rest of `[wishes]` on, that's the usual offer, with the issue and a **Build it** button, and the issue says TARS
-suggested it; without, it's a plain suggestion in their chat. A granted idea is told to the maintainers.
+`idea`, with nobody who asked) and sent to the maintainers in TARS's own words: "Yesterday you asked me twice when the
+next bus leaves, and I couldn't say. I'd learn the times for your stop, so you can just ask." What comes with it:
+
+- `[wishes]` on, with `builder = "home"`: **Do it** and **Leave it**, as in the
+  [morning report](self-repair.md). No issue is posted, so none is shown.
+- `[wishes]` on, with `builder = "github"`: the usual offer, with the issue as it would be posted (it says TARS
+  suggested it), **Build it** and **Leave it**.
+- `[wishes]` off: the message alone; there's nothing to build it with.
+
+One that's left isn't brought up again. A granted idea is told to the maintainers.
 
 Held in code:
 
 - **What's posted names nobody.** The idea and what's missing, the parts that would go to GitHub, have every name the
   household goes by taken out (`[telegram] people`, `[presence] people`, the maintainers, and whoever spoke that day),
-  whatever the model wrote. Only the maintainers' chat hears what was noticed, names and all.
+  whatever the model wrote. Only the maintainers' chat gets the message, names and all.
+- **Said plainly.** A message with a turn's or a conversation's number in it isn't sent: the idea alone is.
 - **Never about music.** A conversation that mentions music, a song, an album, a playlist or Spotify is left out
   whole: Spotify's terms forbid feeding what it gives TARS to a model.
 - **Only what was said to TARS**: an overheard turn is never read, as in [memory](memory.md).

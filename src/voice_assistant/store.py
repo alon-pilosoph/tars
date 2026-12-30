@@ -378,7 +378,7 @@ TABLES = {
     asked TEXT NOT NULL,             -- what they wanted, in a sentence
     why TEXT NOT NULL,               -- what stopped TARS, and what would make it possible
     granted REAL,                    -- when it was done (marked, or its build installed); NULL: still wished for
-    build TEXT,                      -- having it built (wishes.py): offered, building, ready, merged, failed, granted
+    build TEXT,                      -- its build (wishes.py): offered, left, building, ready, merged, failed, granted
     issue INTEGER,                   -- the GitHub issue asking for it
     pr INTEGER,                      -- the pull request that builds it
     sha TEXT,                        -- the pull request's merge commit

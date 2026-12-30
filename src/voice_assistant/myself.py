@@ -26,6 +26,7 @@ from . import toolbox
 from .config import QUICK_PROVIDERS, Config
 from .events import EventLog
 from .health import PROCESSES, expected, processes
+from .ideas import LEFT
 
 ABOUT, CHANGES, DOCS, RECORDS, LOG = "about", "changes", "docs", "records", "log"
 WISH, WISHES, GRANTED = "wish", "wishes", "granted"
@@ -295,7 +296,8 @@ class Myself:
 
     def wishes(self) -> str:
         rows = self._events.store.rows(
-            "SELECT * FROM wishes WHERE granted IS NULL ORDER BY id DESC LIMIT ?", (MAX_WISHES,)
+            "SELECT * FROM wishes WHERE granted IS NULL AND COALESCE(build, '') != ? ORDER BY id DESC LIMIT ?",
+            (LEFT, MAX_WISHES),
         )
         if not rows:
             return "no wishes: nothing asked for lately that TARS couldn't do"

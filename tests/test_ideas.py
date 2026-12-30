@@ -7,7 +7,7 @@ from datetime import datetime
 
 import pytest
 
-from voice_assistant.ideas import HOUR, IDEA, MUSIC, WINDOW_DAYS, Ideas, docs_index, unnamed
+from voice_assistant.ideas import HOUR, IDEA, LEFT, MUSIC, WINDOW_DAYS, Ideas, docs_index, unnamed
 from voice_assistant.wishes import issue
 
 NIGHT = datetime(2026, 12, 2, HOUR, 30).astimezone().timestamp()
@@ -30,7 +30,7 @@ class Model:
 
 def idea(turns, **fields) -> dict:
     return {
-        "noticed": "Alon asked twice for the bus times and I couldn't give them.",
+        "message": "Alon asked twice for the bus times and I couldn't give them. I'd learn the stop's times.",
         "turns": turns,
         "idea": "Say when Alon's next bus leaves",
         "why": "No public transport times; a transit API for the stop would do.",
@@ -97,7 +97,7 @@ def test_once_a_night_after_the_hour_an_idea_is_kept_as_a_wish_and_offered(log, 
     wish = log.store.row("SELECT * FROM wishes WHERE id=?", (number,))
     assert wish["via"] == IDEA and wish["person"] is None and wish["build"] is None
     [(offered, text)] = told.offers
-    assert offered == number and "Alon asked twice" in text and "What I'd build:" in text
+    assert offered == number and text == idea(ids)["message"]
     assert ideas.tick() == [] and len(model.asked) == 1  # once a day
 
 
@@ -177,7 +177,40 @@ def test_without_the_wish_granter_it_s_a_plain_suggestion(log, convos, told, now
     make(log, Model([idea(ids)]), told, now, offer=False).look()
     assert not told.offers
     [text] = told.plain
-    assert "What I'd build:" in text and "wish granter" in text
+    assert text == idea(ids)["message"]  # nothing about setting anything up
+
+
+@pytest.mark.parametrize("said", ["In turn 1862, a call was late. I'd call.", "Conversations 3 and 4 broke. I'd."])
+def test_a_message_with_the_records_numbers_in_it_is_told_by_its_idea_alone(log, convos, told, now, said):
+    ids = chat(convos, ("Alon", "When's the next bus?"), ("TARS", "I can't."))
+    make(log, Model([idea(ids, message=said)]), told, now).look()
+    [(_, text)] = told.offers
+    assert text == "I had an idea, looking back on my day: Say when someone's next bus leaves."
+
+
+def test_it_sees_what_was_merged_since_and_what_was_turned_down(log, convos, told, now):
+    chat(convos, ("Alon", "Call me now"), ("TARS", "It's already set."))
+    log.store.write(
+        "INSERT INTO wishes (at, person, via, asked, why, build) VALUES (?, NULL, ?, 'Order milk', 'no shop', ?)",
+        (DAY, IDEA, LEFT),
+    )
+    since = []
+    model = Model([], [])
+    ideas = make(log, model, told, now)
+    ideas._changes = lambda at: since.append(at) or [{"commit": "a1", "at": DAY + 60, "text": "Call again when asked"}]
+    ideas.look()
+    text = model.asked[0][1]
+    assert "Call again when asked" in text and since == [NIGHT - WINDOW_DAYS * 86400]
+    assert "- Order milk (TARS’s own idea, turned down)" in text
+
+    def broken(at):
+        raise OSError("no git")
+
+    chat(convos, ("Alon", "Call me now"), at=NIGHT + 60)
+    now[0] += 3600
+    ideas._changes = broken
+    ideas.look()
+    assert len(model.asked) == 2  # the look goes on without them
 
 
 def test_the_docs_index_and_names_taken_out():
