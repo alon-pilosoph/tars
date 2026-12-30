@@ -27,10 +27,11 @@ from pathlib import Path
 import httpx
 
 from .config import WishesConfig
-from .ideas import IDEA
+from .ideas import IDEA, LEFT
 from .store import Store
 
-TAP = "wish:"  # what a Build it button sends back, before the wish's number
+TAP = "wish:"  # what a Build it (or Do it) button sends back, before the wish's number
+LEAVE = "leave:"  # after TAP, for Leave it
 OFFERED, BUILDING, READY, MERGED, FAILED, GRANTED = "offered", "building", "ready", "merged", "failed", "granted"
 AT_HOME = "home"  # being built by the fixer (fixer.py), which follows it: [wishes] builder = "home"
 FOLLOW_EVERY_S = 5 * 60.0
@@ -227,12 +228,16 @@ class Wishes:
     def offer(self, wish_id: int, text: str) -> list[str]:
         """Tells the maintainers about a wish just noted (`text`), asking whether to have it built. The maintainers
         reached. The issue is shown whole, as it would be posted: should the message be too long for Telegram, it's
-        `text` that's cut, never the issue."""
+        `text` that's cut, never the issue. TARS's own idea can also be left; built at home, where no issue is posted,
+        it's asked as the morning report asks (repair.py): `text` alone, with Do it and Leave it."""
         from .telegram import MAX_TEXT
 
         wish = self._wish(wish_id)
         title, body = issue(wish)
         self.store.write("UPDATE wishes SET build=? WHERE id=?", (OFFERED, wish_id))
+        do, leave = f"{TAP}{wish_id}", ("Leave it", f"{TAP}{LEAVE}{wish_id}")
+        if wish["via"] == IDEA and self.cfg.builder == AT_HOME:
+            return self.told.maintainers(_clip(text, MAX_TEXT), [("Do it", do), leave]) or []
         if self.cfg.builder == AT_HOME:
             posted = (
                 "\n\nWant me to have it built? Claude Code would build it here at home from this, and open a pull "
@@ -243,9 +248,16 @@ class Wishes:
                 "\n\nWant me to have it built? Claude Code would build it from this, posted on GitHub as an issue, "
                 f"and open a pull request for you to review:\n\n{title}\n{body}"
             )
-        return (
-            self.told.maintainers(_clip(text, MAX_TEXT - len(posted)) + posted, [("Build it", f"{TAP}{wish_id}")]) or []
-        )
+        buttons = [("Build it", do), leave] if wish["via"] == IDEA else [("Build it", do)]
+        return self.told.maintainers(_clip(text, MAX_TEXT - len(posted)) + posted, buttons) or []
+
+    def leave(self, wish_id: int) -> str:
+        """A maintainer tapped Leave it: it's not built, nor offered again. What to tell them."""
+        wish = self._wish(wish_id)
+        if wish is None or wish["build"] != OFFERED or wish["granted"] is not None:
+            return "That one's already on its way, or done."
+        self._set(wish, LEFT)
+        return "Left it. I won't bring it up again."
 
     def build(self, wish_id: int) -> str:
         """A maintainer tapped Build it: the issue is opened. What to tell them."""
@@ -438,8 +450,8 @@ def running_has(root: Path) -> Callable[[str], bool]:
 
 
 def tap_listener(wishes: Wishes, maintainers: list[int], bot):
-    """For the Telegram service (TelegramTars.listen_first): a maintainer's tap on a wish's Build it button opens its
-    issue, and the button goes. Anyone else's tap is only acknowledged."""
+    """For the Telegram service (TelegramTars.listen_first): a maintainer's tap on a wish's button has it built, or
+    leaves it, and the buttons go. Anyone else's tap is only acknowledged."""
 
     def take(update: dict) -> bool:
         tap = update.get("callback_query") or {}
@@ -451,10 +463,11 @@ def tap_listener(wishes: Wishes, maintainers: list[int], bot):
         except Exception as e:  # noqa: BLE001 - only the button's spinner
             print(f"(wishes: couldn't answer the tap: {e})")
         chat = (tap.get("from") or {}).get("id")
-        number = data.removeprefix(TAP)
+        left = data.startswith(TAP + LEAVE)
+        number = data.removeprefix(TAP).removeprefix(LEAVE)
         if chat not in maintainers or not number.isdigit():
             return True
-        said = wishes.build(int(number))
+        said = wishes.leave(int(number)) if left else wishes.build(int(number))
         try:
             bot.drop_buttons(chat, (tap.get("message") or {}).get("message_id"))
             bot.send(chat, said)

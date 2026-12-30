@@ -571,7 +571,7 @@ monthly = 4
 # on this machine, with no issue posted).
 builder = "github"
 # TARS's own ideas: once a night (after 4:00) it reads back its day and offers the maintainers what it could do
-# better, with a Build it button when the rest of [wishes] is on, or as a plain suggestion when it isn't. Never
+# better, with buttons to have it built or leave it when the rest of [wishes] is on, plainly when it isn't. Never
 # about music; nothing posted to GitHub names anyone. Needs [household] maintainers and an OpenAI key.
 ideas = false
 # The most ideas it offers in one night; most nights it has none.

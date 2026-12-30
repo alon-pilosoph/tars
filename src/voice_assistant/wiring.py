@@ -1364,7 +1364,7 @@ def start_look_back(cfg: Config, root: Path, household) -> None:
 
 def start_ideas(cfg: Config, root: Path, household) -> None:
     """TARS's own ideas (ideas.py), once a night on a thread of its own, with [wishes] ideas on and an OpenAI key; the
-    same process as the look back. Offered with a Build it button when the wish granter is on, plainly when not."""
+    same process as the look back. Offered with buttons when the wish granter is on, plainly when not."""
     if not cfg.wishes.ideas:
         return
     env = root / ".env"
@@ -1373,6 +1373,7 @@ def start_ideas(cfg: Config, root: Path, household) -> None:
         return
     from .ideas import SCHEMA, Ideas, docs_index
     from .reflect import openai_asker
+    from .repair import git_changes
 
     ask = openai_asker(make_openai_client(env), cfg.llm.model, cfg.llm.reasoning_effort, SCHEMA, "ideas")
     wishes = household.wishes
@@ -1389,6 +1390,8 @@ def start_ideas(cfg: Config, root: Path, household) -> None:
         names,
         docs_index(readme.read_text()) if readme.exists() else "",
         cfg.wishes.ideas_a_night,
+        changes=git_changes(root),
+        readers=cfg.household.maintainers,
     ).start()
 
 

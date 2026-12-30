@@ -5,6 +5,7 @@ import dataclasses
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -153,6 +154,34 @@ def test_a_wish_is_offered_to_the_maintainers_with_a_build_button_and_what_would
     (text, buttons), = said  # fmt: skip
     assert text.startswith("Stacey asked me") and "Want me to have it built?" in text and issue(row(log, n))[1] in text
     assert buttons == [("Build it", f"wish:{n}")] and row(log, n)["build"] == OFFERED
+
+
+def test_tarss_own_idea_at_home_is_its_message_with_do_it_and_leave_it(log, github):
+    wishes, said, _, _ = wishing(log, github, builder="home")
+    n = wish(log, person=None, via="idea")
+    wishes.offer(n, "You asked twice. I'd learn it.")
+    assert said == [("You asked twice. I'd learn it.", [("Do it", f"wish:{n}"), ("Leave it", f"wish:leave:{n}")])]
+
+
+def test_an_idea_left_by_a_maintainer_is_not_built_or_listed(log, github, tmp_path):
+    wishes, said, _, _ = wishing(log, github)
+    n = wish(log, person=None, via="idea")
+    wishes.offer(n, "x")
+    assert [label for label, _ in said[0][1]] == ["Build it", "Leave it"] and issue(row(log, n))[1] in said[0][0]
+    sent = []
+    bot = SimpleNamespace(
+        answer_tap=lambda i: None, drop_buttons=lambda *a: None, send=lambda chat, text: sent.append(text)
+    )
+    take = tap_listener(wishes, [1], bot)
+
+    def tap(chat):
+        return {"callback_query": {"id": "t", "data": f"wish:leave:{n}", "from": {"id": chat}, "message": {}}}
+
+    assert take(tap(2)) and row(log, n)["build"] == OFFERED  # not a maintainer's
+    assert take(tap(1)) and row(log, n)["build"] == "left"
+    assert sent == ["Left it. I won't bring it up again."]
+    assert wishes.build(n) == wishes.leave(n) == "That one's already on its way, or done." and not github.issues
+    assert Myself(SimpleNamespace(), tmp_path, log).wishes().startswith("no wishes")
 
 
 @pytest.mark.parametrize("asked, why", [("a" * 10_000, "b" * 10_000), ("word " * 2000, "why " * 2000)])

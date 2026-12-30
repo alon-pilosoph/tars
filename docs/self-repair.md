@@ -189,7 +189,8 @@ branch can only become a pull request someone reviews. Its log lines start with 
 
 With `[wishes] builder = "home"` (and `[repair] fix` on), **Build it** on a wish queues it on the fixer instead of
 opening an issue for `.github/workflows/wish.yml`: the same container, the same checks, and no issue posted. The
-offer shows exactly the brief the fixer gets. Once its pull request is merged and installed, whoever asked is told,
+offer shows exactly the brief the fixer gets, except for [TARS's own ideas](wishes.md#tarss-own-ideas), which are
+asked about as the morning report's causes are: a short message, **Do it** and **Leave it**. Once its pull request is merged and installed, whoever asked is told,
 as with a wish built on GitHub; if the fixer drops it, so is the wish. `"github"` stays the default for homes without
 the fixer.
 

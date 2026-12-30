@@ -384,7 +384,9 @@ what's merged is installed on the Pi by the updater.
     builds start in 30 days. The issue never says who asked.
   - **TARS's own ideas are offered the same way** ([its own ideas](wishes.md#tarss-own-ideas)): a nightly look over
     what was said to it, so just as outside-influenced, and held by the same tap. What would be posted has the
-    household's names taken out in code (`ideas.py`, `unnamed`), and a conversation about music is never read.
+    household's names taken out in code (`ideas.py`, `unnamed`), and a conversation about music is never read. Built at
+    home (`builder = "home"`), nothing is posted before the fixer's own checks, so the offer is TARS's message alone,
+    without the brief the fixer gets.
   - **Only the owner sets the agent off.** `.github/workflows/wish.yml` runs only for an issue labelled by, or an
     `@claude` comment from, the repository's owner, and shows the agent only the owner's and Claude's comments; it
     runs only the commands building needs, pushes only to its own `claude/issue-N-` branch, and has the subprocesses'
