@@ -13,11 +13,13 @@ from pathlib import Path
 import httpx
 import pytest
 
+from evals.house import make_house
 from voice_assistant.config import ConfigError, LLMConfig
 from voice_assistant.control import Refused, Unavailable
 from voice_assistant.conversations import FILE, LIST, NOTE, OTHER, ConversationLog, SentItem
 from voice_assistant.events import EventLog
-from voice_assistant.llm import SEARCHING, THINKING, OpenAIChat
+from voice_assistant.home import SETTINGS
+from voice_assistant.llm import SEARCHING, THINKING, OpenAIChat, QuickChat, QuickService
 from voice_assistant.reminders import (
     ADD,
     MESSAGE,
@@ -70,7 +72,7 @@ from voice_assistant.telegram import (
     together,
 )
 
-from .conftest import ScriptedTranscriber, fake_openai_chat
+from .conftest import FakeStream, ScriptedTranscriber, ToolCallStream, fake_openai_chat
 
 ALON, STACEY = 111, 222
 PEOPLE = {"Alon": ALON}
@@ -670,6 +672,45 @@ def test_tidy_keeps_a_waiting_line_that_is_the_whole_reply():
     assert tidy("On it.") == "On it."  # the quick model started the film itself
     assert tidy("Let's see. The answer") == "The answer"
     assert tidy("Let's see. Let me check. The answer") == "Let me check. The answer"  # one line, not every one
+
+
+def test_one_moment_is_posted_before_the_slow_thing_starts():
+    h = make_house({"lock": "unlocked"})
+    lock = {"device": "front door", "action": "lock", **dict.fromkeys(SETTINGS)}
+    rounds, seen = [], []
+
+    class Watching(FakeBot):
+        def send(self, chat_id, text):
+            seen.append((text, h.ha.state("lock.front_door")))
+
+    def create(**kw):
+        rounds.append(kw)
+        return ToolCallStream([("home", lock)]) if len(rounds) == 1 else FakeStream("Locked.")
+
+    cerebras = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
+    services = [QuickService("Cerebras", cerebras, "qwen")]
+    config = LLMConfig(quick_tools=True)
+    brain = QuickChat(fake_openai_chat(lambda m: "From OpenAI."), config, services, home=h.tools)
+    tars(Watching(), [brain]).handle(message("lock the front door"))
+    assert seen == [("One moment.", "unlocked"), ("Locked.", "locked")]
+
+
+def test_one_moment_never_comes_with_the_outcome_or_twice():
+    assert tidy("One moment. The film is playing.") == "The film is playing."  # a skill's reply, posted whole
+    bot = FakeBot()
+    tars(bot, [ScriptedBrain(["One moment."])]).handle(message("put the film on"))
+    assert bot.said() == ["One moment."]
+
+
+def test_a_failure_after_one_moment_is_said_and_forgotten():
+    def pieces():
+        yield "One moment. "
+        raise RuntimeError("the model went away")
+
+    bot, brain = FakeBot(), ScriptedBrain()
+    brain.stream_reply = lambda text, request=None: pieces()
+    tars(bot, [brain]).handle(message("put the film on"))
+    assert bot.said() == ["One moment.", SORRY] and brain.forgotten == 1
 
 
 def test_a_long_reply_that_arrived_in_part_counts_as_sent(convos):

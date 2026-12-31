@@ -222,7 +222,8 @@ instructions, so it wins: this is in writing, reply as in a text message, plain 
 posted here, a `[Voice message]` may have a word misheard (say what you heard and ask), and who's on Telegram (so a
 reminder for someone without a chat is said aloud). The line TARS says while a slow answer comes ("Let's see.",
 "Looking it up.", "Let me think about that for a moment.") is taken out, and the chat shows "typing..." instead; a
-reply that is only that line ("On it.", once a film is playing) is kept.
+reply that is only that line ("On it.", once a film is playing) is kept. "One moment.", said before something slow (a
+film put on, a lock turned), is posted by itself before it starts, and the outcome follows in a message of its own.
 
 **Done once it's delivered.** As by voice, what a reply asks for (a reminder set, something sent) happens only once
 the reply has reached the person: a reply that can't be sent, after three tries, is forgotten, so a reminder they

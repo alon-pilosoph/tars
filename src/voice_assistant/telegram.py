@@ -52,7 +52,7 @@ from .conversations import (
     SentItem,
 )
 from .events import person_key
-from .home import OFF, ON, PRESS, SET, STATUS, HomeTools, Request
+from .home import OFF, ON, ONE_MOMENT, PRESS, SET, STATUS, HomeTools, Request
 from .llm import FILLERS, REMIND_TOOLS, SKIP, THINKING, Brain, Reply
 from .mic_mute import DEVICE as MIC
 from .reminders import (
@@ -473,10 +473,10 @@ def sent_media(message: dict) -> list[Sent] | str:
 
 def tidy(reply: str) -> str:
     """A reply written to be heard, for reading: without the lines said while a slow answer comes ("Looking it
-    up."), which a chat shows as "typing..." instead."""
+    up."), which a chat shows as "typing..." instead, or has already posted by itself (_read)."""
     text = reply.strip()
     # Only with more after them: "On it." can be the whole reply.
-    filler = next((f for f in FILLERS if text.startswith(f)), "")
+    filler = next((f for f in (ONE_MOMENT, *FILLERS) if text.startswith(f)), "")
     if text[len(filler) :].strip():
         text = text[len(filler) :]
     if text.replace(THINKING, "", 1).strip():
@@ -934,8 +934,8 @@ class TelegramTars:
             with _Typing(self._bot, chat.chat_id) if self._typing else nullcontext():
                 # A chat is always meant for TARS: a skip is answered, and the tag never posted.
                 written = Reply(brain, asked, request, may_skip=False, acks=bool(self._tools))
-                reply = tidy(written.read())
-            if reply:
+                reply, early = self._read(chat, written)
+            if reply and not early:
                 self._send(chat.chat_id, reply, tries=SEND_TRIES)
             if written.pardoned:  # as aloud: what they write next answers it, and isn't skipped
                 brain.remember_said(reply)
@@ -1016,6 +1016,22 @@ class TelegramTars:
         for r in reminders.due(now, channel=VOICE):
             if self._chat_for(r["for_name"] or r["from_name"]) is not None:
                 reminders.to_chat(r["id"])
+
+    def _read(self, chat: Chat, written: Reply) -> tuple[str, bool]:
+        """The reply, tidied, and whether all of it is posted already. "One moment." is posted as soon as it's
+        written, before the slow thing it's about (a film put on) is even started: after it, it makes no sense."""
+        text, early = "", False
+        try:
+            for piece in written:
+                text += piece
+                if not early and text.strip() == ONE_MOMENT:
+                    early = True
+                    self._send(chat.chat_id, ONE_MOMENT)
+        except Exception:
+            written.drop()
+            raise
+        reply = tidy(text)
+        return reply, early and reply == ONE_MOMENT
 
     def _run_skill(self, chat: Chat | None, due) -> None:
         """A skill whose time has come, in its owner's chat: a turn of its own, with its instructions as the request,
