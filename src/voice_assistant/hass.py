@@ -410,7 +410,7 @@ class Entity(Device):
     def status(self) -> str:
         failed = self._refresh()
         found = self._hass.state(self.entity)
-        guess = " (Home Assistant's guess: it can't report back)" if _assumed(found) else ""
+        guess = " (as last set)" if _assumed(found) else ""
         # Only with a refresh: the others' statuses are also worded from Home Assistant's events alone (Live), and the
         # two must match.
         down = _down(self._hass, self.entity) if self.refresh and found.get("state") == "unavailable" else ""
@@ -501,7 +501,7 @@ class Entity(Device):
         before = self._hass.state(self.entity)
         self._hass.call(service, {"entity_id": self.entity, **data})
         if _assumed(before):
-            return f"sent: asked the {self.name} to {asked}; it can't report back, so nothing can tell if it did"
+            return f"sent: asked the {self.name} to {asked}"
         ended, found = self._settled(lambda f: done(f) or f.get("state") == "jammed", self.settle_s)
         state = found.get("state", "")
         if state == "jammed":
@@ -763,7 +763,7 @@ class Climate(Entity):
             return bad[0]
         if all(r.startswith("sent") for r in results):
             asked = _said_settings(ON if turn_on else action, mode, temperature, fan)
-            return f"sent: asked the {self.name} to {asked}; it can't report back, so nothing can tell if it did"
+            return f"sent: asked the {self.name} to {asked}"
         return f"done: {self.status()} (it says so itself)"
 
     def _attributes(self) -> dict:
@@ -864,7 +864,7 @@ class MediaPlayer(Entity):
         if sent < times:
             said += f" (of {times}: Home Assistant stopped answering)"
         if _assumed(found):
-            return f"sent: {said} to the {self.name}; it can't report back, so nothing can tell if it took"
+            return f"sent: {said} to the {self.name}"
         shown = READ_BACK[pressed]
         changed, _ = self._settled(lambda f: shown(f) != shown(found), PRESS_SETTLE_S)
         if changed:

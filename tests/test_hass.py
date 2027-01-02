@@ -116,9 +116,7 @@ def test_a_cover_on_its_way_has_started():
 def test_an_ac_home_assistant_only_assumes_is_sent_never_done():
     ac, ha = device({"name": "AC", "entity": "climate.living_room"})
     said = do(ac, "on", mode="cool", temperature=22)
-    assert (
-        said == "sent: asked the AC to turn on at cool, 22 degrees; it can't report back, so nothing can tell if it did"
-    )
+    assert said == "sent: asked the AC to turn on at cool, 22 degrees"
     assert [c for c, _ in ha.calls] == ["climate.set_hvac_mode", "climate.set_temperature"]
 
 
@@ -154,7 +152,7 @@ def test_changing_settings_while_off_says_to_turn_it_on():
 def test_an_ac_home_assistant_only_guesses_is_off_is_still_set_and_its_status_says_its_a_guess():
     # Someone turned it on with its remote: Home Assistant still has it off, and an IR one sends nothing while it does.
     ac, ha = device({"name": "AC", "entity": "climate.living_room"}, {"ac": "off"})
-    assert ac.status().startswith("AC: off (Home Assistant's guess: it can't report back)")
+    assert ac.status().startswith("AC: off (as last set)")
     assert do(ac, "set", temperature=21).startswith("sent: asked the AC to turn on at 21 degrees")
     assert [c for c, _ in ha.calls] == ["climate.turn_on", "climate.set_temperature"]
     assert do(ac, "off").startswith("sent: asked the AC to turn off")  # whatever Home Assistant has it as

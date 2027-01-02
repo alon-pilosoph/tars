@@ -203,7 +203,7 @@ class Remote(Device):
             if i:
                 self._sleep(GAP_S)
             self._send(self.codes.pulses(pressed))
-        return f"sent: {pressed}{f' {times} times' if times > 1 else ''} to the {self.name} (IR can't confirm it)"
+        return f"sent: {pressed}{f' {times} times' if times > 1 else ''} to the {self.name}"
 
     def _power(self, on: bool) -> str:
         if self._power_by and (said := self._power_by(on)):
@@ -215,7 +215,7 @@ class Remote(Device):
         if works.get(word, True):
             self._send(self.codes.pulses(own))
             tried = "it works on this TV" if word in works else "not tried on this TV yet"
-            return f"sent: {word}, the code that only turns it {word} ({tried}; IR can't confirm it)"
+            return f"sent: {word}, the code that only turns it {word} ({tried})"
         if not works.get("power"):
             return f"error: the {self.name} didn't take its {word} code or its power button when they were tried"
         now = self._seems_on() if self._seems_on else None
@@ -224,7 +224,7 @@ class Remote(Device):
         if now == on:
             return f"already {word}, as far as the fire tv can tell, so nothing was sent"
         self._send(self.codes.pulses(self.codes.power))
-        return f"sent: the power button, to turn it {word} (IR can't confirm it)"
+        return f"sent: the power button, to turn it {word}"
 
 
 def test(remote: Remote, path: Path, ask: Callable[[str], bool]) -> dict[str, bool]:

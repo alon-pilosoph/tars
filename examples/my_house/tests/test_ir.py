@@ -67,7 +67,7 @@ def test_the_tv_turns_on_and_off_with_the_codes_that_only_do_that(tmp_path):
 def test_a_tv_that_ignores_them_gets_the_power_button_only_when_its_the_other_way(tmp_path):
     state = {"on": False}
     tv, sent = samsung(tmp_path, {"on": False, "off": True, "power": True}, seems_on=lambda: state["on"])
-    assert tv.call("on", {}) == "sent: the power button, to turn it on (IR can't confirm it)"
+    assert tv.call("on", {}) == "sent: the power button, to turn it on"
     state["on"] = True
     assert tv.call("on", {}).startswith("already on") and sent_buttons(sent) == ["power"]
     assert "it works on this TV" in tv.call("off", {})

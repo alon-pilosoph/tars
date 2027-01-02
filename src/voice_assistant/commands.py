@@ -85,11 +85,11 @@ WITTY = {
         LOCK: ["{label}'s locking.", "Locking. Give it a second."],
         SET: ["{label}'s going to {t} degrees.", "{t} degrees, on its way."],
     },
-    SENT: ["Sent it to the {mid}.", "Sent to the {mid}. It doesn't tell me if it took."],
+    SENT: ["Sent it to the {mid}.", "Sent to the {mid}."],
     NOT_CONFIRMED: ["The {mid} didn't confirm it. Check it, or ask me again.", "The {mid} didn't answer. Try again."],
     COULDNT: ["Couldn't do that with the {mid}.", "No luck with the {mid}. Nothing done."],
     ALREADY: ["The {mid} was like that already."],
-    NOT_AGAIN: ["I only just sent that to the {mid}. If it didn't take, tell me how it is now."],
+    NOT_AGAIN: ["I only just sent that to the {mid}."],
 }
 PLAIN = {
     DONE: {
@@ -108,7 +108,7 @@ PLAIN = {
     NOT_CONFIRMED: ["The {mid} didn't confirm it. Check it, or ask me again."],
     COULDNT: ["Couldn't do that with the {mid}."],
     ALREADY: ["The {mid} was like that already."],
-    NOT_AGAIN: ["I only just sent that to the {mid}. If it didn't take, tell me how it is now."],
+    NOT_AGAIN: ["I only just sent that to the {mid}."],
 }
 
 

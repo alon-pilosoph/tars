@@ -126,7 +126,7 @@ def test_heat_turns_an_ac_thats_off_on_and_only_changes_one_thats_on():
     menu = Menu(house(ac))
     (card,) = menu.run("Alon", "/ac")
     assert [press(menu, card, b) for b in ("Heat", "Cool", "Off")] == [
-        f"AC: {b} sent. I can't see whether it worked." for b in ("Heat", "Cool", "Off")
+        f"AC: {b} sent." for b in ("Heat", "Cool", "Off")
     ]
     assert did(ac) == [("on", {"mode": "heat"}), ("set", {"mode": "cool"}), ("off", {})]
     assert all(request.by_chat and request.speaker == "Alon" for _, _, request in ac.asked)
