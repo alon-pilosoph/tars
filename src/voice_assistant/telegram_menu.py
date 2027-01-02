@@ -243,7 +243,7 @@ class Menu:
         if said.startswith("done"):
             return f"{device.display}: it's {what if what in (ON, OFF) else f'on {what}'}."
         if said.startswith("sent"):  # which button, as the card doesn't show it
-            return f"{device.display}: {what.title()} sent. I can't see whether it worked."
+            return f"{device.display}: {what.title()} sent."
         return f"{device.display}: {outcome(said)}"
 
     # /on and /off
@@ -429,7 +429,7 @@ def outcome(said: str, action: str = "") -> str:
     if kind == "done":
         return f"it's {action}." if action in (ON, OFF) else "Done."
     if kind == "sent":
-        return "Sent. I can't see whether it worked."
+        return "Sent."
     if kind == "started":
         return "On its way."
     if kind == "nothing sent":

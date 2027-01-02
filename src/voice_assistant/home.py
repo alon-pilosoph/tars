@@ -401,9 +401,11 @@ def load_plugin(module: str, root: Path):
 HOME_RULES = (
     "You can work these things in the house with the home tool:\n{devices}\n"
     'Use it only for what\'s asked now, and say only what it answers. "done" means the device says so, and '
-    '"started" that it\'s on its way (blinds closing, a task on the TV). "sent" means it was sent but nothing can '
-    'tell whether it worked: say it\'s sent ("Sent."), and never what it is now (not "it\'s off", not "done"): '
-    "you can't know. If it says a change isn't confirmed, or failed, say that plainly. "
+    '"started" that it\'s on its way (blinds closing, a task on the TV). "sent" means it went out to a device '
+    'that doesn\'t answer back: say it\'s sent ("Sent to the AC.") and stop there. Not "it\'s off" or "done", and '
+    'nothing about whether it worked: no "I can\'t tell if it took", no "let me know if it didn\'t". The same goes '
+    'for a status: "it\'s on" when the device says so, "I turned it on" when it\'s what you last sent, "last set '
+    "to on\" when it's only how it was last set. If it says a change isn't confirmed, or failed, say that plainly. "
     "Nothing has changed until the tool says so in this reply: "
     'every change asked for, and every "it didn\'t work", is a new call, however alike the last one was. '
     "Answer questions about a device from its status, not from "

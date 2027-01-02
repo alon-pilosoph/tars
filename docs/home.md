@@ -38,8 +38,8 @@ lock until it reports locked, for up to 12 seconds, and answers the model with o
 
 - `done: front door reports locked`
 - `started: blinds reports closing`: on its way, for a cover
-- `sent: asked the AC to turn on at cool, 22 degrees; it can't report back, so nothing can tell if it did`: for an
-  entity Home Assistant only assumes the state of (`assumed_state`: an IR-controlled AC or TV)
+- `sent: asked the AC to turn on at cool, 22 degrees`: for an entity Home Assistant only assumes the state of
+  (`assumed_state`: an IR-controlled AC or TV)
 - `not confirmed: asked the front door to lock, and it still says locking`
 - `error: the front door jammed; someone needs to check it`, or `error: Home Assistant didn't answer ...`
 
@@ -933,8 +933,8 @@ and only a request that isn't one is sent, whole, once it's over
 - **The web UI needs a passkey only once [sign-in](web-ui.md#signing-in) is on**, and TARS can lock the door and run
   the boiler from what it hears. Unlocking is the one change it won't make without a voice it knows, sure, asking for
   it.
-- **"Sent" is honest, and an IR device's status is a guess.** An IR device can't report back: TARS says it sent the
-  command, and its status says it's Home Assistant's guess. So asked to change one, TARS does even when the status
+- **An IR device is "sent", not "on".** It doesn't report back, so TARS says "Sent to the AC." and leaves it there, with
+  no word on whether it worked; its status is how it was last set. So asked to change one, TARS does even when the status
   says it's already that way ("turn off the AC" when it says off): someone may have used its remote since. Asked to
   set an AC Home Assistant has as off, it turns it on first, since an IR one may send nothing while it's "off". And
   someone can say "the AC is actually off" when it didn't take.

@@ -287,7 +287,7 @@ def test_asked_for_what_tars_thinks_it_already_is_it_toggles_anyway(tmp_path, ac
     if action == "on":
         unit.call("is_on", NOTHING)
     said = unit.call(action, NOTHING)
-    assert said.startswith(f"sent: turn {action}") and f"TARS had the AC as {action} already" in said
+    assert said.startswith(f"sent: turn {action}")
     assert sent.codes[-1][0] is True and State.load(path).on is (action == "on")
 
 
@@ -347,6 +347,7 @@ def test_being_told_the_ac_is_on_sends_nothing_and_makes_off_toggle(tmp_path):
     assert "someone said so" in unit.status()
     unit.call("off", NOTHING)
     assert sent.codes[-1][0] is True and not State.load(path).on
+    assert unit.status().startswith("AC: off (TARS turned it off)")
 
 
 def test_settings_it_has_no_code_for_are_an_error(tmp_path):

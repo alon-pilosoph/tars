@@ -53,9 +53,9 @@ FRESH_S = 2.0  # a report later than this after the toggle went out could have s
 RESEND_S = 60.0  # how long after TARS toggles the AC another ask the same way is taken as the same ask
 MAX_PULSE_US = 65535  # a Tuya code is 16-bit microseconds
 AC_RULES = (
-    "The AC can't tell TARS whether it's on: TARS keeps track of what it sent. When the tool says what it sent rather "
-    "than what the AC did, say it's sent, not that it's on. on and off switch its power: call them when asked to "
-    "turn it on or off, even if TARS thinks it already is. on takes the same mode, temperature and fan as set, so "
+    "The AC doesn't answer back: TARS keeps track of what it sent. When the tool says what it sent rather than what "
+    "the AC did, say it's sent, not that it's on, and stop there. on and off switch its power: call them when asked "
+    "to turn it on or off, even if TARS thinks it already is. on takes the same mode, temperature and fan as set, so "
     '"turn on the AC on heat" is on with mode heat, never set; set is only for changing an AC that\'s on. When '
     'someone says the AC is really on or off ("it didn\'t turn on", "someone turned it on from the wall"), tell the '
     "tool with is_on or is_off, which sends nothing, then do what they asked."
@@ -246,8 +246,11 @@ class AC(Device):
         settings = (state.settings or self._default()).said()
         if seen is not None:
             return f"{self.name}: {'on' if seen else 'off'} (its light says so), last set to {settings}"
-        how = "someone said so" if state.how == "told" else "as far as TARS knows: it can't see the AC"
-        return f"{self.name}: {'on' if state.on else 'off'} ({how}), last set to {settings}"
+        word = "on" if state.on else "off"
+        how = {"told": "someone said so", "sensor": "its light said so last"}.get(state.how, f"TARS turned it {word}")
+        if state.how == "sent" and not state.at:
+            how = "TARS hasn't turned it on or off yet"
+        return f"{self.name}: {word} ({how}), last set to {settings}"
 
     def glance(self) -> str:
         """ "on · cool 24, fan auto", with "(as TARS last set it)" when nothing sees the AC."""
@@ -333,12 +336,7 @@ class AC(Device):
             if self._sensor:
                 return self._confirm(state, settings, action == ON)
             set_to = f", set to {settings.said()}" if action == ON else ""
-            if overruled:
-                return (
-                    f"sent: turn {word}{set_to}, though TARS had the AC as {word} already; its power switches either "
-                    f"way, so if it came {other} instead, someone should say so"
-                )
-            return f"sent: turn {word}{set_to}; TARS can't see the AC, so if it didn't, someone should say so"
+            return f"sent: turn {word}{set_to}"
 
     def _confirm(self, state: State, settings: Settings, want_on: bool) -> str:
         """With a light sensor: waits for the light to show the toggle, and sends it again once if the AC missed it
@@ -351,10 +349,7 @@ class AC(Device):
             return "not confirmed: sent it, but the AC's light sensor didn't answer"
         self._noted(state, not want_on)
         if not _after(_reported(found), _reported(early)):
-            return (
-                f"not confirmed: sent it, but the AC's light sensor hasn't reported since, so TARS can't tell if it's "
-                f"{word}; if it isn't, someone should say so"
-            )
+            return "not confirmed: sent it, but the AC's light sensor hasn't reported since"
         try:
             self._send(self.profile.pulses(settings, True))
         except HomeError as e:

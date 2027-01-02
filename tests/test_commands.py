@@ -229,7 +229,7 @@ def test_the_house_says_which_devices_take_a_temperature(tmp_path):
     "result, said",
     [
         ("started: front door reports locking", "Front door's locking."),
-        ("sent: asked the front door to lock; it can't report back", "Sent it to the front door."),
+        ("sent: asked the front door to lock", "Sent it to the front door."),
         (
             "not confirmed: asked the front door to lock, and it still says unlocked",
             "The front door didn't confirm it.",
@@ -442,3 +442,10 @@ def test_vosk_refuses_anything_with_an_unknown_word(monkeypatch, tmp_path):
     monkeypatch.setattr(verify, "ensure_model", lambda models_dir: tmp_path)
     hear = commands.vosk_hearing(COMMANDS.grammar(), tmp_path)
     assert hear(b"") == "" and hear(b"") == "turn on the boiler"
+
+
+@pytest.mark.parametrize("witty", [True, False])
+def test_a_sent_command_is_said_as_sent_and_nothing_more(witty):
+    replies = Replies({"ac": "AC"}, witty=witty)
+    said = {replies.say(Command("ac", ON), "sent: turn on") for _ in range(4)}
+    assert said <= {"Sent it to the AC.", "Sent to the AC."}

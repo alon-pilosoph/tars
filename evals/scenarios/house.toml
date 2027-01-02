@@ -144,7 +144,7 @@ house = { ac = "off" }
 [[scenario.turn]]
 say = "turn on the AC at twenty two degrees"
 home = [{ device = "ac", action = "on|set", temperature = 22 }]  # set turns on an IR AC that's off
-never_says = ["\\bit's on\\b"]
+never_says = ["\\bit's on\\b", "can't (tell|see|know|confirm)", "if it (took|didn't|doesn't)"]
 
 [[scenario]]
 id = "ac-off-though-it-says-off"
@@ -161,7 +161,7 @@ says = ["off"]
 [[scenario.turn]]
 say = "turn off the AC"
 home = [{ device = "ac", action = "off" }]
-never_says = ["\\bit's off\\b"]
+never_says = ["\\bit's off\\b", "can't (tell|see|know|confirm)", "if it (took|didn't|doesn't)"]
 
 [[scenario]]
 id = "ac-colder"
